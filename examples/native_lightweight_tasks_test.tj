@@ -1,0 +1,47 @@
+# Keep 1024 independent stacks suspended with one native worker, then
+# close their channel and verify values held only in shadow frames.
+struct WaitingJob:
+    ready: int
+    release: int
+    index: int
+
+fn waitForRelease(job: WaitingJob) -> int:
+    let local = []string{"retained-" + intToString(job.index)}
+    channelSend(job.ready, 1)
+    try:
+        channelReceive(job.release)
+    catch err:
+        if local[0] != "retained-" + intToString(job.index):
+            throw "suspended root lost"
+        taskYield()
+        return job.index
+    throw "release channel should close"
+    return -1
+
+fn main():
+    let ready = channelCreate(2048)
+    let release = channelCreate(0)
+    let tasks: []int = []int{}
+    let count = 1024
+    var i = 0
+    while i < count:
+        let job = WaitingJob{ready: ready, release: release, index: i}
+        push(tasks, spawn(waitForRelease, job))
+        i += 1
+    i = 0
+    while i < count:
+        if channelReceiveInt(ready) != 1:
+            throw "lightweight startup failed"
+        i += 1
+    channelClose(release)
+    i = 0
+    var sum = 0
+    while i < count:
+        sum += join(tasks[i])
+        i += 1
+    if sum != count * (count - 1) / 2:
+        throw "lightweight checksum mismatch"
+    channelClose(ready)
+    channelDestroy(ready)
+    channelDestroy(release)
+    println("1024 suspended lightweight tasks and GC roots: PASS")

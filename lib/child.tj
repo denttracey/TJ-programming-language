@@ -1,0 +1,31 @@
+# Main-task-owned subprocesses. No shell or path search, stdout/stderr pipe.
+namespace child
+
+struct Process:
+    id: int
+
+fn start(executable: string,args: []string) -> child::Process:
+    return child::Process{id:childNativeStart(executable,args)}
+
+# Nonblocking, at most 8192 bytes. Empty means no bytes currently available.
+fn read(process: child::Process) -> bytes:
+    return childNativeRead(process.id)
+
+# -1 running; otherwise conventional exit or 128+signal status.
+fn status(process: child::Process) -> int:
+    return childNativeStatus(process.id)
+
+fn terminate(process: child::Process) -> bool:
+    return childNativeSignal(process.id,false)
+
+fn kill(process: child::Process) -> bool:
+    return childNativeSignal(process.id,true)
+
+# Release only after the child exits; unread output is discarded.
+fn close(process: child::Process) -> bool:
+    if process.id==0:
+        return true
+    if !childNativeClose(process.id):
+        return false
+    process.id=0
+    return true

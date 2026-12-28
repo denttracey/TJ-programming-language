@@ -1,0 +1,219 @@
+# RFC 6455 bounded server-side WebSocket preview, including fragmented messages.
+# No extension negotiation, compression, or unbounded message buffering.
+import "lib/http"
+import "lib/tcp"
+import "lib/json"
+namespace ws
+
+private fn base64(data: bytes) -> string:
+    let table = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".encode()
+    let out = bytearray()
+    var i = 0
+    while i<len(data):
+        let a = data[i]
+        var b = 0
+        var c = 0
+        if i+1<len(data):
+            b=data[i+1]
+        if i+2<len(data):
+            c=data[i+2]
+        out.append(table[a/4])
+        out.append(table[(a%4)*16+b/16])
+        if i+1<len(data):
+            out.append(table[(b%16)*4+c/64])
+        else:
+            out.append(61)
+        if i+2<len(data):
+            out.append(table[c%64])
+        else:
+            out.append(61)
+        i+=3
+    return out.freeze().decode()
+
+private fn validKey(key: string) -> bool:
+    let data = key.encode()
+    if len(data)!=24 || !key.endswith("=="):
+        return false
+    let table = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".encode()
+    var i = 0
+    while i<22:
+        var found = -1
+        var k = 0
+        while k<64:
+            if table[k]==data[i]:
+                found=k
+            k+=1
+        if found<0 || (i==21 && found%16!=0):
+            return false
+        i+=1
+    return true
+
+fn acceptKey(key: string) -> string:
+    if !ws::validKey(key):
+        throw "invalid WebSocket key"
+    return ws::base64(bytesFromHex(sha1Bytes((key+"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode())))
+
+# expectedOrigin must be an explicit trusted browser origin. Empty does not
+# disable the check: it only accepts clients without an Origin header.
+fn upgrade(stream: tcp::Stream, request: http::Request, expectedOrigin: string, until: int) -> bool:
+    if request.method=="GET" && request.version=="HTTP/1.1" && http::header(request,"upgrade").lower()=="websocket" && http::hasConnectionToken(request,"upgrade") && http::header(request,"sec-websocket-version")!="13":
+        let reply = http::text(426,"unsupported WebSocket version")
+        http::setHeader(reply,"Sec-WebSocket-Version","13")
+        tcp::sendAll(stream,http::encode(reply,false),until)
+        return false
+    if request.method!="GET" || request.version!="HTTP/1.1" || len(request.body)!=0 || http::header(request,"upgrade").lower()!="websocket" || !http::hasConnectionToken(request,"upgrade") || http::header(request,"sec-websocket-version")!="13" || !ws::validKey(http::header(request,"sec-websocket-key")) || http::header(request,"origin")!=expectedOrigin:
+        tcp::sendAll(stream,http::encode(http::text(400,"invalid WebSocket upgrade"),false),until)
+        return false
+    let accept = ws::acceptKey(http::header(request,"sec-websocket-key"))
+    tcp::sendAll(stream,("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: "+accept+"\r\n\r\n").encode(),until)
+    return true
+
+enum ProtocolError:
+    Invalid(code: int, message: string)
+
+struct Frame:
+    opcode: int
+    data: bytes
+    final: bool
+
+private fn xor(a: int, b: int) -> int:
+    var x = a
+    var y = b
+    var mask = 1
+    var out = 0
+    var i = 0
+    while i<8:
+        if x%2!=y%2:
+            out+=mask
+        x=x/2
+        y=y/2
+        mask=mask*2
+        i+=1
+    return out
+
+private fn textValid(data: bytes) -> bool:
+    # Reuse JSON's strict UTF-8 validation, without exposing text to parsing.
+    try:
+        let value = data.decode()
+        if value.encode()!=data:
+            return false
+        json::quote(value)
+        return true
+    catch err: string:
+        return false
+
+# Read one masked frame and reject RSV bits, invalid lengths and control framing.
+private fn readFrame(stream: tcp::Stream, reader: http::Reader, until: int) -> ws::Frame:
+    let head = http::readRaw(stream,reader,2,until)
+    var op = head[0]
+    let final = op>=128
+    if final:
+        op-=128
+    if op!=0 && op!=1 && op!=2 && op!=8 && op!=9 && op!=10:
+        throw ws::ProtocolError.Invalid(1002,"unsupported WebSocket frame")
+    if op>=8 && !final:
+        throw ws::ProtocolError.Invalid(1002,"fragmented WebSocket control frame")
+    if head[1]<128:
+        throw ws::ProtocolError.Invalid(1002,"WebSocket client frame not masked")
+    var n = head[1]-128
+    if n==126:
+        let ext = http::readRaw(stream,reader,2,until)
+        n=ext[0]*256+ext[1]
+        if n<126:
+            throw ws::ProtocolError.Invalid(1002,"noncanonical WebSocket length")
+    elif n==127:
+        let ext = http::readRaw(stream,reader,8,until)
+        n=0
+        for c in ext:
+            if n>4096:
+                throw ws::ProtocolError.Invalid(1009,"WebSocket frame too large")
+            n=n*256+c
+        if n<65536:
+            throw ws::ProtocolError.Invalid(1002,"noncanonical WebSocket length")
+    if n>131072:
+        throw ws::ProtocolError.Invalid(1009,"WebSocket frame too large")
+    if (op>=8 && n>125) || (op==8 && n==1):
+        throw ws::ProtocolError.Invalid(1002,"invalid WebSocket frame length")
+    let mask = http::readRaw(stream,reader,4,until)
+    let raw = http::readRaw(stream,reader,n,until)
+    let out = bytearray()
+    var i = 0
+    while i<n:
+        out.append(ws::xor(raw[i],mask[i%4]))
+        i+=1
+    let data = out.freeze()
+    if op==1 && final && !ws::textValid(data):
+        throw ws::ProtocolError.Invalid(1007,"invalid WebSocket text UTF-8")
+    if op==8 && n>=2:
+        let code = data[0]*256+data[1]
+        if code<1000 || code>=5000 || code==1004 || code==1005 || code==1006 || code==1015 || (code>=1016 && code<3000):
+            throw ws::ProtocolError.Invalid(1002,"invalid WebSocket close payload")
+        if !ws::textValid(bytesSlice(data,2,n-2)):
+            throw ws::ProtocolError.Invalid(1007,"invalid WebSocket close UTF-8")
+    return ws::Frame{opcode:op,data:data,final:final}
+
+# Assemble fragmented data messages within a single absolute deadline. Ping
+# frames can interleave; respond immediately. Do not buffer unlimited fragments.
+fn read(stream: tcp::Stream, reader: http::Reader, until: int) -> ws::Frame:
+    let first = ws::readFrame(stream,reader,until)
+    if first.opcode==0:
+        throw ws::ProtocolError.Invalid(1002,"unexpected WebSocket continuation")
+    if first.final:
+        return first
+    let out = bytearray()
+    out.extend(first.data)
+    var frames = 1
+    while frames<1024:
+        let part = ws::readFrame(stream,reader,until)
+        frames+=1
+        if part.opcode==8:
+            return part
+        if part.opcode==9:
+            ws::send(stream,10,part.data,until)
+            continue
+        if part.opcode==10:
+            continue
+        if len(out)+len(part.data)>131072:
+            throw ws::ProtocolError.Invalid(1009,"WebSocket message too large")
+        if part.opcode!=0:
+            throw ws::ProtocolError.Invalid(1002,"invalid fragmented WebSocket message")
+        out.extend(part.data)
+        if part.final:
+            let data = out.freeze()
+            if first.opcode==1 && !ws::textValid(data):
+                throw ws::ProtocolError.Invalid(1007,"invalid WebSocket text UTF-8")
+            return ws::Frame{opcode:first.opcode,data:data,final:true}
+    throw ws::ProtocolError.Invalid(1009,"WebSocket fragment limit")
+
+fn send(stream: tcp::Stream, op: int, data: bytes, until: int):
+    let n = len(data)
+    if (op!=1 && op!=2 && op!=8 && op!=9 && op!=10) || n>131072 || (op>=8 && n>125) || (op==8 && n==1) || (op==1 && !ws::textValid(data)):
+        throw "invalid WebSocket send"
+    if op==8 && n>=2:
+        let code = data[0]*256+data[1]
+        if code<1000 || code>=5000 || code==1004 || code==1005 || code==1006 || code==1015 || (code>=1016 && code<3000) || !ws::textValid(bytesSlice(data,2,n-2)):
+            throw "invalid outgoing WebSocket close payload"
+    let out = bytearray()
+    out.append(128+op)
+    if n<126:
+        out.append(n)
+    elif n<65536:
+        out.append(126)
+        out.append(n/256)
+        out.append(n%256)
+    else:
+        out.append(127)
+        out.extend(bytesFromHex("0000000000"))
+        out.append(n/65536)
+        out.append((n/256)%256)
+        out.append(n%256)
+    tcp::sendAll(stream,out.freeze(),until)
+    tcp::sendAll(stream,data,until)
+
+fn sendClose(stream: tcp::Stream, code: int, until: int):
+    if code<1000 || code>=5000:
+        throw "invalid WebSocket close code"
+    let data = bytearray()
+    data.append(code/256)
+    data.append(code%256)
+    ws::send(stream,8,data.freeze(),until)

@@ -1,0 +1,37 @@
+# Structural collections retain nominal element types and invariant identity.
+struct Entry:
+    value: int
+fn identity[T](value: T) -> T:
+    return value
+fn build(counter: []int) -> ([]map[string][]Entry,int):
+    counter[0] += 1
+    let values: []map[string][]Entry = [{"one": [Entry{value: 41}]}]
+    return identity[[]map[string][]Entry](values), counter[0]
+fn compute(flag: bool) -> Result[int,string]:
+    if flag:
+        return Result[int,string].Ok(1)
+    return Result[int,string].Err("failure")
+fn combine(flag: bool) -> Result[int,string]:
+    let n = compute(flag)?
+    let counter = []int{0}
+    let rows, count = build(counter)
+    if count != 1 || counter[0] != 1:
+        throw "tuple RHS repeated"
+    let data: []map[string][]Entry = rows
+    let total: int = data[0]["one"][0].value
+    let f: Callable[int,int] = lambda[int,int](x: total+x)
+    return Result[int,string].Ok(f(n))
+fn main():
+    match combine(true):
+        Result[int,string].Ok(v):
+            if v != 42:
+                throw "typed composition"
+        Err(e):
+            throw e
+    match combine(false):
+        Result[int,string].Ok(v):
+            throw "unexpected success"
+        Err(e):
+            if e != "failure":
+                throw "wrong error"
+    println("Language architecture composition: PASS")

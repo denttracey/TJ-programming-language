@@ -1,0 +1,18 @@
+fn make(base: int) -> Callable[int,int]:
+    if base>0:
+        let offset = 2
+        return lambda[int,int](x: x+base+offset)
+    return lambda[int,int](x: x)
+fn invoke(f: Callable[int,int],x: int) -> int:
+    if x>0:
+        return f(x)
+    return 0
+fn main():
+    let f: Callable[int,int] = make(5)
+    if true:
+        println(f(35))
+        let f = lambda[int,int](x: x+1)
+        println(f(41))
+    for i in []int{1,2}:
+        println(invoke(f,35))
+    println(f(35))

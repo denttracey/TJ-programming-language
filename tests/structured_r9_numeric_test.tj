@@ -1,0 +1,47 @@
+import "../selfhost/ir/model"
+
+fn main():
+    let f=sirNew("diamond",["i1","i64"],"i64",sirEmptyRegistry())
+    let left=sirAddBlock(f)
+    let right=sirAddBlock(f)
+    let merge=sirAddBlock(f)
+    f.blocks[0].end=SIRTerminator{kind:"cond",value:0,targets:[left,right]}
+    let l=sirEmit1(f,left,"i64",sirOpAdd(),"",1)
+    # Construct directly; verifier must reject malformed arity.
+    f.blocks[left].end=SIRTerminator{kind:"br",value:-1,targets:[merge]}
+    f.blocks[right].end=SIRTerminator{kind:"br",value:-1,targets:[merge]}
+    let lrow=compilerPackedGet(f.blocks[left].instructions,0)
+    sirSetInstArgIDs(f.typeArena,lrow,[1,1])
+    let id=sirEmitPhi(f,merge,"i64",[l,1],[left,right])
+    f.blocks[merge].end=SIRTerminator{kind:"ret",value:id,targets:[]int{}}
+    let cfg=sirControlFlow(f)
+    if !cfg.ok || compilerPackedGet(cfg.predOffsets,merge+1)-compilerPackedGet(cfg.predOffsets,merge)!=2:
+        throw "packed predecessor count"
+    let off=compilerPackedGet(cfg.predOffsets,merge)
+    if compilerPackedGet(cfg.predEdges,off)!=left || compilerPackedGet(cfg.predEdges,off+1)!=right:
+        throw "packed predecessor order"
+    if !sirDominates(cfg,0,0,left,0) || sirDominates(cfg,left,0,merge,0):
+        throw "dominator intervals"
+    let ix=sirBuildPackedIndex(f)
+    if !ix.ok || compilerPackedLen(ix.definitions)/4!=4 || compilerPackedLen(ix.uses)/4!=6:
+        throw "packed def/use count"
+    let parameter=sirSiteAt(ix.definitions,0)
+    if parameter.block!=-1 || parameter.instruction!=-1 || parameter.id!=0:
+        throw "signed site encoding"
+    let phi=compilerPackedGet(f.blocks[merge].instructions,0)
+    let arena=sirNewTypeArena()
+    let args:[]int=[l,1]
+    let row=sirMakeInstructionWithPred(arena,id,"i64",sirOpPhi(),args,"",f.typeArena,phi)
+    args[0]=99
+    if sirInstArgGet(arena,row,0)!=l || sirInstPredGet(arena,row,1)!=right || compilerPackedLen(arena.words)!=4:
+        throw "direct operand snapshot"
+    sirSetInstPredIDs(f.typeArena,phi,[left,left])
+    if sirVerifyFast(f).ok:
+        throw "duplicate phi accepted"
+    sirSetInstPredIDs(f.typeArena,phi,[left,right])
+    if !sirVerifyFast(f).ok:
+        throw "valid phi rejected"
+    sirSetInstArgIDs(f.typeArena,phi,[l,-1])
+    if sirVerifyFast(f).ok:
+        throw "invalid operand accepted"
+    println("R9 direct numeric instructions, packed CFG and index: PASS")

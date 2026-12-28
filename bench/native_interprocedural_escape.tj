@@ -1,0 +1,12 @@
+fn readScalar(x: any) -> bool:
+    return x == 7
+fn forwardScalar(x: any) -> bool:
+    return readScalar(x)
+fn main():
+    var sum: int = 0
+    var i: int = 0
+    while i < 100000:
+        if forwardScalar(i % 8):
+            sum += 1
+        i += 1
+    println(sum)

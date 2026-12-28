@@ -1,0 +1,3 @@
+import "visibility_lib" as visible
+fn main():
+    println(visible::answer())

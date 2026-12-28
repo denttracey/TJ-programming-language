@@ -1,0 +1,352 @@
+{
+ "bare_statement_form": {
+  "selfhost": {
+   "message": "parser error: postfix ? requires let/var name = expression? in a function returning Result or Option",
+   "verdict": "reject"
+  },
+  "tjc": {
+   "message": "<tmp>/main.tj: TJ:6:11: postfix ? requires let/var name = expression? in a function returning Result or Option",
+   "verdict": "reject"
+  }
+ },
+ "callable_operand_mixed_success": {
+  "selfhost": {
+   "message": "TJ:24:1: cannot initialize __tj_local_generic_Result_737472696e67_737472696e67 variable '__tj_local_prop_24_1_subject' with __tj_local_generic_Result_696e74_737472696e67",
+   "verdict": "reject"
+  },
+  "tjc": {
+   "message": "TJ:24:1: cannot initialize __tj_local_generic_Result_737472696e67_737472696e67 variable '__tj_local_prop_24_1_subject' with __tj_local_generic_Result_696e74_737472696e67",
+   "verdict": "reject"
+  }
+ },
+ "cross_module_callee_mixed_success": {
+  "selfhost": {
+   "message": "TJ:21:1: cannot initialize __tj_local_generic_Result_737472696e67_737472696e67 variable '__tj_local_prop_21_1_subject' with __tj_local_generic_Result_696e74_737472696e67",
+   "verdict": "reject"
+  },
+  "tjc": {
+   "message": "TJ:21:1: cannot initialize __tj_local_generic_Result_737472696e67_737472696e67 variable '__tj_local_prop_21_1_subject' with __tj_local_generic_Result_696e74_737472696e67",
+   "verdict": "reject"
+  }
+ },
+ "double_question": {
+  "selfhost": {
+   "message": "parser error: postfix ? requires let/var name = expression? in a function returning Result or Option",
+   "verdict": "reject"
+  },
+  "tjc": {
+   "message": "<tmp>/main.tj: TJ:24:20: postfix ? requires let/var name = expression? in a function returning Result or Option",
+   "verdict": "reject"
+  }
+ },
+ "error_type_mismatch": {
+  "selfhost": {
+   "message": "parser error: propagation requires matching error types",
+   "verdict": "reject"
+  },
+  "tjc": {
+   "message": "<tmp>/main.tj: TJ:4:1: propagation requires matching error types",
+   "verdict": "reject"
+  }
+ },
+ "finally_runs_once_on_each_path": {
+  "selfhost": {
+   "message": "",
+   "verdict": "accept"
+  },
+  "tjc": {
+   "message": "",
+   "verdict": "accept"
+  }
+ },
+ "generic_parameter_operand_mixed": {
+  "selfhost": {
+   "message": "TJ:24:1: cannot initialize __tj_local_generic_Result_737472696e67_737472696e67 variable '__tj_local_prop_24_1_subject' with __tj_local_generic_Result_696e74_737472696e67",
+   "verdict": "reject"
+  },
+  "tjc": {
+   "message": "TJ:24:1: cannot initialize __tj_local_generic_Result_737472696e67_737472696e67 variable '__tj_local_prop_24_1_subject' with __tj_local_generic_Result_696e74_737472696e67",
+   "verdict": "reject"
+  }
+ },
+ "limit_256_in_one_function": {
+  "selfhost": {
+   "message": "OK <tmp>/main.tj",
+   "verdict": "accept"
+  },
+  "tjc": {
+   "message": "OK <tmp>/main.tj",
+   "verdict": "accept"
+  }
+ },
+ "limit_64_in_one_function": {
+  "selfhost": {
+   "message": "OK <tmp>/main.tj",
+   "verdict": "accept"
+  },
+  "tjc": {
+   "message": "OK <tmp>/main.tj",
+   "verdict": "accept"
+  }
+ },
+ "limit_65_in_one_function": {
+  "selfhost": {
+   "message": "OK <tmp>/main.tj",
+   "verdict": "accept"
+  },
+  "tjc": {
+   "message": "OK <tmp>/main.tj",
+   "verdict": "accept"
+  }
+ },
+ "limit_per_file_is_not_per_program": {
+  "selfhost": {
+   "message": "OK <tmp>/main.tj",
+   "verdict": "accept"
+  },
+  "tjc": {
+   "message": "OK <tmp>/main.tj",
+   "verdict": "accept"
+  }
+ },
+ "limit_spread_across_functions": {
+  "selfhost": {
+   "message": "OK <tmp>/main.tj",
+   "verdict": "accept"
+  },
+  "tjc": {
+   "message": "OK <tmp>/main.tj",
+   "verdict": "accept"
+  }
+ },
+ "method_callee_mixed_success": {
+  "selfhost": {
+   "message": "TJ:26:1: cannot initialize __tj_local_generic_Result_737472696e67_737472696e67 variable '__tj_local_prop_26_1_subject' with __tj_local_generic_Result_696e74_737472696e67",
+   "verdict": "reject"
+  },
+  "tjc": {
+   "message": "TJ:26:1: cannot initialize __tj_local_generic_Result_737472696e67_737472696e67 variable '__tj_local_prop_26_1_subject' with __tj_local_generic_Result_696e74_737472696e67",
+   "verdict": "reject"
+  }
+ },
+ "method_callee_same_type": {
+  "selfhost": {
+   "message": "",
+   "verdict": "accept"
+  },
+  "tjc": {
+   "message": "",
+   "verdict": "accept"
+  }
+ },
+ "mixed_success_chain_of_three": {
+  "selfhost": {
+   "message": "",
+   "verdict": "accept"
+  },
+  "tjc": {
+   "message": "",
+   "verdict": "accept"
+  }
+ },
+ "mixed_success_same_module": {
+  "selfhost": {
+   "message": "",
+   "verdict": "accept"
+  },
+  "tjc": {
+   "message": "",
+   "verdict": "accept"
+  }
+ },
+ "namespaced_callee_mixed_success": {
+  "selfhost": {
+   "message": "TJ:21:1: cannot initialize __tj_local_generic_Result_737472696e67_737472696e67 variable '__tj_local_prop_21_1_subject' with __tj_local_generic_Result_696e74_737472696e67",
+   "verdict": "reject"
+  },
+  "tjc": {
+   "message": "TJ:21:1: cannot initialize __tj_local_generic_Result_737472696e67_737472696e67 variable '__tj_local_prop_21_1_subject' with __tj_local_generic_Result_696e74_737472696e67",
+   "verdict": "reject"
+  }
+ },
+ "namespaced_callee_same_type": {
+  "selfhost": {
+   "message": "",
+   "verdict": "accept"
+  },
+  "tjc": {
+   "message": "",
+   "verdict": "accept"
+  }
+ },
+ "non_result_operand": {
+  "selfhost": {
+   "message": "parser error: propagation requires matching Result or Option kinds",
+   "verdict": "reject"
+  },
+  "tjc": {
+   "message": "<tmp>/main.tj: TJ:4:1: propagation requires matching Result or Option kinds",
+   "verdict": "reject"
+  }
+ },
+ "option_mixed_success": {
+  "selfhost": {
+   "message": "",
+   "verdict": "accept"
+  },
+  "tjc": {
+   "message": "",
+   "verdict": "accept"
+  }
+ },
+ "option_operand_in_result_function": {
+  "selfhost": {
+   "message": "parser error: propagation requires matching Result or Option kinds",
+   "verdict": "reject"
+  },
+  "tjc": {
+   "message": "<tmp>/main.tj: TJ:4:1: propagation requires matching Result or Option kinds",
+   "verdict": "reject"
+  }
+ },
+ "parenthesised_operand": {
+  "selfhost": {
+   "message": "OK <tmp>/main.tj",
+   "verdict": "accept"
+  },
+  "tjc": {
+   "message": "OK <tmp>/main.tj",
+   "verdict": "accept"
+  }
+ },
+ "question_in_for_each": {
+  "selfhost": {
+   "message": "",
+   "verdict": "accept"
+  },
+  "tjc": {
+   "message": "",
+   "verdict": "accept"
+  }
+ },
+ "question_in_while_with_break_continue": {
+  "selfhost": {
+   "message": "",
+   "verdict": "accept"
+  },
+  "tjc": {
+   "message": "",
+   "verdict": "accept"
+  }
+ },
+ "question_inside_call_arguments": {
+  "selfhost": {
+   "message": "parser error: postfix ? requires let/var name = expression? in a function returning Result or Option",
+   "verdict": "reject"
+  },
+  "tjc": {
+   "message": "<tmp>/main.tj: TJ:24:19: postfix ? requires let/var name = expression? in a function returning Result or Option",
+   "verdict": "reject"
+  }
+ },
+ "question_inside_finally": {
+  "selfhost": {
+   "message": "OK <tmp>/main.tj",
+   "verdict": "accept"
+  },
+  "tjc": {
+   "message": "OK <tmp>/main.tj",
+   "verdict": "accept"
+  }
+ },
+ "question_inside_match_arm": {
+  "selfhost": {
+   "message": "",
+   "verdict": "accept"
+  },
+  "tjc": {
+   "message": "",
+   "verdict": "accept"
+  }
+ },
+ "question_inside_statement_lambda": {
+  "selfhost": {
+   "message": "parser error: lambda body does not support interpolation, self or propagation",
+   "verdict": "reject"
+  },
+  "tjc": {
+   "message": "<tmp>/main.tj: TJ:24:9: lambda body does not support interpolation, self or propagation",
+   "verdict": "reject"
+  }
+ },
+ "question_then_operator": {
+  "selfhost": {
+   "message": "parser error: expected DEDENT, found +",
+   "verdict": "reject"
+  },
+  "tjc": {
+   "message": "<tmp>/main.tj: TJ:24:21: expected end of statement; found \"+\"",
+   "verdict": "reject"
+  }
+ },
+ "result_operand_in_option_function": {
+  "selfhost": {
+   "message": "parser error: propagation requires matching Result or Option kinds",
+   "verdict": "reject"
+  },
+  "tjc": {
+   "message": "<tmp>/main.tj: TJ:6:1: propagation requires matching Result or Option kinds",
+   "verdict": "reject"
+  }
+ },
+ "sibling_scopes_reuse_name": {
+  "selfhost": {
+   "message": "",
+   "verdict": "accept"
+  },
+  "tjc": {
+   "message": "",
+   "verdict": "accept"
+  }
+ },
+ "struct_error_payload_survives_gc": {
+  "selfhost": {
+   "message": "",
+   "verdict": "accept"
+  },
+  "tjc": {
+   "message": "",
+   "verdict": "accept"
+  }
+ },
+ "tuple_destructuring_form": {
+  "selfhost": {
+   "message": "parser error: postfix ? requires let/var name = expression? in a function returning Result or Option",
+   "verdict": "reject"
+  },
+  "tjc": {
+   "message": "<tmp>/main.tj: TJ:4:18: postfix ? requires let/var name = expression? in a function returning Result or Option",
+   "verdict": "reject"
+  }
+ },
+ "typed_binding_form": {
+  "selfhost": {
+   "message": "parser error: postfix ? requires let/var name = expression? in a function returning Result or Option",
+   "verdict": "reject"
+  },
+  "tjc": {
+   "message": "<tmp>/main.tj: TJ:6:1: postfix ? requires let/var name = expression? in a function returning Result or Option",
+   "verdict": "reject"
+  }
+ },
+ "user_name_collides_with_generated": {
+  "selfhost": {
+   "message": "parser error: expected DEDENT, found ERROR",
+   "verdict": "reject"
+  },
+  "tjc": {
+   "message": "TJ:24:5: reserved compiler identifier",
+   "verdict": "reject"
+  }
+ }
+}

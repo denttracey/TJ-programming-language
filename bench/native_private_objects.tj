@@ -1,0 +1,29 @@
+struct BenchPair:
+    x: int
+    y: int
+class BenchCounter:
+    n: int
+    fn init(self, n: int):
+        self.n = n
+    fn bump(self, delta: int) -> int:
+        self.n = self.n + delta
+        return self.n
+fn bumpPair(p: BenchPair, n: int) -> int:
+    p.x = p.x + n
+    return p.x + p.y
+fn privateProbe(n: int, i: int) -> int:
+    let p = BenchPair{x: n, y: 3}
+    let a = [n + 1, n + 2]
+    let c = BenchCounter(n)
+    let m = {1: n, 2: n + 5}
+    a[i] = bumpPair(p, 4)
+    let t = c.bump(2)
+    m[2] = t
+    return p.x + a[0] + a[1] + c.n + m[2]
+fn main():
+    var checksum = 0
+    var i = 0
+    while i < 100000:
+        checksum += privateProbe(i % 251, i % 2)
+        i += 1
+    println(checksum)

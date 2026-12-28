@@ -1,0 +1,37 @@
+import "lib/sqlite"
+import "lib/sqlite_wal"
+import "lib/redis"
+
+fn main():
+    let n=parseInt(arg(1))
+    if n<1 || n>20000:
+        throw "Benchmark size must be 1..20000"
+    let store=wal::create(arg(0))
+    try:
+        let start=monotonicMillis()
+        let rows=[]sqlite::Row{}
+        var i=1
+        while i<=n:
+            push(rows,sqlite::Row{rowid:i,values:[sqlite::nullValue(),sqlite::textValue("item-"+toString(i))]})
+            i+=1
+        let table=sqlite::SnapshotTable{name:"items",sql:"CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)",rows:rows}
+        wal::commit(store,sqlite::TreeState{tables:[table],indexes:[]sqlite::IndexSpec{}})
+        println("seed_ms="+toString(monotonicMillis()-start))
+        println("database_bytes="+toString(dbFileSize(store.main)))
+        let edit=monotonicMillis()
+        let tx=wal::begin(store)
+        wal::execute(tx,"INSERT INTO items VALUES (?, 'new')",[sqlite::integerValue(n+1)])
+        wal::prepare(store,sqlite::TreeState{tables:tx.session.tables,indexes:tx.indexes})
+        println("insert_wal_bytes="+toString(dbFileSize(store.log)))
+        wal::checkpoint(store)
+        println("insert_ms="+toString(monotonicMillis()-edit))
+        let q=monotonicMillis()
+        i=0
+        while i<10:
+            let count=wal::querySnapshot(store.state,"SELECT COUNT(*) FROM items",[]sqlite::Value{})
+            if count[0].values[0].integer!=n+1:
+                throw "Benchmark count mismatch"
+            i+=1
+        println("ten_count_queries_ms="+toString(monotonicMillis()-q))
+    finally:
+        wal::close(store)

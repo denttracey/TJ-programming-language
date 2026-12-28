@@ -1,0 +1,4 @@
+import "lib/math"
+
+fn main():
+    println(double(21))

@@ -1,0 +1,374 @@
+# Trusted templates compile during registration. Rendering only visits the
+# selected instructions and resolves values from the request's JSON model.
+namespace webmvt
+import "lib/json"
+import "lib/web"
+import "lib/http"
+import "lib/web_features"
+
+struct Templates:
+    programs: map[string]webmvt::Program
+
+struct Page:
+    status: int
+    template: string
+    layout: string
+    model: json::Document
+
+struct Program:
+    ops: []webmvt::Instruction
+
+# Block offsets are exclusive limits, so consecutive or empty branches work
+# without emitting close tags into the instruction array.
+struct Instruction:
+    kind: string
+    text: bytes
+    name: string
+    path: []string
+    alternate: int
+    end: int
+
+fn templates() -> webmvt::Templates:
+    return webmvt::Templates{programs: {}}
+
+private fn validName(name: string) -> bool:
+    return name != "" && len(name) <= 128
+
+private fn modelPath(raw: string) -> []string:
+    if raw == ".":
+        return []string{}
+    if len(raw) == 0 || len(raw) > 256:
+        throw "MVT invalid model path"
+    let parts = split(raw, ".")
+    if len(parts) > 32:
+        throw "MVT model path depth limit"
+    for part in parts:
+        if part == "":
+            throw "MVT invalid model path"
+    return parts
+
+private fn instruction(ops: []webmvt::Instruction, kind: string, text: bytes, name: string, path: []string):
+    if len(ops) >= 4096:
+        throw "MVT instruction limit"
+    push(ops, webmvt::Instruction{kind: kind, text: text, name: name, path: path, alternate: -1, end: -1})
+
+# The stack stores indices of open blocks; closing a block fills its end
+# offset in the original instruction, without copying the enclosed text.
+private fn compileTemplate(source: bytes) -> webmvt::Program:
+    let ops = []webmvt::Instruction{}
+    let stack = []int{}
+    let empty = "".encode()
+    var depth = 0
+    var start = 0
+    var cursor = 0
+    while cursor + 1 < len(source):
+        if source[cursor] != 123 || source[cursor + 1] != 123:
+            cursor += 1
+            continue
+        if cursor > start:
+            webmvt::instruction(ops, "text", bytesSlice(source, start, cursor - start), "", []string{})
+        cursor += 2
+        let begin = cursor
+        while cursor + 1 < len(source) && !(source[cursor] == 125 && source[cursor + 1] == 125):
+            cursor += 1
+        if cursor + 1 >= len(source):
+            throw "MVT unterminated directive"
+        let tag = bytesSlice(source, begin, cursor - begin).decode().strip()
+        cursor += 2
+        start = cursor
+        if tag == "":
+            throw "MVT empty directive"
+        if tag.startswith("!"):
+            continue
+        if tag == "else":
+            if depth == 0:
+                throw "MVT else outside a block"
+            let opened = ops[stack[depth - 1]]
+            if opened.alternate >= 0 || opened.kind == "section":
+                throw "MVT invalid else"
+            opened.alternate = len(ops)
+            continue
+        if tag.startswith("/"):
+            if depth == 0:
+                throw "MVT unexpected closing directive"
+            let opened = ops[stack[depth - 1]]
+            if tag != "/"+opened.kind:
+                throw "MVT mismatched closing directive"
+            opened.end = len(ops)
+            depth -= 1
+            continue
+        if tag.startswith("#"):
+            let separator = tag.find(" ")
+            if separator < 2:
+                throw "MVT invalid block directive"
+            let kind = substr(tag, 1, separator - 1)
+            let arg = substr(tag, separator + 1, len(tag) - separator - 1).strip()
+            if kind != "if" && kind != "unless" && kind != "each" && kind != "section":
+                throw "MVT unknown block"
+            if depth >= 24 || (kind == "section" && depth != 0):
+                throw "MVT invalid block nesting"
+            if depth == len(stack):
+                push(stack, len(ops))
+            else:
+                stack[depth] = len(ops)
+            depth += 1
+            if kind == "section":
+                if !webmvt::validName(arg):
+                    throw "MVT invalid section name"
+                webmvt::instruction(ops, kind, empty, arg, []string{})
+            else:
+                webmvt::instruction(ops, kind, empty, "", webmvt::modelPath(arg))
+            continue
+        if tag.startswith(">"):
+            let spec = substr(tag, 1, len(tag) - 1).strip()
+            let separator = spec.find(" @with ")
+            var name = spec
+            var path = []string{}
+            if separator >= 0:
+                name = substr(spec, 0, separator).strip()
+                path = webmvt::modelPath(substr(spec, separator + 7, len(spec) - separator - 7).strip())
+            if !webmvt::validName(name):
+                throw "MVT invalid partial name"
+            webmvt::instruction(ops, "partial", empty, name, path)
+        elif tag == "@body":
+            webmvt::instruction(ops, "body", empty, "", []string{})
+        elif tag.startswith("@section "):
+            let name = substr(tag, 9, len(tag) - 9).strip()
+            if !webmvt::validName(name):
+                throw "MVT invalid section name"
+            webmvt::instruction(ops, "yield", empty, name, []string{})
+        else:
+            webmvt::instruction(ops, "value", empty, "", webmvt::modelPath(tag))
+    if depth != 0:
+        throw "MVT unclosed block"
+    if start < len(source):
+        webmvt::instruction(ops, "text", bytesSlice(source, start, len(source) - start), "", []string{})
+    return webmvt::Program{ops: ops}
+
+fn add(engine: webmvt::Templates, name: string, source: string):
+    let data = source.encode()
+    if !webmvt::validName(name) || len(data) > 131072 || len(engine.programs) >= 128 || mapHas(engine.programs, name):
+        throw "invalid or duplicate MVT template"
+    let program = webmvt::compileTemplate(data)
+    engine.programs[name] = program
+
+fn addFile(engine: webmvt::Templates, name: string, trustedPath: string):
+    webmvt::add(engine, name, readBytes(trustedPath).decode())
+
+private fn includeHeight(engine: webmvt::Templates, name: string, heights: map[string]int, depth: int) -> int:
+    if depth > 24:
+        throw "MVT partial depth limit"
+    if mapHas(heights, name):
+        let height = heights[name]
+        if height < 0:
+            throw "MVT recursive partial"
+        if depth + height > 24:
+            throw "MVT partial depth limit"
+        return height
+    if !mapHas(engine.programs, name):
+        throw "MVT unknown partial: "+name
+    heights[name] = -1
+    var height = 0
+    for op in engine.programs[name].ops:
+        if op.kind == "partial":
+            let child = 1 + webmvt::includeHeight(engine, op.name, heights, depth + 1)
+            if child > height:
+                height = child
+    heights[name] = height
+    return height
+
+# Check forward references and cycles after all templates are registered.
+fn validate(engine: webmvt::Templates):
+    let heights: map[string]int = {}
+    for name in mapKeys(engine.programs):
+        webmvt::includeHeight(engine, name, heights, 0)
+
+private struct Scope:
+    document: json::Document
+    fields: map[string]webmvt::Scope
+    loaded: bool
+    index: int
+    count: int
+
+private fn scope(doc: json::Document, index: int, count: int) -> webmvt::Scope:
+    return webmvt::Scope{document: doc, fields: {}, loaded: false, index: index, count: count}
+
+# Decode object members once per scope and reuse them across interpolations.
+private fn field(scope: webmvt::Scope, name: string) -> webmvt::Scope:
+    if !scope.loaded:
+        if json::kind(scope.document) == "object":
+            for item in json::members(scope.document):
+                scope.fields[item.key] = webmvt::scope(item.value, scope.index, scope.count)
+        scope.loaded = true
+    if !mapHas(scope.fields, name):
+        throw "MVT missing model field: "+name
+    return scope.fields[name]
+
+private struct RenderState:
+    engine: webmvt::Templates
+    root: webmvt::Scope
+    out: bytearray
+    steps: int
+    remaining: int
+    body: bytes
+    layout: bool
+    sections: map[string]bytes
+
+private fn resolve(state: webmvt::RenderState, scope: webmvt::Scope, path: []string) -> webmvt::Scope:
+    if len(path) == 0:
+        return scope
+    var doc = scope
+    var i = 0
+    if path[0] == "root":
+        doc = state.root
+        i = 1
+    while i < len(path):
+        doc = webmvt::field(doc, path[i])
+        i += 1
+    return doc
+
+private fn condition(state: webmvt::RenderState, scope: webmvt::Scope, path: []string) -> bool:
+    if len(path) == 1 && scope.index >= 0:
+        if path[0] == "@first":
+            return scope.index == 0
+        if path[0] == "@last":
+            return scope.index == scope.count - 1
+    let doc = webmvt::resolve(state, scope, path).document
+    let kind = json::kind(doc)
+    if kind == "null":
+        return false
+    if kind == "bool":
+        return json::boolValue(doc)
+    if kind == "array":
+        return len(json::items(doc)) > 0
+    if kind == "object":
+        return len(json::members(doc)) > 0
+    if kind == "string":
+        return json::stringValue(doc) != ""
+    throw "MVT numeric condition requires explicit boolean"
+    return false
+
+private fn display(scope: webmvt::Scope) -> string:
+    let doc = scope.document
+    let kind = json::kind(doc)
+    if kind == "string":
+        return json::stringValue(doc)
+    if kind == "null":
+        return ""
+    if kind == "bool" || kind == "number":
+        return doc.source.decode()
+    throw "MVT cannot interpolate a collection"
+    return ""
+
+private fn write(state: webmvt::RenderState, data: bytes):
+    if len(data) > 1048576 - len(state.out) || len(data) > state.remaining:
+        throw "MVT output limit"
+    state.out.extend(data)
+    state.remaining -= len(data)
+
+private fn renderValue(state: webmvt::RenderState, scope: webmvt::Scope, path: []string):
+    if len(path) == 1 && scope.index >= 0:
+        if path[0] == "@index":
+            webmvt::write(state, toString(scope.index).encode())
+            return
+        if path[0] == "@first" || path[0] == "@last":
+            if (path[0] == "@first" && scope.index == 0) || (path[0] == "@last" && scope.index == scope.count - 1):
+                webmvt::write(state, "true".encode())
+            else:
+                webmvt::write(state, "false".encode())
+            return
+    let value = webmvt::display(webmvt::resolve(state, scope, path))
+    let before = len(state.out)
+    var limit = 1048576
+    if state.remaining < limit - before:
+        limit = before + state.remaining
+    webfeatures::appendEscapedHtml(state.out, value, limit)
+    state.remaining -= len(state.out) - before
+
+private fn spendStep(state: webmvt::RenderState):
+    state.steps += 1
+    if state.steps > 32768:
+        throw "MVT expansion limit"
+
+# A request shares its step and byte budgets across partials, branches and layout.
+private fn run(state: webmvt::RenderState, program: webmvt::Program, first: int, last: int, scope: webmvt::Scope, depth: int):
+    if depth > 24:
+        throw "MVT recursion limit"
+    var i = first
+    while i < last:
+        webmvt::spendStep(state)
+        let op = program.ops[i]
+        if op.kind == "text":
+            webmvt::write(state, op.text)
+        elif op.kind == "value":
+            webmvt::renderValue(state, scope, op.path)
+        elif op.kind == "partial":
+            if !mapHas(state.engine.programs, op.name):
+                throw "MVT unknown partial"
+            let partial = state.engine.programs[op.name]
+            webmvt::run(state, partial, 0, len(partial.ops), webmvt::resolve(state, scope, op.path), depth + 1)
+        elif op.kind == "body" || op.kind == "yield":
+            if !state.layout:
+                throw "MVT layout slot outside layout"
+            if op.kind == "body":
+                webmvt::write(state, state.body)
+            elif mapHas(state.sections, op.name):
+                webmvt::write(state, state.sections[op.name])
+        else:
+            var end = op.end
+            if op.alternate >= 0:
+                end = op.alternate
+            if op.kind == "section":
+                if state.layout || depth != 0 || mapHas(state.sections, op.name):
+                    throw "MVT invalid or duplicate page section"
+                let previous = state.out
+                state.out = bytearray()
+                webmvt::run(state, program, i + 1, end, scope, depth + 1)
+                state.sections[op.name] = state.out.freeze()
+                state.out = previous
+            else:
+                if op.kind == "each":
+                    let selected = webmvt::resolve(state, scope, op.path)
+                    let items = json::items(selected.document)
+                    if len(items) == 0 && op.alternate >= 0:
+                        webmvt::run(state, program, op.alternate, op.end, scope, depth + 1)
+                    var index = 0
+                    for item in items:
+                        webmvt::spendStep(state)
+                        webmvt::run(state, program, i + 1, end, webmvt::scope(item, index, len(items)), depth + 1)
+                        index += 1
+                elif webmvt::condition(state, scope, op.path) == (op.kind == "if"):
+                    webmvt::run(state, program, i + 1, end, scope, depth + 1)
+                elif op.alternate >= 0:
+                    webmvt::run(state, program, op.alternate, op.end, scope, depth + 1)
+            i = op.end
+            continue
+        i += 1
+
+fn render(engine: webmvt::Templates, page: webmvt::Page) -> http::Response:
+    if !mapHas(engine.programs, page.template):
+        throw "MVT unknown template"
+    let root = webmvt::scope(json::parse(page.model.source), -1, 0)
+    let state = webmvt::RenderState{engine: engine, root: root, out: bytearray(), steps: 0, remaining: 2097152, body: "".encode(), layout: false, sections: {}}
+    let content = engine.programs[page.template]
+    webmvt::run(state, content, 0, len(content.ops), root, 0)
+    if page.layout != "":
+        if !mapHas(engine.programs, page.layout):
+            throw "MVT unknown layout"
+        state.body = state.out.freeze()
+        state.out = bytearray()
+        state.layout = true
+        let layout = engine.programs[page.layout]
+        webmvt::run(state, layout, 0, len(layout.ops), root, 0)
+    return http::response(page.status, "text/html; charset=utf-8", state.out.freeze())
+
+private struct ViewBinding:
+    engine: webmvt::Templates
+    view: Callable[http::Request, webmvt::Page]
+
+private fn reply(binding: webmvt::ViewBinding, request: http::Request) -> http::Response:
+    return webmvt::render(binding.engine, binding.view(request))
+
+fn addView(router: web::Router, engine: webmvt::Templates, method: string, path: string, view: Callable[http::Request, webmvt::Page]):
+    let binding = webmvt::ViewBinding{engine: engine, view: view}
+    web::add(router, method, path, bind[webmvt::ViewBinding, http::Request, http::Response](webmvt::reply, binding))

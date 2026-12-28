@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "strict_corpus_count": 306,
+  "min_trials": 7,
+  "max_relative_regression": 0.05,
+  "darwin_targets": {
+    "1": {
+      "seconds": 3.3,
+      "allocations": 1200000,
+      "bytes": 220000000
+    },
+    "auto": {
+      "seconds": 2.75,
+      "rss": 178257920,
+      "locks": 30000000
+    }
+  }
+}

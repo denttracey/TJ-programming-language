@@ -1,0 +1,1811 @@
+# Private scalar aggregate replacement. Mirrors internal/tj/ir/private_objects.go.
+fn sirPrivateAccessors(fs: []SIRFunction) -> SIRCallTemplates:
+    let out = sirEmptyCallTemplates()
+    let boundary = getEnv("TJ_COMPILER_PRIVATE_AGGREGATE_CALLS") == "1" || getEnv("TJ_COMPILER_NATIVE_AGGREGATE_ABI")=="1"
+    var candidates: []SIRFunction = []SIRFunction{}
+    var i = 0
+    while i < len(fs):
+        let f = fs[i]
+        i += 1
+        if len(f.blocks) != 1 || compilerPackedLen(f.blocks[0].instructions) > 32:
+            continue
+        let oi = sirObjectIndex(f.signatures,sirSignatureResult(f.signature))
+        let factory = boundary && oi >= 0 && f.signatures.objects[oi].constructible
+        if !sirScalarType(sirSignatureResult(f.signature)) && !factory:
+            continue
+        var managed = false
+        var ok = true
+        var j = 0
+        while j < sirVectorLen(f.signature.paramIDs):
+            if sirManagedType(sirSignatureParam(f.signature,j)):
+                managed = true
+            else if !sirScalarType(sirSignatureParam(f.signature,j)):
+                ok = false
+            j += 1
+        j = 0
+        while j < compilerPackedLen(f.blocks[0].instructions):
+            let op = sirOpcodeName(sirInstOp(f.typeArena,compilerPackedGet(f.blocks[0].instructions,j)))
+            if !(op == "root" || op == "box" || op == "const" || op == "add" || op == "sub" || op == "mul" || op == "neg" || op == "not" || sirCompare(op) || op == "field.read" || op == "field.write" || op == "field.write.scalar" || op == "array.read" || op == "array.write" || op == "map.read" || op == "map.write" || op == "poll" || (boundary && (op == "object.new" || op == "object.new.scalar" || op == "call"))):
+                ok = false
+            j += 1
+        if (managed || factory) && ok:
+            if boundary:
+                if sirVerifyFast(f).ok:
+                    push(out.entries,f)
+                    out.byName[f.name]=len(out.entries)
+            else:
+                push(candidates, f)
+    if boundary:
+        return out
+    let effects = sirAnalyzeEffects(candidates)
+    if !effects.ok:
+        return out
+    i = 0
+    while i < len(effects.functions):
+        let e = effects.functions[i]
+        var ok = !e.opaque
+        var j = 0
+        while j < len(e.params):
+            if e.params[j].retain || e.params[j].returnPath != "":
+                ok = false
+            j += 1
+        if ok:
+            push(out.entries, candidates[i])
+            out.byName[e.name] = len(out.entries)
+        i += 1
+    return out
+
+# Three low bits identify a virtual reference; the remaining bits are its ID.
+# Values stay in scalar columns rather than allocating a managed pair per use.
+fn sirVirtualRef(kind:int,id:int)->int:
+    return id*8+kind
+fn sirVirtualKind(ref:int)->int:
+    return ref%8
+fn sirVirtualID(ref:int)->int:
+    return ref/8
+
+struct SIRVirtualObject:
+    typ: string
+    values: []int
+    stack: int
+    keys: []int
+
+struct SIRVirtualState:
+    out: SIRFunction
+    objects: []SIRVirtualObject
+    constants: map[string]string
+    accessors: SIRCallTemplates
+    budget: int
+    allocations: int
+    boundary: bool
+
+fn sirVirtualBad() -> int:
+    return sirVirtualRef(0,-1)
+
+fn sirVirtualPoll(s: SIRVirtualState):
+    sirEmit0(s.out,0,"void",sirOpPoll(),"")
+
+fn sirVirtualField(s: SIRVirtualState, obj: int, name: string) -> int:
+    if sirVirtualKind(obj) != 3:
+        return -1
+    let oi = sirObjectIndex(s.out.signatures, s.objects[sirVirtualID(obj)].typ)
+    if oi < 0:
+        return -1
+    let fields = s.out.signatures.objects[oi].fields
+    var i = 0
+    while i < len(fields):
+        if fields[i].name == name:
+            return i
+        i += 1
+    return -1
+
+fn sirVirtualIndex(s: SIRVirtualState, obj: int, idx: int) -> int:
+    if sirVirtualKind(obj) != 3 || sirVirtualKind(idx) != 2 || sirArrayElem(s.objects[sirVirtualID(obj)].typ) == "":
+        return -1
+    let literal: string = mapGet(s.constants, intToString(sirVirtualID(idx)), "")
+    if !sirValidInt(literal):
+        return -1
+    let n = toInt(literal)
+    if n < 0 || n >= len(s.objects[sirVirtualID(obj)].values):
+        return -1
+    return n
+
+fn sirVirtualMapIndex(obj: SIRVirtualObject, key: int) -> int:
+    var i = 0
+    while i < len(obj.keys):
+        if obj.keys[i] == key:
+            return i
+        i += 1
+    return -1
+
+fn sirVirtualMapPut(obj: SIRVirtualObject, key: int, value: int):
+    let at = sirVirtualMapIndex(obj, key)
+    if at < 0:
+        push(obj.keys, key)
+        push(obj.values, value)
+    else:
+        obj.values[at] = value
+
+fn sirVirtualStackArray(s: SIRVirtualState, obj: SIRVirtualObject) -> bool:
+    if obj.stack >= 0:
+        return true
+    let elem = sirArrayElem(obj.typ)
+    let n = len(obj.values)
+    if !sirScalarType(elem) || n < 1 || n > 32:
+        return false
+    var operands: []int = []int{}
+    var i = 0
+    while i < n:
+        if sirVirtualKind(obj.values[i]) != 2:
+            return false
+        push(operands, sirVirtualID(obj.values[i]))
+        i += 1
+    obj.stack = sirEmitCode(s.out, 0, "stack.array." + intToString(n) + "." + elem, sirOpStackArrayNew(), "", operands)
+    return true
+
+fn sirVirtualExecute(s: SIRVirtualState, f: SIRFunction, params: []int, depth: int) -> int:
+    if depth > 3 || (!s.boundary && depth > 1) || len(params) != sirVectorLen(f.signature.paramIDs) || f.nextID < len(params) || f.nextID > 4096 || len(f.blocks) != 1 || f.blocks[0].end.kind != "ret":
+        return sirVirtualBad()
+    # The verified graph has a bounded dense ID range. Zero means absent.
+    let byID=bytearray(f.nextID*4)
+    var i=0
+    while i < len(params):
+        if params[i]<=0 || params[i]>4294967295:
+            return sirVirtualBad()
+        compilerPackedSet(byID,i,params[i])
+        i += 1
+    let scratch: []int = []int{}
+    i = 0
+    while i < compilerPackedLen(f.blocks[0].instructions):
+        let ins = compilerPackedGet(f.blocks[0].instructions,i)
+        i += 1
+        s.budget -= 1
+        if s.budget < 0:
+            return sirVirtualBad()
+        let args=scratch
+        compilerArrayTruncate(args,0)
+        let argCount=sirInstArgCount(f.typeArena,ins)
+        var j = 0
+        while j < argCount:
+            let a = compilerPackedGet(byID,sirInstArgGet(f.typeArena,ins,j))
+            if a == 0 || a == 4294967295:
+                return sirVirtualBad()
+            push(args, a)
+            j += 1
+        var r = sirVirtualBad()
+        let op = sirOpcodeName(sirInstOp(f.typeArena,ins))
+        if op == "root":
+            if sirVirtualKind(args[0])==5:
+                continue
+            if sirVirtualKind(args[0]) != 2 && sirVirtualKind(args[0]) != 3 && sirVirtualKind(args[0]) != 4:
+                return sirVirtualBad()
+            if sirInstArgGet(f.typeArena,ins,0) >= sirVectorLen(f.signature.paramIDs):
+                sirVirtualPoll(s)
+        else if op == "box":
+            if sirVirtualKind(args[0]) != 1:
+                return sirVirtualBad()
+            r = sirVirtualRef(2,sirVirtualID(args[0]))
+        else if op == "null":
+            r = sirVirtualRef(4,0)
+        else if op=="string.new" || op=="widen" || op=="runtime.call" || op=="unbox":
+            if getEnv("TJ_COMPILER_NATIVE_AGGREGATE_REFS")!="1" || (op=="runtime.call" && sirInstLiteral(f.typeArena,ins)!="len"):
+                return sirVirtualBad()
+            let ids:[]int=[]int{}
+            for a in args:
+                if sirVirtualKind(a)!=5:
+                    return sirVirtualBad()
+                push(ids,sirVirtualID(a))
+            let typ=sirInstType(f.typeArena,ins)
+            let id=sirEmitCode(s.out,0,typ,sirInstOp(f.typeArena,ins),sirInstLiteral(f.typeArena,ins),ids)
+            if sirManagedType(typ):
+                sirEmit1(s.out,0,"void",sirOpRoot(),"",id)
+                r=sirVirtualRef(5,id)
+            elif sirScalarType(typ):
+                r=sirVirtualRef(1,id)
+            else:
+                return sirVirtualBad()
+        else if op == "array.new" || op == "object.new" || op == "object.new.scalar" || op == "class.new":
+            j = 0
+            while j < len(args):
+                if op=="object.new.scalar" && sirVirtualKind(args[j])==1:
+                    args[j]=sirVirtualRef(2,sirVirtualID(args[j]))
+                if sirVirtualKind(args[j]) != 2 && sirVirtualKind(args[j]) != 3 && !(sirVirtualKind(args[j])==5 && (op=="object.new" || op=="object.new.scalar")) && !(op == "class.new" && sirVirtualKind(args[j]) == 4):
+                    return sirVirtualBad()
+                j += 1
+            r = sirVirtualRef(3,len(s.objects))
+            let owned:[]int=[]int{}
+            compilerArrayExtend(owned,args)
+            push(s.objects, SIRVirtualObject{typ: sirInstType(f.typeArena,ins), values: owned, stack: -1, keys: []int{}})
+            s.allocations += 1
+        else if op == "map.new":
+            if sirMapKey(sirInstType(f.typeArena,ins)) != "i64":
+                return sirVirtualBad()
+            let obj = SIRVirtualObject{typ: sirInstType(f.typeArena,ins), values: []int{}, stack: -1, keys: []int{}}
+            j = 0
+            while j < len(args):
+                let literal: string = mapGet(s.constants, intToString(sirVirtualID(args[j])), "")
+                let v = args[j + 1]
+                if sirVirtualKind(args[j]) != 2 || !sirValidInt(literal) || (sirVirtualKind(v) != 2 && sirVirtualKind(v) != 3):
+                    return sirVirtualBad()
+                sirVirtualMapPut(obj, toInt(literal), v)
+                j += 2
+            r = sirVirtualRef(3,len(s.objects))
+            push(s.objects, obj)
+            s.allocations += 1
+        else if op == "map.read" || op == "map.write":
+            if sirVirtualKind(args[0]) != 3 || sirVirtualKind(args[1]) != 2:
+                return sirVirtualBad()
+            let obj = s.objects[sirVirtualID(args[0])]
+            let literal: string = mapGet(s.constants, intToString(sirVirtualID(args[1])), "")
+            if sirMapKey(obj.typ) != "i64" || !sirValidInt(literal):
+                return sirVirtualBad()
+            let key = toInt(literal)
+            if op == "map.write":
+                let v = args[2]
+                if sirVirtualKind(v) != 2 && sirVirtualKind(v) != 3:
+                    return sirVirtualBad()
+                sirVirtualMapPut(obj, key, v)
+                sirVirtualPoll(s)
+            else:
+                let at = sirVirtualMapIndex(obj, key)
+                if at < 0:
+                    return sirVirtualBad()
+                else:
+                    let v = obj.values[at]
+                    if sirScalarType(sirInstType(f.typeArena,ins)):
+                        if sirVirtualKind(v) != 2:
+                            return sirVirtualBad()
+                        r = sirVirtualRef(1,sirVirtualID(v))
+                        sirVirtualPoll(s)
+                    else:
+                        if sirVirtualKind(v) != 3:
+                            return sirVirtualBad()
+                        r = v
+        else if op == "field.read" || op == "field.write" || op == "field.write.scalar" || op == "array.read" || op == "array.write":
+            if sirVirtualKind(args[0])==5:
+                if getEnv("TJ_COMPILER_NATIVE_AGGREGATE_REFS")!="1" || (op!="field.read" && op!="array.read"):
+                    return sirVirtualBad()
+                let ids:[]int=[sirVirtualID(args[0])]
+                if op=="array.read":
+                    let a=args[1]
+                    if sirInstLiteral(f.typeArena,ins)=="raw":
+                        if sirVirtualKind(a)!=1:
+                            return sirVirtualBad()
+                        push(ids,sirVirtualID(a))
+                    else:
+                        if sirVirtualKind(a)!=2:
+                            return sirVirtualBad()
+                        let v=sirEmit1(s.out,0,"box.i64",sirOpBox(),"",sirVirtualID(a))
+                        sirEmit1(s.out,0,"void",sirOpRoot(),"",v)
+                        push(ids,v)
+                let typ=sirInstType(f.typeArena,ins)
+                let v=sirEmitCode(s.out,0,typ,sirInstOp(f.typeArena,ins),sirInstLiteral(f.typeArena,ins),ids)
+                var kind=1
+                if sirManagedType(typ):
+                    sirEmit1(s.out,0,"void",sirOpRoot(),"",v)
+                    kind=5
+                elif !sirScalarType(typ):
+                    return sirVirtualBad()
+                let encoded=sirVirtualRef(kind,v)
+                if encoded<=0 || encoded>=4294967295:
+                    return sirVirtualBad()
+                compilerPackedSet(byID,sirInstId(f.typeArena,ins),encoded)
+                continue
+            var idx = -1
+            if op == "field.read" || op == "field.write" || op == "field.write.scalar":
+                idx = sirVirtualField(s, args[0], sirInstLiteral(f.typeArena,ins))
+            else:
+                idx = sirVirtualIndex(s, args[0], args[1])
+            if sirVirtualKind(args[0]) != 3:
+                return sirVirtualBad()
+            let obj = s.objects[sirVirtualID(args[0])]
+            if (op == "array.read" || op == "array.write") && (idx < 0 || obj.stack >= 0):
+                if sirVirtualKind(args[1]) != 2 || !sirVirtualStackArray(s, obj):
+                    return sirVirtualBad()
+                if op == "array.read":
+                    r = sirVirtualRef(1,sirEmit2(s.out,0,sirInstType(f.typeArena,ins),sirOpStackArrayRead(),"",obj.stack,sirVirtualID(args[1])))
+                    let encoded=r
+                    if encoded<=0 || encoded>=4294967295:
+                        return sirVirtualBad()
+                    compilerPackedSet(byID,sirInstId(f.typeArena,ins),encoded)
+                else:
+                    if sirVirtualKind(args[2]) != 2:
+                        return sirVirtualBad()
+                    sirEmit3(s.out,0,"void",sirOpStackArrayWrite(),"",obj.stack,sirVirtualID(args[1]),sirVirtualID(args[2]))
+                sirVirtualPoll(s)
+                continue
+            if idx < 0:
+                return sirVirtualBad()
+            if op == "field.write" || op == "field.write.scalar" || op == "array.write":
+                var v = args[len(args)-1]
+                if op=="field.write.scalar" && sirVirtualKind(v)==1:
+                    v=sirVirtualRef(2,sirVirtualID(v))
+                if sirVirtualKind(v) != 2 && sirVirtualKind(v) != 3 && !(sirVirtualKind(v)==5 && getEnv("TJ_COMPILER_NATIVE_AGGREGATE_REFS")=="1" && op=="field.write" && sirManagedType(sirFieldType(f.signatures,obj.typ,sirInstLiteral(f.typeArena,ins)))):
+                    return sirVirtualBad()
+                obj.values[idx] = v
+                sirVirtualPoll(s)
+            else:
+                let v = obj.values[idx]
+                if sirScalarType(sirInstType(f.typeArena,ins)):
+                    if sirVirtualKind(v) != 2:
+                        return sirVirtualBad()
+                    r = sirVirtualRef(1,sirVirtualID(v))
+                    sirVirtualPoll(s)
+                else:
+                    if sirVirtualKind(v) != 3 && sirVirtualKind(v)!=5:
+                        return sirVirtualBad()
+                    if sirVirtualKind(v)==5:
+                        sirVirtualPoll(s)
+                    r = v
+        else if op == "class.init" || op == "method.call":
+            if sirVirtualKind(args[0]) != 3 || depth != 0:
+                return sirVirtualBad()
+            let typ = s.objects[sirVirtualID(args[0])].typ
+            var name = sirInstLiteral(f.typeArena,ins)
+            if op == "class.init":
+                name = "init"
+            let targetIndex = sirCount(s.accessors.byName, typ + "#" + name) - 1
+            if targetIndex < 0:
+                return sirVirtualBad()
+            let target = s.accessors.entries[targetIndex]
+            if sirVectorLen(target.signature.paramIDs) != len(args):
+                return sirVirtualBad()
+            j = 0
+            while j < sirVectorLen(target.signature.paramIDs):
+                if (sirManagedType(sirSignatureParam(target.signature,j)) && sirVirtualKind(args[j]) != 3) || (sirScalarType(sirSignatureParam(target.signature,j)) && sirVirtualKind(args[j]) != 1):
+                    return sirVirtualBad()
+                j += 1
+            sirVirtualPoll(s)
+            let v = sirVirtualExecute(s, target, args, depth + 1)
+            if sirVirtualKind(v) == 0:
+                return sirVirtualBad()
+            if op == "method.call":
+                r = v
+            sirVirtualPoll(s)
+        else if op == "call":
+            let targetIndex = sirCount(s.accessors.byName, sirInstLiteral(f.typeArena,ins)) - 1
+            let abiIndex=sirCount(s.accessors.byName,"@abi:"+sirInstLiteral(f.typeArena,ins))-1
+            if abiIndex>=0 && targetIndex>=0 && !sirNativeAliasConflict(s.accessors.entries[abiIndex],args):
+                r=sirVirtualNativeAggregateCall(s,s.accessors.entries[targetIndex],s.accessors.entries[abiIndex],args)
+                if sirVirtualKind(r)==0:
+                    return sirVirtualBad()
+            else if targetIndex >= 0 && (depth == 0 || s.boundary):
+                let target = s.accessors.entries[targetIndex]
+                j = 0
+                while j < sirVectorLen(target.signature.paramIDs):
+                    if (sirManagedType(sirSignatureParam(target.signature,j)) && sirVirtualKind(args[j]) != 3) || (sirScalarType(sirSignatureParam(target.signature,j)) && sirVirtualKind(args[j]) != 1):
+                        return sirVirtualBad()
+                    j += 1
+                sirVirtualPoll(s)
+                r = sirVirtualExecute(s, target, args, depth + 1)
+                if sirVirtualKind(r) == 0:
+                    return sirVirtualBad()
+                sirVirtualPoll(s)
+            else:
+                var operands: []int = []int{}
+                j = 0
+                while j < len(args):
+                    if sirVirtualKind(args[j]) != 1:
+                        return sirVirtualBad()
+                    push(operands, sirVirtualID(args[j]))
+                    j += 1
+                if !sirScalarType(sirInstType(f.typeArena,ins)):
+                    return sirVirtualBad()
+                let id = sirEmit(s.out, 0, sirInstType(f.typeArena,ins), op, sirInstLiteral(f.typeArena,ins), operands)
+                r = sirVirtualRef(1,id)
+                sirVirtualPoll(s)
+        else if op == "const" || op == "add" || op == "sub" || op == "mul" || op == "div" || op == "rem" || op == "neg" || op == "not" || sirCompare(op) || op == "poll" || op == "alloca" || op == "load" || op == "store":
+            var operands: []int = []int{}
+            j = 0
+            while j < len(args):
+                if sirVirtualKind(args[j]) != 1:
+                    return sirVirtualBad()
+                push(operands, sirVirtualID(args[j]))
+                j += 1
+            let id = sirEmit(s.out, 0, sirInstType(f.typeArena,ins), op, sirInstLiteral(f.typeArena,ins), operands)
+            if sirInstTypeCode(f.typeArena,ins) != 4:
+                r = sirVirtualRef(1,id)
+            if op == "const" && sirInstTypeCode(f.typeArena,ins) == 1:
+                s.constants[intToString(id)] = sirInstLiteral(f.typeArena,ins)
+        else:
+            return sirVirtualBad()
+        if sirVirtualKind(r) != 0:
+            let encoded=r
+            if encoded<=0 || encoded>=4294967295:
+                return sirVirtualBad()
+            compilerPackedSet(byID,sirInstId(f.typeArena,ins),encoded)
+    let r=compilerPackedGet(byID,f.blocks[0].end.value)
+    if r==0 || r==4294967295:
+        return sirVirtualBad()
+    if sirVirtualKind(r)==1:
+        return r
+    if s.boundary && depth>0 && sirVirtualKind(r)==5 && sirNativeDirectReference(f,sirSignatureResult(f.signature)):
+        return r
+    if s.boundary && depth>0 && sirVirtualKind(r)==3 && s.objects[sirVirtualID(r)].typ==sirSignatureResult(f.signature):
+        let oi=sirObjectIndex(f.signatures,sirSignatureResult(f.signature))
+        if oi>=0 && f.signatures.objects[oi].constructible:
+            return r
+    return sirVirtualBad()
+
+fn sirReplacePrivateObjects(f: SIRFunction, accessors: SIRCallTemplates) -> SIRFunction:
+    if len(f.blocks) != 1 || !sirScalarType(sirSignatureResult(f.signature)) || !sirHasManagedRoots(f):
+        return f
+    var i = 0
+    while i < sirVectorLen(f.signature.paramIDs):
+        if !sirScalarType(sirSignatureParam(f.signature,i)) && !(getEnv("TJ_COMPILER_NATIVE_AGGREGATE_REFS")=="1" && sirManagedType(sirSignatureParam(f.signature,i))):
+            return f
+        i += 1
+    let boundary=getEnv("TJ_COMPILER_PRIVATE_AGGREGATE_CALLS")=="1" || getEnv("TJ_COMPILER_NATIVE_AGGREGATE_ABI")=="1"
+    var has = false
+    i = 0
+    while i < compilerPackedLen(f.blocks[0].instructions):
+        let ins=compilerPackedGet(f.blocks[0].instructions,i)
+        let op = sirOpcodeName(sirInstOp(f.typeArena,ins))
+        if boundary && op=="call" && sirCount(accessors.byName,sirInstLiteral(f.typeArena,ins))>0:
+            let oi=sirObjectIndex(f.signatures,sirInstType(f.typeArena,ins))
+            if oi>=0 && f.signatures.objects[oi].constructible:
+                has=true
+                break
+        if op == "object.new" || op == "object.new.scalar" || op == "array.new" || op == "class.new" || op == "map.new":
+            has = true
+            break
+        i += 1
+    if !has || !sirVerifyFast(f).ok:
+        return f
+    let out = sirNewSameSignature(f)
+    let state = SIRVirtualState{out: out, objects: []SIRVirtualObject{}, constants: {"": ""}, accessors: accessors, budget: 256, allocations: 0, boundary: boundary}
+    var params: []int = []int{}
+    i = 0
+    while i < sirVectorLen(f.signature.paramIDs):
+        var kind=1
+        if sirManagedType(sirSignatureParam(f.signature,i)):
+            kind=5
+            sirEmit1(out,0,"void",sirOpRoot(),"",i)
+        push(params, sirVirtualRef(kind,i))
+        i += 1
+    let result = sirVirtualExecute(state, f, params, 0)
+    if sirVirtualKind(result) != 1 || state.allocations == 0:
+        return f
+    out.blocks[0].end = SIRTerminator{kind: "ret", value: sirVirtualID(result), targets: []int{}}
+    if !sirVerifyFast(out).ok:
+        return f
+    return out
+
+# Independent object identities can be replaced with scalar stack fields and
+# GC-scanned reference fields. No pointer to the virtual owner is emitted.
+fn sirPromoteFieldStore(out: SIRFunction, b: int, typ: string, slot: int, value: int, defs: map[string]int, raw:bool):
+    if sirScalarType(typ):
+        var scalar=value
+        if !raw:
+            scalar = defs[intToString(value)] - 1
+        sirEmit2(out,b,"void",sirOpStore(),"",slot,scalar)
+    else:
+        sirEmit2(out, b, "void", sirOpRootStore(), "", slot, value)
+
+fn sirPromotePrivateFields(f: SIRFunction) -> SIRFunction:
+    if f.nextID > 384 || len(f.blocks) > 48:
+        return f
+    var current = f
+    var round = 0
+    while round < 8:
+        let next = sirPromoteOneFieldObject(current)
+        if next.nextID == current.nextID:
+            break
+        current = next
+        round += 1
+    return current
+
+fn sirPromoteOneFieldObject(f: SIRFunction) -> SIRFunction:
+    var candidates: []int = []int{}
+    var b = 0
+    while b < len(f.blocks):
+        let instructions = f.blocks[b].instructions
+        var i = 0
+        while i < compilerPackedLen(instructions):
+            let ins = compilerPackedGet(instructions,i)
+            if (sirInstOp(f.typeArena,ins) == sirOpObjectNew() || sirInstOp(f.typeArena,ins) == sirOpScalarObjectNew()) && sirInstArgCount(f.typeArena,ins) > 0 && sirInstArgCount(f.typeArena,ins) <= 16:
+                push(candidates, ins)
+            i += 1
+        b += 1
+    if len(candidates) == 0:
+        return f
+    var defs: map[string]int = {"": 0}
+    b = 0
+    while b < len(f.blocks):
+        var i = 0
+        while i < compilerPackedLen(f.blocks[b].instructions):
+            let ins = compilerPackedGet(f.blocks[b].instructions,i)
+            if sirInstOp(f.typeArena,ins) == sirOpBox():
+                defs[intToString(sirInstId(f.typeArena,ins))] = sirInstArgGet(f.typeArena,ins,0) + 1
+            i += 1
+        b += 1
+    var c = 0
+    while c < len(candidates):
+        let obj = candidates[c]
+        c += 1
+        let oi = sirObjectIndex(f.signatures, sirInstType(f.typeArena,obj))
+        if oi < 0:
+            continue
+        let fields = f.signatures.objects[oi].fields
+        if len(fields) != sirInstArgCount(f.typeArena,obj):
+            continue
+        var ok = true
+        var boxes: map[string]int = {"": 0}
+        var i = 0
+        while i < len(fields):
+            let typ = fields[i].type
+            if sirScalarType(typ):
+                if sirInstOp(f.typeArena,obj)!=sirOpScalarObjectNew():
+                    let k = intToString(sirInstArgGet(f.typeArena,obj,i))
+                    if sirCount(defs, k) == 0:
+                        ok = false
+                    boxes[k] = 1
+            else if !sirManagedType(typ) || !sirValueType(typ):
+                ok = false
+            i += 1
+        var allocBlock = -1
+        var escapes: []int = []int{}
+        b = 0
+        while b < len(f.blocks):
+            let block = f.blocks[b]
+            var at = -1
+            i = 0
+            while i < compilerPackedLen(block.instructions):
+                let ins = compilerPackedGet(block.instructions,i)
+                if sirInstId(f.typeArena,ins) == sirInstId(f.typeArena,obj):
+                    allocBlock = b
+                var j = 0
+                while j < sirInstArgCount(f.typeArena,ins):
+                    if sirInstArgGet(f.typeArena,ins,j) == sirInstId(f.typeArena,obj) && !(j == 0 && (sirInstOp(f.typeArena,ins) == sirOpRoot() || sirInstOp(f.typeArena,ins) == sirOpFieldRead() || sirInstOp(f.typeArena,ins) == sirOpFieldWrite() || sirInstOp(f.typeArena,ins) == sirOpScalarFieldWrite())) && at < 0:
+                        at = i
+                    j += 1
+                i += 1
+            if block.end.kind != "br" && block.end.value == sirInstId(f.typeArena,obj) && at < 0:
+                at = compilerPackedLen(block.instructions)
+            push(escapes, at)
+            b += 1
+        b = 0
+        while b < len(f.blocks):
+            if escapes[b] >= 0 && (b == allocBlock || !sirEscapeRegionEndsIdentity(f, sirInstId(f.typeArena,obj), b, allocBlock)):
+                ok = false
+            b += 1
+        if !ok:
+            continue
+        b = 0
+        while b < len(f.blocks) && ok:
+            let block = f.blocks[b]
+            i = 0
+            while i < compilerPackedLen(block.instructions):
+                let ins = compilerPackedGet(block.instructions,i)
+                if (escapes[b] < 0 || i < escapes[b]) && sirInstOp(f.typeArena,ins) == sirOpFieldWrite() && sirInstArgGet(f.typeArena,ins,0) == sirInstId(f.typeArena,obj) && sirScalarType(sirFieldType(f.signatures, sirInstType(f.typeArena,obj), sirInstLiteral(f.typeArena,ins))):
+                    let k = intToString(sirInstArgGet(f.typeArena,ins,1))
+                    if sirCount(defs, k) == 0:
+                        ok = false
+                    boxes[k] = 1
+                i += 1
+            b += 1
+        if !ok:
+            continue
+        b = 0
+        while b < len(f.blocks):
+            let block = f.blocks[b]
+            if block.end.kind != "br":
+                boxes[intToString(block.end.value)] = 0
+            i = 0
+            while i < compilerPackedLen(block.instructions):
+                let ins = compilerPackedGet(block.instructions,i)
+                var j = 0
+                while j < sirInstArgCount(f.typeArena,ins):
+                    if !(sirInstOp(f.typeArena,ins) == sirOpRoot() || sirInstId(f.typeArena,ins) == sirInstId(f.typeArena,obj) || ((escapes[b] < 0 || i < escapes[b]) && sirInstOp(f.typeArena,ins) == sirOpFieldWrite() && j == 1 && sirInstArgGet(f.typeArena,ins,0) == sirInstId(f.typeArena,obj))):
+                        boxes[intToString(sirInstArgGet(f.typeArena,ins,j))] = 0
+                    j += 1
+                i += 1
+            b += 1
+        let out = sirNewSameSignature(f)
+        out.nextID = f.nextID
+        while len(out.blocks) < len(f.blocks):
+            sirAddBlock(out)
+        var prefix = 0
+        i = 0
+        while i < sirVectorLen(f.signature.paramIDs):
+            if sirManagedType(sirSignatureParam(f.signature,i)):
+                prefix += 1
+            i += 1
+        i = 0
+        while i < prefix:
+            compilerPackedPush(out.blocks[0].instructions, compilerPackedGet(f.blocks[0].instructions,i))
+            i += 1
+        var slots: map[string]int = {"": 0}
+        i = 0
+        while i < len(fields):
+            let field = fields[i]
+            var typ = "stack." + field.type
+            var op = "alloca"
+            if !sirScalarType(field.type):
+                typ = "rootslot." + field.type
+                op = "root.slot"
+            slots[field.name] = sirEmit(out, 0, typ, op, "", []int{})
+            i += 1
+        b = 0
+        while b < len(f.blocks):
+            let block = f.blocks[b]
+            out.blocks[b].end = block.end
+            var heap = -1
+            i = 0
+            if b == 0:
+                i = prefix
+            while i < compilerPackedLen(block.instructions):
+                let ins = compilerPackedGet(block.instructions,i)
+                if escapes[b] == i:
+                    heap = sirMaterializeFields(out, b, obj, fields, slots)
+                var replacement = ins
+                var poll = false
+                if sirInstId(f.typeArena,ins) == sirInstId(f.typeArena,obj):
+                    var j = 0
+                    while j < len(fields):
+                        let field = fields[j]
+                        sirPromoteFieldStore(out, b, field.type, sirCount(slots, field.name), sirInstArgGet(f.typeArena,ins,j), defs, sirInstOp(f.typeArena,obj)==sirOpScalarObjectNew())
+                        j += 1
+                    poll = true
+                else if (sirInstOp(f.typeArena,ins) == sirOpRoot() && (sirInstArgGet(f.typeArena,ins,0) == sirInstId(f.typeArena,obj) || sirCount(boxes, intToString(sirInstArgGet(f.typeArena,ins,0))) != 0)) || sirCount(boxes, intToString(sirInstId(f.typeArena,ins))) != 0:
+                    poll = true
+                else if (escapes[b] < 0 || i < escapes[b]) && sirInstOp(f.typeArena,ins) == sirOpFieldRead() && sirInstArgGet(f.typeArena,ins,0) == sirInstId(f.typeArena,obj):
+                    var op = sirOpLoad()
+                    if sirManagedType(sirInstType(f.typeArena,ins)):
+                        op = sirOpRootLoad()
+                    replacement = sirMakeInstructionIDs(out.typeArena, sirInstId(f.typeArena,ins), sirInstType(f.typeArena,ins), op, [sirCount(slots, sirInstLiteral(f.typeArena,ins))], "", []int{})
+                else if (escapes[b] < 0 || i < escapes[b]) && (sirInstOp(f.typeArena,ins) == sirOpFieldWrite() || sirInstOp(f.typeArena,ins) == sirOpScalarFieldWrite()) && sirInstArgGet(f.typeArena,ins,0) == sirInstId(f.typeArena,obj):
+                    sirPromoteFieldStore(out, b, sirFieldType(f.signatures, sirInstType(f.typeArena,obj), sirInstLiteral(f.typeArena,ins)), sirCount(slots, sirInstLiteral(f.typeArena,ins)), sirInstArgGet(f.typeArena,ins,1), defs, sirInstOp(f.typeArena,ins)==sirOpScalarFieldWrite())
+                    poll = true
+                if poll:
+                    replacement = sirMakeInstructionEmpty(out.typeArena, sirInstId(f.typeArena,ins), "void", sirOpPoll(), "")
+                if heap >= 0:
+                    var args: []int = []int{}
+                    var j = 0
+                    while j < sirInstArgCount(f.typeArena,replacement):
+                        var arg = sirInstArgGet(f.typeArena,replacement,j)
+                        if arg == sirInstId(f.typeArena,obj):
+                            arg = heap
+                        push(args, arg)
+                        j += 1
+                    replacement = sirMakeInstructionWithPred(out.typeArena, sirInstId(f.typeArena,replacement), sirInstType(f.typeArena,replacement), sirInstOp(f.typeArena,replacement), args, sirInstLiteral(f.typeArena,replacement), f.typeArena, replacement)
+                compilerPackedPush(out.blocks[b].instructions, replacement)
+                if sirInstOp(f.typeArena,ins) == sirOpFieldRead() && sirInstOp(f.typeArena,replacement) == sirOpLoad():
+                    sirEmit0(out,b,"void",sirOpPoll(),"")
+                i += 1
+            if escapes[b] == compilerPackedLen(block.instructions):
+                heap = sirMaterializeFields(out, b, obj, fields, slots)
+            if heap >= 0 && block.end.kind == "ret" && block.end.value == sirInstId(f.typeArena,obj):
+                out.blocks[b].end = SIRTerminator{kind: "ret", value: heap, targets: []int{}}
+            b += 1
+        if sirVerifyFast(out).ok:
+            return out
+    return f
+
+fn sirMaterializeFields(out: SIRFunction, b: int, obj: int, fields: []SIRField, slots: map[string]int) -> int:
+    var args: []int = []int{}
+    var i = 0
+    while i < len(fields):
+        let field = fields[i]
+        let slot = sirCount(slots, field.name)
+        var value = -1
+        if sirScalarType(field.type):
+            let scalar = sirEmit1(out, b, field.type, sirOpLoad(), "", slot)
+            value = scalar
+            if sirInstOp(out.typeArena,obj)!=sirOpScalarObjectNew():
+                value = sirEmit1(out, b, "box." + field.type, sirOpBox(), "", scalar)
+                sirEmit1(out, b, "void", sirOpRoot(), "", value)
+        else:
+            value = sirEmit1(out, b, field.type, sirOpRootLoad(), "", slot)
+            sirEmit1(out, b, "void", sirOpRoot(), "", value)
+        push(args, value)
+        i += 1
+    let id = sirEmitCode(out, b, sirInstType(out.typeArena,obj), sirInstOp(out.typeArena,obj), "", args)
+    sirEmit1(out, b, "void", sirOpRoot(), "", id)
+    return id
+
+# Numeric transfer classification avoids decoding a string for every opcode.
+# The root instruction itself is a transfer for an unused result or parameter.
+fn sirRootTransferCode(op: int) -> bool:
+    return op == sirOpRoot() || op == sirOpRootStore() || (sirManagedOperation(op)) || op == sirOpCall() || (sirRuntimeOperation(op))
+
+# Batch the same conservative reachability proof once per candidate block.
+# The verifier independently rechecks the individual inserted clears.
+fn sirRootFutureUses(f:SIRFunction,b:int,scratch:SIRRootScratch,future:bytearray)->bool:
+    let missing=len(f.blocks)-compilerPackedLen(scratch.seen)
+    if missing>0:
+        compilerPackedFill(scratch.seen,missing,0)
+        compilerPackedFill(scratch.queue,missing,0)
+    if scratch.visitEpoch>=2147483647:
+        var i=0
+        while i<compilerPackedLen(scratch.seen):
+            compilerPackedSet(scratch.seen,i,0)
+            i+=1
+        scratch.visitEpoch=0
+    scratch.visitEpoch+=1
+    let epoch=scratch.visitEpoch
+    compilerPackedSet(scratch.seen,b,epoch)
+    compilerPackedSet(scratch.queue,0,b)
+    var head=0
+    var tail=1
+    while head<tail:
+        let at=compilerPackedGet(scratch.queue,head)
+        head+=1
+        let block=f.blocks[at]
+        if block.end.kind!="br" && block.end.value>=0 && block.end.value<f.nextID:
+            compilerPackedSet(future,block.end.value,b+1)
+        if at!=b:
+            var sirRowIter1=0
+            while sirRowIter1<compilerPackedLen(block.instructions):
+                let ins=compilerPackedGet(block.instructions,sirRowIter1)
+                sirRowIter1+=1
+                if sirInstOp(f.typeArena,ins)!=sirOpRootClear():
+                    var j=0
+                    while j<sirInstArgCount(f.typeArena,ins):
+                        compilerPackedSet(future,sirInstArgGet(f.typeArena,ins,j),b+1)
+                        j+=1
+        for target in block.end.targets:
+            if target==b:
+                return false
+            if compilerPackedGet(scratch.seen,target)!=epoch:
+                compilerPackedSet(scratch.seen,target,epoch)
+                compilerPackedSet(scratch.queue,tail,target)
+                tail+=1
+    return true
+
+fn sirShortenRootsScratch(f: SIRFunction, scratch: SIRRootScratch, last: bytearray) -> SIRFunction:
+    if f.nextID > 768 || len(f.blocks) > 64 || !sirHasManagedRoots(f):
+        return f
+    let types=scratch.types
+    compilerArrayTruncate(types,0)
+    let alreadyCleared=scratch.cleared
+    let future=scratch.future
+    alreadyCleared.clear()
+    future.clear()
+    compilerPackedFill(alreadyCleared,f.nextID,0)
+    compilerPackedFill(future,f.nextID,0)
+    while len(types)<f.nextID:
+        push(types,"")
+    let loopLocal=getEnv("TJ_COMPILER_LOOP_ROOT_LIFETIME")=="1"
+    let crossBlock=getEnv("TJ_COMPILER_CROSS_BLOCK_LIFETIME")=="1"
+    var paramRoots = 0
+    var i = 0
+    while i < sirVectorLen(f.signature.paramIDs):
+        types[i] = sirSignatureParam(f.signature,i)
+        if sirManagedType(sirSignatureParam(f.signature,i)):
+            paramRoots += 1
+        i += 1
+    var b = 0
+    while b < len(f.blocks):
+        i = 0
+        while i < compilerPackedLen(f.blocks[b].instructions):
+            let ins = compilerPackedGet(f.blocks[b].instructions,i)
+            types[sirInstId(f.typeArena,ins)] = sirInstType(f.typeArena,ins)
+            if sirInstOp(f.typeArena,ins) == sirOpRootClear():
+                compilerPackedSet(alreadyCleared, sirInstArgGet(f.typeArena,ins,0), 1)
+            i += 1
+        b += 1
+    var out=f
+    # Packed last-use scratch is private to the rendering worker. The high
+    # bits identify the block; a 1024 stride exceeds the verified 768-ID cap.
+    last.clear()
+    compilerPackedFill(last,f.nextID,0)
+    let positions=scratch.positions
+    let values=scratch.values
+    b = 0
+    while b < len(f.blocks):
+        let block = f.blocks[b]
+        # Schedule only actual changes; otherwise preserve the original block.
+        positions.clear()
+        values.clear()
+        let stamp=(b+1)*1024
+        i = 0
+        while i < compilerPackedLen(block.instructions):
+            let use = compilerPackedGet(block.instructions,i)
+            if sirInstOp(f.typeArena,use) != sirOpRootClear():
+                var a = 0
+                while a < sirInstArgCount(f.typeArena,use):
+                    compilerPackedSet(last,sirInstArgGet(f.typeArena,use,a),stamp+i+1)
+                    a += 1
+            i += 1
+        var proofReady=false
+        var acyclic=false
+        i = 0
+        while i < compilerPackedLen(block.instructions):
+            let ins = compilerPackedGet(block.instructions,i)
+            if sirRootTransferCode(sirInstOp(f.typeArena,ins)):
+                var at = i
+                if sirManagedType(sirInstType(f.typeArena,ins)):
+                    at += 1
+                if sirInstOp(f.typeArena,ins) == sirOpRoot() && b == 0 && i < paramRoots:
+                    at = paramRoots - 1
+                if at < compilerPackedLen(block.instructions):
+                    var j = 0
+                    while j < sirInstArgCount(f.typeArena,ins):
+                        let value = sirInstArgGet(f.typeArena,ins,j)
+                        if compilerPackedGet(last,value) <= stamp+at+1 && compilerPackedGet(alreadyCleared, value) == 0 && sirManagedType(types[value]):
+                            var prior = 0
+                            while prior < j && sirInstArgGet(f.typeArena,ins,prior) != value:
+                                prior += 1
+                            if prior == j:
+                                if !proofReady:
+                                    acyclic=sirRootFutureUses(f,b,scratch,future)
+                                    proofReady=true
+                                if (acyclic && compilerPackedGet(future,value)!=b+1) || (!acyclic && loopLocal && sirLocalRootDefinition(f,value,b,at) && sirRootCanClearScratch(f,value,b,at,scratch)) || (crossBlock && value>=sirVectorLen(f.signature.paramIDs) && sirRootCanClearScratch(f,value,b,at,scratch)):
+                                    compilerPackedPush(positions, at)
+                                    compilerPackedPush(values, value)
+                        j += 1
+            i += 1
+        if compilerPackedLen(values) == 0:
+            if out.nextID!=f.nextID:
+                out.blocks[b]=block
+        else:
+            if out.nextID==f.nextID:
+                out=sirNewSameSignature(f)
+                out.nextID=f.nextID
+                while len(out.blocks)<len(f.blocks):
+                    sirAddBlock(out)
+                var previous=0
+                while previous<b:
+                    out.blocks[previous]=f.blocks[previous]
+                    previous+=1
+            out.blocks[b].end = block.end
+            var pending = 0
+            i = 0
+            while i < compilerPackedLen(block.instructions):
+                compilerPackedPush(out.blocks[b].instructions, compilerPackedGet(block.instructions,i))
+                while pending < compilerPackedLen(values) && compilerPackedGet(positions, pending) == i:
+                    sirEmit1(out, b, "void", sirOpRootClear(), "", compilerPackedGet(values, pending))
+                    pending += 1
+                i += 1
+        b += 1
+    if out.nextID != f.nextID && sirVerifyFast(out).ok:
+        return out
+    return f
+
+fn sirShortenRoots(f: SIRFunction) -> SIRFunction:
+    return sirShortenRootsScratch(f, sirNewRootScratch(), bytearray())
+
+fn sirPromoteCFGArrays(f: SIRFunction) -> SIRFunction:
+    if len(f.blocks) > 48 || f.nextID > 384:
+        return f
+    var current = f
+    var round = 0
+    while round < 8:
+        var next = sirPromoteTracedArray(current)
+        if next.nextID == current.nextID && len(current.blocks) >= 2:
+            next = sirPromoteOneCFGArray(current)
+        # Stack promotion always adds a poll for every access. With no accesses
+        # it can preserve nextID, so stop after accepting the returned graph.
+        let changed = next.nextID != current.nextID
+        current = next
+        if !changed:
+            break
+        round += 1
+    return current
+
+fn sirPromoteOneCFGArray(f: SIRFunction) -> SIRFunction:
+    var candidates: []int = []int{}
+    var i = 0
+    while i < compilerPackedLen(f.blocks[0].instructions):
+        let ins = compilerPackedGet(f.blocks[0].instructions,i)
+        if sirInstOp(f.typeArena,ins) == sirOpArrayNew() && sirScalarType(sirArrayElem(sirInstType(f.typeArena,ins))) && sirInstArgCount(f.typeArena,ins) > 0 && sirInstArgCount(f.typeArena,ins) <= 32:
+            push(candidates, ins)
+        i += 1
+    if len(candidates) == 0:
+        return f
+    var defs: map[string]int = {"": 0}
+    var b = 0
+    while b < len(f.blocks):
+        i = 0
+        while i < compilerPackedLen(f.blocks[b].instructions):
+            let ins = compilerPackedGet(f.blocks[b].instructions,i)
+            if sirInstOp(f.typeArena,ins) == sirOpBox():
+                defs[intToString(sirInstId(f.typeArena,ins))] = sirInstArgGet(f.typeArena,ins,0) + 1
+            i += 1
+        b += 1
+    var c = 0
+    while c < len(candidates):
+        let obj = candidates[c]
+        c += 1
+        var boxes: map[string]int = {"": 0}
+        var ok = true
+        i = 0
+        while i < sirInstArgCount(f.typeArena,obj):
+            let key = intToString(sirInstArgGet(f.typeArena,obj,i))
+            if sirCount(defs, key) == 0:
+                ok = false
+            boxes[key] = 1
+            i += 1
+        b = 0
+        while b < len(f.blocks) && ok:
+            let block = f.blocks[b]
+            if block.end.kind != "br" && block.end.value == sirInstId(f.typeArena,obj):
+                ok = false
+            i = 0
+            while i < compilerPackedLen(block.instructions):
+                let ins = compilerPackedGet(block.instructions,i)
+                var j = 0
+                while j < sirInstArgCount(f.typeArena,ins):
+                    if sirInstArgGet(f.typeArena,ins,j) == sirInstId(f.typeArena,obj) && !(j == 0 && (sirInstOp(f.typeArena,ins) == sirOpRoot() || sirInstOp(f.typeArena,ins) == sirOpArrayRead() || sirInstOp(f.typeArena,ins) == sirOpArrayWrite())):
+                        ok = false
+                    j += 1
+                if (sirInstOp(f.typeArena,ins) == sirOpArrayRead() || sirInstOp(f.typeArena,ins) == sirOpArrayWrite()) && sirInstArgGet(f.typeArena,ins,0) == sirInstId(f.typeArena,obj):
+                    j = 1
+                    while j < sirInstArgCount(f.typeArena,ins):
+                        let key = intToString(sirInstArgGet(f.typeArena,ins,j))
+                        if sirCount(defs, key) == 0:
+                            ok = false
+                        boxes[key] = 1
+                        j += 1
+                i += 1
+            b += 1
+        if !ok:
+            continue
+        b = 0
+        while b < len(f.blocks):
+            let block = f.blocks[b]
+            if block.end.kind != "br":
+                boxes[intToString(block.end.value)] = 0
+            i = 0
+            while i < compilerPackedLen(block.instructions):
+                let ins = compilerPackedGet(block.instructions,i)
+                var j = 0
+                while j < sirInstArgCount(f.typeArena,ins):
+                    if !(sirInstOp(f.typeArena,ins) == sirOpRoot() || sirInstId(f.typeArena,ins) == sirInstId(f.typeArena,obj) || ((sirInstOp(f.typeArena,ins) == sirOpArrayRead() || sirInstOp(f.typeArena,ins) == sirOpArrayWrite()) && j > 0 && sirInstArgGet(f.typeArena,ins,0) == sirInstId(f.typeArena,obj))):
+                        boxes[intToString(sirInstArgGet(f.typeArena,ins,j))] = 0
+                    j += 1
+                i += 1
+            b += 1
+        let out = sirNewSameSignature(f)
+        out.nextID = f.nextID
+        while len(out.blocks) < len(f.blocks):
+            sirAddBlock(out)
+        b = 0
+        while b < len(f.blocks):
+            let block = f.blocks[b]
+            out.blocks[b].end = block.end
+            i = 0
+            while i < compilerPackedLen(block.instructions):
+                let ins = compilerPackedGet(block.instructions,i)
+                var replacement = ins
+                if sirInstId(f.typeArena,ins) == sirInstId(f.typeArena,obj):
+                    var args: []int = []int{}
+                    var j = 0
+                    while j < sirInstArgCount(f.typeArena,ins):
+                        push(args, sirCount(defs, intToString(sirInstArgGet(f.typeArena,ins,j))) - 1)
+                        j += 1
+                    replacement = sirMakeInstructionIDs(out.typeArena, sirInstId(f.typeArena,ins), "stack.array." + intToString(len(args)) + "." + sirArrayElem(sirInstType(f.typeArena,obj)), sirOpStackArrayNew(), args, "", []int{})
+                else if sirCount(boxes, intToString(sirInstId(f.typeArena,ins))) != 0 || (sirInstOp(f.typeArena,ins) == sirOpRoot() && (sirInstArgGet(f.typeArena,ins,0) == sirInstId(f.typeArena,obj) || sirCount(boxes, intToString(sirInstArgGet(f.typeArena,ins,0))) != 0)):
+                    replacement = sirMakeInstructionEmpty(out.typeArena, sirInstId(f.typeArena,ins), "void", sirOpPoll(), "")
+                else if (sirInstOp(f.typeArena,ins) == sirOpArrayRead() || sirInstOp(f.typeArena,ins) == sirOpArrayWrite()) && sirInstArgGet(f.typeArena,ins,0) == sirInstId(f.typeArena,obj):
+                    var args: []int = [sirInstId(f.typeArena,obj)]
+                    var j = 1
+                    while j < sirInstArgCount(f.typeArena,ins):
+                        push(args, sirCount(defs, intToString(sirInstArgGet(f.typeArena,ins,j))) - 1)
+                        j += 1
+                    var stackOp=sirOpStackArrayRead()
+                    if sirInstOp(f.typeArena,ins)==sirOpArrayWrite():
+                        stackOp=sirOpStackArrayWrite()
+                    replacement = sirMakeInstructionIDs(out.typeArena, sirInstId(f.typeArena,ins), sirInstType(f.typeArena,ins), stackOp, args, "", []int{})
+                compilerPackedPush(out.blocks[b].instructions, replacement)
+                if sirInstOp(f.typeArena,replacement) == sirOpStackArrayRead() || sirInstOp(f.typeArena,replacement) == sirOpStackArrayWrite() || sirInstOp(f.typeArena,replacement) == sirOpStackArrayNew():
+                    sirEmit0(out,b,"void",sirOpPoll(),"")
+                i += 1
+            b += 1
+        if sirVerifyFast(out).ok:
+            return out
+    return f
+
+# Bounded managed arrays use independent traced slots, never stack V pointers.
+fn sirPromoteTracedArray(f: SIRFunction) -> SIRFunction:
+    var candidates: []int = []int{}
+    var i = 0
+    var cb = 0
+    while cb < len(f.blocks):
+        i = 0
+        while i < compilerPackedLen(f.blocks[cb].instructions):
+            let ins = compilerPackedGet(f.blocks[cb].instructions,i)
+            let elem = sirArrayElem(sirInstType(f.typeArena,ins))
+            if sirInstOp(f.typeArena,ins) == sirOpArrayNew() && sirManagedType(elem) && sirValueType(elem) && sirInstArgCount(f.typeArena,ins) > 0 && sirInstArgCount(f.typeArena,ins) <= 32:
+                push(candidates, ins)
+            i += 1
+        cb += 1
+    if len(candidates) == 0:
+        return f
+    var defs: []int = []int{}
+    let empty = sirMakeInstructionEmpty(f.typeArena, -1, "", 0, "")
+    while len(defs) < f.nextID:
+        push(defs, empty)
+    var b = 0
+    while b < len(f.blocks):
+        i = 0
+        while i < compilerPackedLen(f.blocks[b].instructions):
+            let ins = compilerPackedGet(f.blocks[b].instructions,i)
+            defs[sirInstId(f.typeArena,ins)] = ins
+            i += 1
+        b += 1
+    var c = 0
+    while c < len(candidates):
+        let obj = candidates[c]
+        c += 1
+        let elem = sirArrayElem(sirInstType(f.typeArena,obj))
+        var ok = true
+        b = 0
+        while b < len(f.blocks) && ok:
+            let block = f.blocks[b]
+            if block.end.kind != "br" && block.end.value == sirInstId(f.typeArena,obj):
+                ok = false
+            i = 0
+            while i < compilerPackedLen(block.instructions):
+                let ins = compilerPackedGet(block.instructions,i)
+                var j = 0
+                while j < sirInstArgCount(f.typeArena,ins):
+                    if sirInstArgGet(f.typeArena,ins,j) == sirInstId(f.typeArena,obj) && !(j == 0 && (sirInstOp(f.typeArena,ins) == sirOpRoot() || sirInstOp(f.typeArena,ins) == sirOpArrayRead() || sirInstOp(f.typeArena,ins) == sirOpArrayWrite())):
+                        ok = false
+                    j += 1
+                if (sirInstOp(f.typeArena,ins) == sirOpArrayRead() || sirInstOp(f.typeArena,ins) == sirOpArrayWrite()) && sirInstArgGet(f.typeArena,ins,0) == sirInstId(f.typeArena,obj) && sirTracedArrayIndex(f.typeArena,defs, sirInstArgGet(f.typeArena,ins,1), sirInstArgCount(f.typeArena,obj)) < 0:
+                    ok = false
+                i += 1
+            b += 1
+        if !ok:
+            continue
+        let out = sirNewSameSignature(f)
+        out.nextID = f.nextID
+        while len(out.blocks) < len(f.blocks):
+            sirAddBlock(out)
+        var prefix = 0
+        i = 0
+        while i < sirVectorLen(f.signature.paramIDs):
+            if sirManagedType(sirSignatureParam(f.signature,i)):
+                prefix += 1
+            i += 1
+        i = 0
+        while i < prefix:
+            compilerPackedPush(out.blocks[0].instructions, compilerPackedGet(f.blocks[0].instructions,i))
+            i += 1
+        var slots: []int = []int{}
+        i = 0
+        while i < sirInstArgCount(f.typeArena,obj):
+            push(slots, sirEmit0(out,0,"rootslot." + elem,sirOpRootSlot(),""))
+            i += 1
+        b = 0
+        while b < len(f.blocks):
+            let block = f.blocks[b]
+            out.blocks[b].end = block.end
+            i = 0
+            if b == 0:
+                i = prefix
+            while i < compilerPackedLen(block.instructions):
+                let ins = compilerPackedGet(block.instructions,i)
+                var replacement = ins
+                var poll = false
+                if sirInstId(f.typeArena,ins) == sirInstId(f.typeArena,obj):
+                    var j = 0
+                    while j < sirInstArgCount(f.typeArena,obj):
+                        sirEmit2(out,b,"void",sirOpRootStore(),"",slots[j],sirInstArgGet(f.typeArena,ins,j))
+                        j += 1
+                    poll = true
+                else if sirInstOp(f.typeArena,ins) == sirOpRoot() && sirInstArgGet(f.typeArena,ins,0) == sirInstId(f.typeArena,obj):
+                    poll = true
+                else if sirInstOp(f.typeArena,ins) == sirOpArrayRead() && sirInstArgGet(f.typeArena,ins,0) == sirInstId(f.typeArena,obj):
+                    let idx = sirTracedArrayIndex(f.typeArena,defs, sirInstArgGet(f.typeArena,ins,1), len(slots))
+                    replacement = sirMakeInstructionIDs(out.typeArena, sirInstId(f.typeArena,ins), elem, sirOpRootLoad(), [slots[idx]], "", []int{})
+                else if sirInstOp(f.typeArena,ins) == sirOpArrayWrite() && sirInstArgGet(f.typeArena,ins,0) == sirInstId(f.typeArena,obj):
+                    let idx = sirTracedArrayIndex(f.typeArena,defs, sirInstArgGet(f.typeArena,ins,1), len(slots))
+                    sirEmit2(out,b,"void",sirOpRootStore(),"",slots[idx],sirInstArgGet(f.typeArena,ins,2))
+                    poll = true
+                if poll:
+                    replacement = sirMakeInstructionEmpty(out.typeArena, sirInstId(f.typeArena,ins), "void", sirOpPoll(), "")
+                compilerPackedPush(out.blocks[b].instructions, replacement)
+                i += 1
+            b += 1
+        if sirVerifyFast(out).ok:
+            return out
+    return f
+
+# No continuation may access the virtual identity after materialization.
+fn sirEscapeRegionEndsIdentity(f: SIRFunction, id: int, block: int, allocation: int) -> bool:
+    var seen: []int = []int{}
+    while len(seen) < len(f.blocks):
+        push(seen, 0)
+    var queue: []int = []int{}
+    var j = 0
+    while j < len(f.blocks[block].end.targets):
+        push(queue, f.blocks[block].end.targets[j])
+        j += 1
+    var q = 0
+    while q < len(queue):
+        let b = queue[q]
+        q += 1
+        if b == block || b == allocation:
+            return false
+        if seen[b] != 0:
+            continue
+        seen[b] = 1
+        let bb = f.blocks[b]
+        if bb.end.kind != "br" && bb.end.value == id:
+            return false
+        var i = 0
+        while i < compilerPackedLen(bb.instructions):
+            let ins = compilerPackedGet(bb.instructions,i)
+            j = 0
+            while j < sirInstArgCount(f.typeArena,ins):
+                if sirInstArgGet(f.typeArena,ins,j) == id:
+                    return false
+                j += 1
+            i += 1
+        j = 0
+        while j < len(bb.end.targets):
+            push(queue, bb.end.targets[j])
+            j += 1
+    return true
+
+# Native private aggregate boundary. Flat, read-only scalar input objects are
+# passed as field scalars; fresh flat output objects use a scalar return plus
+# typed caller-owned stack output slots. No virtual object pointer crosses ABI.
+fn sirFlatScalarFields(f:SIRFunction,typ:string)->[]SIRField:
+    let oi=sirObjectIndex(f.signatures,typ)
+    if oi<0:
+        return []SIRField{}
+    let obj=f.signatures.objects[oi]
+    if !obj.constructible || len(obj.fields)==0 || len(obj.fields)>8:
+        return []SIRField{}
+    for field in obj.fields:
+        if !sirScalarType(field.type):
+            return []SIRField{}
+    return obj.fields
+
+# Reference components retain ordinary managed pointer types and roots.
+fn sirNativeInputFields(f:SIRFunction,typ:string)->[]SIRField:
+    let scalar=sirFlatScalarFields(f,typ)
+    if len(scalar)>0:
+        return scalar
+    if getEnv("TJ_COMPILER_NATIVE_AGGREGATE_REFS")!="1":
+        return []SIRField{}
+    let oi=sirObjectIndex(f.signatures,typ)
+    if oi<0:
+        return []SIRField{}
+    let obj=f.signatures.objects[oi]
+    if !obj.constructible || len(obj.fields)==0 || len(obj.fields)>8:
+        return []SIRField{}
+    for field in obj.fields:
+        if !sirScalarType(field.type) && !(sirManagedType(field.type) && sirValidValueType(f.signatures,field.type) && field.type!="any" && field.type!="unit"):
+            return []SIRField{}
+    return obj.fields
+
+# Direct managed inputs keep the ordinary rooted pointer representation.
+fn sirNativeDirectReference(f:SIRFunction,typ:string)->bool:
+    if getEnv("TJ_COMPILER_NATIVE_AGGREGATE_REFS")!="1" || !sirManagedType(typ) || typ=="any" || typ=="unit" || !sirValidValueType(f.signatures,typ):
+        return false
+    let oi=sirObjectIndex(f.signatures,typ)
+    return oi<0 || !f.signatures.objects[oi].constructible
+
+# All writes must target direct fields of flattened parameter identities.
+# The caller proves that these identities are distinct before copy-back.
+fn sirNativeMutationParams(f:SIRFunction)->[]int:
+    let result:[]int=[]int{}
+    if getEnv("TJ_COMPILER_NATIVE_AGGREGATE_MUTATION")!="1":
+        return result
+    let mutated:[]bool=[]bool{}
+    var i=0
+    for block in f.blocks:
+        i=0
+        while i<compilerPackedLen(block.instructions):
+            let ins=compilerPackedGet(block.instructions,i)
+            let op=sirInstOp(f.typeArena,ins)
+            if op==sirOpFieldWrite() || op==sirOpScalarFieldWrite():
+                let p=sirInstArgGet(f.typeArena,ins,0)
+                if p<0 || p>=sirVectorLen(f.signature.paramIDs) || len(sirNativeInputFields(f,sirSignatureParam(f.signature,p)))==0:
+                    return []int{}
+                if len(mutated)==0:
+                    while len(mutated)<sirVectorLen(f.signature.paramIDs):
+                        push(mutated,false)
+                mutated[p]=true
+            i+=1
+    i=0
+    while i<len(mutated):
+        if mutated[i]:
+            push(result,i)
+        i+=1
+    return result
+
+fn sirNativeHasReferences(fields:[]SIRField)->bool:
+    for field in fields:
+        if sirManagedType(field.type):
+            return true
+    return false
+
+# The result slots come before the mutable parameter copy-back slots.
+fn sirNativeResultSlots(fields:[]SIRField,directResult:bool)->int:
+    if len(fields)>0:
+        if sirNativeHasReferences(fields):
+            return len(fields)
+        return len(fields)-1
+    if directResult:
+        return 1
+    return 0
+
+fn sirNativeOutFields(f:SIRFunction,fields:[]SIRField,mutations:[]int)->[]SIRField:
+    let result:[]SIRField=[]SIRField{}
+    if len(fields)>0:
+        var i=len(fields)-sirNativeResultSlots(fields,false)
+        while i<len(fields):
+            push(result,fields[i])
+            i+=1
+    elif sirNativeDirectReference(f,sirSignatureResult(f.signature)):
+        push(result,SIRField{name:"result",type:sirSignatureResult(f.signature)})
+    for p in mutations:
+        for field in sirNativeInputFields(f,sirSignatureParam(f.signature,p)):
+            push(result,field)
+    return result
+
+fn sirNativeVirtualFieldOK(v:int,typ:string)->bool:
+    if sirManagedType(typ):
+        return sirVirtualKind(v)==5
+    return sirVirtualKind(v)==2
+
+fn sirNativeOutputStore(out:SIRFunction,b:int,slot:int,value:int,typ:string):
+    var op=sirOpStore()
+    if sirManagedType(typ):
+        op=sirOpRootStore()
+    sirEmit2(out,b,"void",op,"",slot,value)
+
+fn sirNativeOutputLoad(out:SIRFunction,b:int,slot:int,typ:string)->int:
+    if sirManagedType(typ):
+        let id=sirEmit1(out,b,typ,sirOpRootLoad(),"",slot)
+        sirEmit1(out,b,"void",sirOpRoot(),"",id)
+        return sirVirtualRef(5,id)
+    return sirVirtualRef(2,sirEmit1(out,b,typ,sirOpLoad(),"",slot))
+
+fn sirNativeAggregateClones(candidates:[]SIRFunction,registry:SIRRegistry,accessors:SIRCallTemplates)->[]SIRFunction:
+    let clones:[]SIRFunction=[]SIRFunction{}
+    for f in candidates:
+        if !sirValidSymbol(f.name) || sirNativeAggregateSymbol(f.name) || len(f.blocks)==0 || len(f.blocks)>16 || f.nextID>256:
+            continue
+        let name="__tj_native_aggregate_"+f.name
+        if sirRegistryFind(registry,name)>0:
+            continue
+        let types:[]string=[]string{}
+        let params:[]int=[]int{}
+        let objects:[]SIRVirtualObject=[]SIRVirtualObject{}
+        var ok=true
+        for t in sirSignatureParams(f.signature):
+            if sirScalarType(t):
+                push(params,sirVirtualRef(1,len(types)))
+                push(types,t)
+                continue
+            let fields=sirNativeInputFields(f,t)
+            if len(fields)==0:
+                if sirNativeDirectReference(f,t):
+                    push(params,sirVirtualRef(5,len(types)))
+                    push(types,t)
+                    continue
+                ok=false
+                break
+            let obj=SIRVirtualObject{typ:t,values:[]int{},stack:-1,keys:[]int{}}
+            for field in fields:
+                var kind=2
+                if sirManagedType(field.type):
+                    kind=5
+                push(obj.values,sirVirtualRef(kind,len(types)))
+                push(types,field.type)
+            push(params,sirVirtualRef(3,len(objects)))
+            push(objects,obj)
+        let fields=sirNativeInputFields(f,sirSignatureResult(f.signature))
+        let directResult=sirNativeDirectReference(f,sirSignatureResult(f.signature))
+        if !ok || (len(objects)==0 && len(fields)==0) || (!sirScalarType(sirSignatureResult(f.signature)) && len(fields)==0 && !directResult) || len(types)>24:
+            continue
+        if !sirVerifyFast(f).ok:
+            continue
+        var hasRefs=false
+        for t in types:
+            if sirManagedType(t):
+                hasRefs=true
+        let mutations=sirNativeMutationParams(f)
+        let referenceResult=sirNativeHasReferences(fields)
+        let outFields=sirNativeOutFields(f,fields,mutations)
+        if len(f.blocks)>1:
+            if !sirScalarType(sirSignatureResult(f.signature)) && !directResult:
+                continue
+            let outputs=len(types)
+            for field in outFields:
+                push(types,sirNativeAggregateOutputType(field.type))
+            var resultType=sirSignatureResult(f.signature)
+            if directResult:
+                resultType="i64"
+            let out=sirNew(name,types,resultType,registry)
+            var valid=false
+            if hasRefs || len(mutations)>0 || directResult:
+                valid=sirNativeAggregateStateCFG(f,out,params,objects,mutations,outputs)
+            else:
+                valid=sirNativeAggregateCFG(f,out,params,objects)
+            if valid:
+                registry.nativePlans[out.name]=SIRNativeCallPlan{mutations:mutations,resultFields:fields,outputFields:outFields}
+                sirRegistryAppend(registry,out.signature)
+                push(accessors.entries,out)
+                accessors.byName["@abi:"+f.name]=len(accessors.entries)
+                push(accessors.entries,f)
+                accessors.byName[f.name]=len(accessors.entries)
+                push(clones,out)
+            continue
+        if f.nextID>96 || f.blocks[0].end.kind!="ret":
+            continue
+        var i=0
+        while i<compilerPackedLen(f.blocks[0].instructions):
+            let ins=compilerPackedGet(f.blocks[0].instructions,i)
+            let op=sirOpcodeName(sirInstOp(f.typeArena,ins))
+            if !(op=="root" || op=="box" || op=="const" || op=="add" || op=="sub" || op=="mul" || op=="neg" || op=="not" || sirCompare(op) || op=="field.read" || op=="poll" || op=="object.new" || op=="object.new.scalar" || (len(mutations)>0 && (op=="field.write" || op=="field.write.scalar")) || (hasRefs && len(mutations)==0 && (op=="unbox" || op=="widen" || op=="array.read" || (op=="runtime.call" && sirInstLiteral(f.typeArena,ins)=="len"))) || (op=="string.new" && getEnv("TJ_COMPILER_NATIVE_AGGREGATE_REFS")=="1")):
+                ok=false
+                break
+            i+=1
+        if !ok:
+            continue
+        var ret=sirSignatureResult(f.signature)
+        if directResult:
+            ret="i64"
+        let outputs=len(types)
+        if len(fields)>0:
+            ret=fields[0].type
+            if referenceResult:
+                ret="i64"
+        for field in outFields:
+            push(types,sirNativeAggregateOutputType(field.type))
+        let out=sirNew(name,types,ret,registry)
+        i=0
+        for typ in types:
+            if sirManagedType(typ):
+                sirEmit1(out,0,"void",sirOpRoot(),"",i)
+            i+=1
+        let initialObjects=len(objects)
+        let state=SIRVirtualState{out:out,objects:objects,constants:{},accessors:sirEmptyCallTemplates(),budget:128,allocations:0,boundary:true}
+        var r=sirVirtualExecute(state,f,params,1)
+        if sirVirtualKind(r)==0:
+            continue
+        if len(fields)>0:
+            if sirVirtualKind(r)!=3 || sirVirtualID(r)<initialObjects:
+                continue
+            let obj=state.objects[sirVirtualID(r)]
+            if obj.typ!=sirSignatureResult(f.signature) || len(obj.values)!=len(fields):
+                continue
+            i=0
+            while i<len(obj.values):
+                if !sirNativeVirtualFieldOK(obj.values[i],fields[i].type):
+                    ok=false
+                    break
+                i+=1
+            if !ok:
+                continue
+            var start=1
+            if referenceResult:
+                start=0
+            i=start
+            while i<len(obj.values):
+                sirNativeOutputStore(out,0,outputs+i-start,sirVirtualID(obj.values[i]),fields[i].type)
+                i+=1
+            if referenceResult:
+                r=sirVirtualRef(1,sirEmit0(out,0,"i64",sirOpConst(),"0"))
+            else:
+                r=sirVirtualRef(1,sirVirtualID(obj.values[0]))
+        if directResult:
+            if sirVirtualKind(r)!=5:
+                continue
+            sirNativeOutputStore(out,0,outputs,sirVirtualID(r),sirSignatureResult(f.signature))
+            r=sirVirtualRef(1,sirEmit0(out,0,"i64",sirOpConst(),"0"))
+        if sirVirtualKind(r)!=1:
+            continue
+        var offset=outputs+sirNativeResultSlots(fields,directResult)
+        for p in mutations:
+            let obj=state.objects[sirVirtualID(params[p])]
+            let inputFields=sirNativeInputFields(f,sirSignatureParam(f.signature,p))
+            i=0
+            for v in obj.values:
+                if !sirNativeVirtualFieldOK(v,inputFields[i].type):
+                    ok=false
+                    break
+                sirNativeOutputStore(out,0,offset,sirVirtualID(v),inputFields[i].type)
+                i+=1
+                offset+=1
+            if !ok:
+                break
+        if !ok:
+            continue
+        out.blocks[0].end=SIRTerminator{kind:"ret",value:sirVirtualID(r),targets:[]int{}}
+        if !sirVerifyFast(out).ok:
+            continue
+        registry.nativePlans[out.name]=SIRNativeCallPlan{mutations:mutations,resultFields:fields,outputFields:outFields}
+        sirRegistryAppend(registry,out.signature)
+        push(accessors.entries,out)
+        accessors.byName["@abi:"+f.name]=len(accessors.entries)
+        push(accessors.entries,f)
+        accessors.byName[f.name]=len(accessors.entries)
+        push(clones,out)
+    return clones
+
+# A rejected aliasing ABI call must not discard the ordinary virtual-object
+# interpreter. This preflight runs before the native path emits anything.
+fn sirNativeAliasConflict(clone:SIRFunction,args:[]int)->bool:
+    if !mapHas(clone.signatures.nativePlans,clone.name):
+        return false
+    if len(clone.signatures.nativePlans[clone.name].mutations)==0:
+        return false
+    var i=0
+    while i<len(args):
+        if sirVirtualKind(args[i])==3:
+            var j=0
+            while j<i:
+                if sirVirtualKind(args[j])==3 && sirVirtualID(args[j])==sirVirtualID(args[i]):
+                    return true
+                j+=1
+        i+=1
+    return false
+
+fn sirVirtualNativeAggregateCall(s:SIRVirtualState,target:SIRFunction,clone:SIRFunction,args:[]int)->int:
+    let operands:[]int=[]int{}
+    if len(args)!=sirVectorLen(target.signature.paramIDs):
+        return sirVirtualBad()
+    if !mapHas(clone.signatures.nativePlans,clone.name):
+        return sirVirtualBad()
+    let plan=clone.signatures.nativePlans[clone.name]
+    let mutations=plan.mutations
+    var i=0
+    while i<len(args):
+        let typ=sirSignatureParam(target.signature,i)
+        let arg=args[i]
+        if sirScalarType(typ):
+            if sirVirtualKind(arg)!=1:
+                return sirVirtualBad()
+            push(operands,sirVirtualID(arg))
+        else:
+            let inputFields=sirNativeInputFields(target,typ)
+            if len(inputFields)==0 && sirNativeDirectReference(target,typ):
+                if sirVirtualKind(arg)!=5:
+                    return sirVirtualBad()
+                push(operands,sirVirtualID(arg))
+            else:
+                if sirVirtualKind(arg)!=3:
+                    return sirVirtualBad()
+                if len(mutations)>0:
+                    var prior=0
+                    while prior<i:
+                        if sirVirtualKind(args[prior])==3 && sirVirtualID(args[prior])==sirVirtualID(arg):
+                            return sirVirtualBad()
+                        prior+=1
+                let obj=s.objects[sirVirtualID(arg)]
+                if obj.typ!=typ || len(obj.values)!=len(inputFields):
+                    return sirVirtualBad()
+                var j=0
+                for v in obj.values:
+                    if !sirNativeVirtualFieldOK(v,inputFields[j].type):
+                        return sirVirtualBad()
+                    push(operands,sirVirtualID(v))
+                    j+=1
+        i+=1
+    let fields=plan.resultFields
+    let outFields=plan.outputFields
+    if len(operands)+len(outFields)!=sirVectorLen(clone.signature.paramIDs):
+        return sirVirtualBad()
+    let slots:[]int=[]int{}
+    for field in outFields:
+        let typ=field.type
+        var slot=0
+        if sirManagedType(typ):
+            slot=sirEmit0(s.out,0,"rootslot."+typ,sirOpRootSlot(),"")
+            let v=sirEmit0(s.out,0,typ,sirOpNull(),"")
+            sirEmit1(s.out,0,"void",sirOpRoot(),"",v)
+            sirEmit2(s.out,0,"void",sirOpRootStore(),"",slot,v)
+        else:
+            slot=sirEmit0(s.out,0,"native.out."+typ,sirOpAlloca(),"")
+            var zero="0"
+            if typ=="double":
+                zero="0.0"
+            let v=sirEmit0(s.out,0,typ,sirOpConst(),zero)
+            sirEmit2(s.out,0,"void",sirOpStore(),"",slot,v)
+        push(slots,slot)
+        push(operands,slot)
+    sirVirtualPoll(s)
+    let ret=sirEmitCode(s.out,0,sirSignatureResult(clone.signature),sirOpCall(),clone.name,operands)
+    # Reference results already reside in the caller's traced frame.
+    sirVirtualPoll(s)
+    let directResult=sirNativeDirectReference(target,sirSignatureResult(target.signature))
+    let resultSlots=sirNativeResultSlots(fields,directResult)
+    var offset=resultSlots
+    for p in mutations:
+        let obj=s.objects[sirVirtualID(args[p])]
+        let inputFields=sirNativeInputFields(target,sirSignatureParam(target.signature,p))
+        i=0
+        while i<len(inputFields):
+            obj.values[i]=sirNativeOutputLoad(s.out,0,slots[offset],inputFields[i].type)
+            offset+=1
+            i+=1
+    if directResult:
+        return sirNativeOutputLoad(s.out,0,slots[0],sirSignatureResult(target.signature))
+    if len(fields)==0:
+        return sirVirtualRef(1,ret)
+    let obj=SIRVirtualObject{typ:sirSignatureResult(target.signature),values:[]int{},stack:-1,keys:[]int{}}
+    if !sirNativeHasReferences(fields):
+        push(obj.values,sirVirtualRef(2,ret))
+    i=0
+    while i<resultSlots:
+        push(obj.values,sirNativeOutputLoad(s.out,0,slots[i],outFields[i].type))
+        i+=1
+    let r=sirVirtualRef(3,len(s.objects))
+    push(s.objects,obj)
+    s.allocations+=1
+    return r
+
+# CFG clone uses a two-pass dense scalar ID plan. Read-only input fields map
+# directly to parameter IDs; all scalar CFG edges and safepoints are preserved.
+fn sirNativeAggregateCFG(f:SIRFunction,out:SIRFunction,params:[]int,objects:[]SIRVirtualObject)->bool:
+    if !sirScalarType(sirSignatureResult(f.signature)) || len(objects)==0 || len(f.blocks)>16:
+        return false
+    let ids=bytearray(f.nextID*4)
+    var i=0
+    while i<len(params):
+        if sirVirtualKind(params[i])==1:
+            compilerPackedSet(ids,i,sirVirtualID(params[i])+1)
+        i+=1
+    var next=out.nextID
+    for block in f.blocks:
+        if block.end.kind!="ret" && block.end.kind!="br" && block.end.kind!="cond":
+            return false
+        i=0
+        while i<compilerPackedLen(block.instructions):
+            let ins=compilerPackedGet(block.instructions,i)
+            let op=sirInstOp(f.typeArena,ins)
+            let id=sirInstId(f.typeArena,ins)
+            i+=1
+            if op==sirOpRoot():
+                let a=sirInstArgGet(f.typeArena,ins,0)
+                if a>=len(params) || sirVirtualKind(params[a])!=3:
+                    return false
+                continue
+            if op==sirOpFieldRead():
+                let a=sirInstArgGet(f.typeArena,ins,0)
+                if a>=len(params) || sirVirtualKind(params[a])!=3 || !sirScalarType(sirInstType(f.typeArena,ins)):
+                    return false
+                let obj=objects[sirVirtualID(params[a])]
+                let fields=sirFlatScalarFields(f,obj.typ)
+                var j=0
+                while j<len(fields) && fields[j].name!=sirInstLiteral(f.typeArena,ins):
+                    j+=1
+                if j>=len(fields):
+                    return false
+                compilerPackedSet(ids,id,sirVirtualID(obj.values[j])+1)
+                next+=1
+            elif op==sirOpConst() || op==sirOpAdd() || op==sirOpSub() || op==sirOpMul() || op==sirOpNeg() || op==sirOpNot() || sirCompareCode(op) || op==sirOpPhi() || op==sirOpPoll() || op==sirOpAlloca() || op==sirOpLoad() || op==sirOpStore() || op==sirOpSitofp():
+                compilerPackedSet(ids,id,next+1)
+                next+=1
+            else:
+                return false
+    while len(out.blocks)<len(f.blocks):
+        sirAddBlock(out)
+    var bi=0
+    while bi<len(f.blocks):
+        let block=f.blocks[bi]
+        i=0
+        while i<compilerPackedLen(block.instructions):
+            let ins=compilerPackedGet(block.instructions,i)
+            let op=sirInstOp(f.typeArena,ins)
+            i+=1
+            if op==sirOpRoot():
+                continue
+            if op==sirOpFieldRead():
+                sirEmit0(out,bi,"void",sirOpPoll(),"")
+                continue
+            let args:[]int=[]int{}
+            let preds:[]int=[]int{}
+            var j=0
+            while j<sirInstArgCount(f.typeArena,ins):
+                let a=compilerPackedGet(ids,sirInstArgGet(f.typeArena,ins,j))-1
+                if a<0:
+                    return false
+                push(args,a)
+                if op==sirOpPhi():
+                    push(preds,sirInstPredGet(f.typeArena,ins,j))
+                j+=1
+            var id=-1
+            if op==sirOpPhi():
+                id=sirEmitPhi(out,bi,sirInstType(f.typeArena,ins),args,preds)
+            else:
+                id=sirEmitCode(out,bi,sirInstType(f.typeArena,ins),op,sirInstLiteral(f.typeArena,ins),args)
+            if id!=compilerPackedGet(ids,sirInstId(f.typeArena,ins))-1:
+                return false
+        let end=block.end
+        var value=end.value
+        if end.kind!="br":
+            value=compilerPackedGet(ids,end.value)-1
+            if value<0:
+                return false
+        out.blocks[bi].end=SIRTerminator{kind:end.kind,value:value,targets:end.targets}
+        bi+=1
+    return sirVerifyFast(out).ok
+
+# Mutable CFG fields use initialized local slots. Managed fields use traced
+# slots and every new reference load receives its immediate SSA root. Caller
+# output slots remain write-only and receive a copy-back on every return.
+struct SIRNativeFieldState:
+    field:SIRField
+    input:int
+    slot:int
+
+struct SIRNativeParamState:
+    fields:[]SIRNativeFieldState
+
+fn sirNativeCFGFieldIndex(states:[]SIRNativeParamState,p:int,name:string)->int:
+    if p<0 || p>=len(states):
+        return -1
+    let fields=states[p].fields
+    var i=0
+    while i<len(fields):
+        if fields[i].field.name==name:
+            return i
+        i+=1
+    return -1
+
+fn sirNativeAggregateStateCFG(f:SIRFunction,out:SIRFunction,params:[]int,objects:[]SIRVirtualObject,mutations:[]int,outputs:int)->bool:
+    let directResult=sirNativeDirectReference(f,sirSignatureResult(f.signature))
+    if (!sirScalarType(sirSignatureResult(f.signature)) && !directResult) || len(objects)==0:
+        return false
+    let states:[]SIRNativeParamState=[]SIRNativeParamState{}
+    let ids=bytearray(f.nextID*4)
+    let boxes=bytearray(f.nextID*4)
+    var i=0
+    while i<outputs:
+        if sirManagedType(sirSignatureParam(out.signature,i)):
+            sirEmit1(out,0,"void",sirOpRoot(),"",i)
+        i+=1
+    let mutable=bytearray(len(params)*4)
+    for p in mutations:
+        compilerPackedSet(mutable,p,1)
+    i=0
+    for p in params:
+        let fields:[]SIRNativeFieldState=[]SIRNativeFieldState{}
+        push(states,SIRNativeParamState{fields:fields})
+        if sirVirtualKind(p)==1 || sirVirtualKind(p)==5:
+            compilerPackedSet(ids,i,sirVirtualID(p)+1)
+        elif sirVirtualKind(p)==3:
+            let obj=objects[sirVirtualID(p)]
+            let schema=sirNativeInputFields(f,obj.typ)
+            if len(schema)!=len(obj.values):
+                return false
+            var j=0
+            for field in schema:
+                let input=sirVirtualID(obj.values[j])
+                var slot=-1
+                if compilerPackedGet(mutable,i)==1:
+                    if sirManagedType(field.type):
+                        slot=sirEmit0(out,0,"rootslot."+field.type,sirOpRootSlot(),"")
+                    else:
+                        slot=sirEmit0(out,0,"stack."+field.type,sirOpAlloca(),"")
+                    sirNativeOutputStore(out,0,slot,input,field.type)
+                push(fields,SIRNativeFieldState{field:field,input:input,slot:slot})
+                j+=1
+        else:
+            return false
+        i+=1
+    var next=out.nextID
+    for block in f.blocks:
+        if block.end.kind!="ret" && block.end.kind!="br" && block.end.kind!="cond":
+            return false
+        i=0
+        while i<compilerPackedLen(block.instructions):
+            let ins=compilerPackedGet(block.instructions,i)
+            let op=sirInstOp(f.typeArena,ins)
+            let id=sirInstId(f.typeArena,ins)
+            i+=1
+            if op==sirOpRoot():
+                continue
+            elif op==sirOpBox() || op==sirOpUnbox():
+                let a=sirInstArgGet(f.typeArena,ins,0)
+                let v=compilerPackedGet(ids,a)
+                if v==0 || (op==sirOpUnbox() && compilerPackedGet(boxes,a)!=1):
+                    return false
+                if op==sirOpBox():
+                    compilerPackedSet(boxes,id,1)
+                compilerPackedSet(ids,id,v)
+            elif op==sirOpFieldRead() || op==sirOpFieldWrite() || op==sirOpScalarFieldWrite():
+                let p=sirInstArgGet(f.typeArena,ins,0)
+                let j=sirNativeCFGFieldIndex(states,p,sirInstLiteral(f.typeArena,ins))
+                if j<0:
+                    return false
+                let fs=states[p].fields[j]
+                if op==sirOpFieldRead():
+                    if fs.field.type!=sirInstType(f.typeArena,ins):
+                        return false
+                    if fs.slot>=0:
+                        compilerPackedSet(ids,id,next+1)
+                        next+=2
+                    else:
+                        compilerPackedSet(ids,id,fs.input+1)
+                        if !sirManagedType(fs.field.type):
+                            next+=1
+                else:
+                    if fs.slot<0 || (op==sirOpFieldWrite() && sirScalarType(fs.field.type) && compilerPackedGet(boxes,sirInstArgGet(f.typeArena,ins,1))!=1):
+                        return false
+                    next+=2
+            elif op==sirOpStringNew():
+                compilerPackedSet(ids,id,next+1)
+                next+=2
+            elif op==sirOpConst() || op==sirOpAdd() || op==sirOpSub() || op==sirOpMul() || op==sirOpNeg() || op==sirOpNot() || sirCompareCode(op) || op==sirOpPhi() || op==sirOpPoll() || op==sirOpAlloca() || op==sirOpLoad() || op==sirOpStore() || op==sirOpSitofp():
+                compilerPackedSet(ids,id,next+1)
+                next+=1
+            else:
+                return false
+        if block.end.kind=="ret":
+            if directResult:
+                next+=2
+            for p in mutations:
+                for fs in states[p].fields:
+                    next+=2
+                    if sirManagedType(fs.field.type):
+                        next+=1
+    while len(out.blocks)<len(f.blocks):
+        sirAddBlock(out)
+    var bi=0
+    for block in f.blocks:
+        i=0
+        while i<compilerPackedLen(block.instructions):
+            let ins=compilerPackedGet(block.instructions,i)
+            let op=sirInstOp(f.typeArena,ins)
+            i+=1
+            if op==sirOpRoot() || op==sirOpBox() || op==sirOpUnbox():
+                continue
+            if op==sirOpFieldRead() || op==sirOpFieldWrite() || op==sirOpScalarFieldWrite():
+                let p=sirInstArgGet(f.typeArena,ins,0)
+                let j=sirNativeCFGFieldIndex(states,p,sirInstLiteral(f.typeArena,ins))
+                let fs=states[p].fields[j]
+                if op==sirOpFieldRead():
+                    if fs.slot>=0:
+                        let v=sirNativeOutputLoad(out,bi,fs.slot,fs.field.type)
+                        if sirVirtualID(v)!=compilerPackedGet(ids,sirInstId(f.typeArena,ins))-1:
+                            return false
+                    if !sirManagedType(fs.field.type):
+                        sirEmit0(out,bi,"void",sirOpPoll(),"")
+                else:
+                    let v=compilerPackedGet(ids,sirInstArgGet(f.typeArena,ins,1))-1
+                    if v<0:
+                        return false
+                    sirNativeOutputStore(out,bi,fs.slot,v,fs.field.type)
+                    sirEmit0(out,bi,"void",sirOpPoll(),"")
+                continue
+            let args:[]int=[]int{}
+            let preds:[]int=[]int{}
+            var j=0
+            while j<sirInstArgCount(f.typeArena,ins):
+                let a=compilerPackedGet(ids,sirInstArgGet(f.typeArena,ins,j))-1
+                if a<0:
+                    return false
+                push(args,a)
+                if op==sirOpPhi():
+                    push(preds,sirInstPredGet(f.typeArena,ins,j))
+                j+=1
+            var id=-1
+            if op==sirOpPhi():
+                id=sirEmitPhi(out,bi,sirInstType(f.typeArena,ins),args,preds)
+            else:
+                id=sirEmitCode(out,bi,sirInstType(f.typeArena,ins),op,sirInstLiteral(f.typeArena,ins),args)
+            if op==sirOpStringNew():
+                sirEmit1(out,bi,"void",sirOpRoot(),"",id)
+            if id!=compilerPackedGet(ids,sirInstId(f.typeArena,ins))-1:
+                return false
+        let end=block.end
+        var value=end.value
+        if end.kind!="br":
+            value=compilerPackedGet(ids,end.value)-1
+            if value<0:
+                return false
+        if end.kind=="ret":
+            var offset=outputs
+            if directResult:
+                sirNativeOutputStore(out,bi,offset,value,sirSignatureResult(f.signature))
+                value=sirEmit0(out,bi,"i64",sirOpConst(),"0")
+                offset+=1
+            for p in mutations:
+                for fs in states[p].fields:
+                    let v=sirNativeOutputLoad(out,bi,fs.slot,fs.field.type)
+                    sirNativeOutputStore(out,bi,offset,sirVirtualID(v),fs.field.type)
+                    offset+=1
+        out.blocks[bi].end=SIRTerminator{kind:end.kind,value:value,targets:end.targets}
+        bi+=1
+    return out.nextID==next && sirVerifyFast(out).ok

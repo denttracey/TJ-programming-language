@@ -1,0 +1,35 @@
+# Managed values crossing direct call boundaries, including discarded results.
+fn makeHandoff(n: int) -> []int:
+    return []int{n, n+1}
+
+fn secondHandoff(unused: []int, kept: []int) -> int:
+    return kept[1]
+
+fn handoff(n: int) -> int:
+    makeHandoff(n)
+    let kept = makeHandoff(n+10)
+    makeHandoff(n+20)
+    return secondHandoff(makeHandoff(n+30), kept)
+
+fn branchHandoff(yes: bool, n: int) -> int:
+    let keep = makeHandoff(n)
+    if yes:
+        makeHandoff(n+1)
+        return secondHandoff(makeHandoff(n+2), keep)
+    makeHandoff(n+3)
+    return secondHandoff(makeHandoff(n+4), keep)
+
+fn workHandoff(n: int) -> int:
+    var i = 0
+    var sum = 0
+    while i < n:
+        sum += handoff(i) + branchHandoff(i%2==0, i)
+        i += 1
+    return sum
+
+fn main():
+    let a = spawn(workHandoff, 40)
+    let b = spawn(workHandoff, 40)
+    if join(a) != 2040 || join(b) != 2040:
+        throw "managed call handoff changed"
+    println("Managed call handoff: PASS")

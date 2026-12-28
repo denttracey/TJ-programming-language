@@ -1,0 +1,325 @@
+# Bounded scalar call optimization. Keep this in parity with ir/call_opt.go.
+struct SIRCallTemplates:
+    entries: []SIRFunction
+    byName: map[string]int
+
+fn sirEmptyCallTemplates() -> SIRCallTemplates:
+    return SIRCallTemplates{entries: []SIRFunction{}, byName: {"": 0}}
+
+fn sirScalarTemplate(f: SIRFunction) -> bool:
+    return sirScalarTemplateShape(f, false)
+
+fn sirScalarTemplateShape(f: SIRFunction, allowCalls: bool) -> bool:
+    if len(f.blocks) != 1 || !sirScalarType(sirSignatureResult(f.signature)):
+        return false
+    let b = f.blocks[0]
+    if compilerPackedLen(b.instructions) > 12 || b.end.kind != "ret":
+        return false
+    var callIter1 = 0
+    while callIter1 < sirVectorLen(f.signature.paramIDs):
+        let t = sirSignatureParam(f.signature,callIter1)
+        callIter1 += 1
+        if !sirScalarType(t):
+            return false
+    var callIter2 = 0
+    while callIter2 < compilerPackedLen(b.instructions):
+        let ins = compilerPackedGet(b.instructions,callIter2)
+        callIter2 += 1
+        let op = sirOpcodeName(sirInstOp(f.typeArena,ins))
+        if op == "call" && allowCalls && sirScalarType(sirInstType(f.typeArena,ins)):
+            continue
+        if !(op == "const" || op == "add" || op == "sub" || op == "mul" || op == "neg" || op == "not" || op == "poll" || sirCompare(op)):
+            return false
+    return true
+
+# Only exact small integers/bools are evaluated. Floats and larger integers
+# retain their original LLVM operations, as do potentially trapping operations.
+fn sirCallConstantKind(t: string) -> int:
+    if t == "i64":
+        return 1
+    if t == "i1":
+        return 2
+    if t == "double":
+        return 3
+    return 0
+
+fn sirFoldCallScalar(arena:SIRTypeArena,ins: int, constants: map[string]string, types: map[string]int) -> int:
+    if sirInstOp(arena,ins) == sirOpConst() || sirInstArgCount(arena,ins) < 1 || sirInstArgCount(arena,ins) > 2:
+        return ins
+    let ak = intToString(sirInstArgGet(arena,ins,0))
+    let t = sirCount(types, ak)
+    if t != 1 && t != 2:
+        return ins
+    let a: string = mapGet(constants, ak, "")
+    if len(a) > 8 || !sirValidInt(a):
+        return ins
+    let x = toInt(a)
+    if x < -1000000 || x > 1000000:
+        return ins
+    var y = 0
+    if sirInstArgCount(arena,ins) == 2:
+        let bk = intToString(sirInstArgGet(arena,ins,1))
+        if sirCount(types, bk) != t:
+            return ins
+        let b: string = mapGet(constants, bk, "")
+        if len(b) > 8 || !sirValidInt(b):
+            return ins
+        y = toInt(b)
+        if y < -1000000 || y > 1000000:
+            return ins
+    var n = 0
+    let op = sirOpcodeName(sirInstOp(arena,ins))
+    if op == "add":
+        n = x + y
+    else if op == "sub":
+        n = x - y
+    else if op == "mul":
+        n = x * y
+    else if op == "neg":
+        n = -x
+    else if op == "not":
+        n = 1 - x
+    else if op == "eq":
+        if x == y:
+            n = 1
+    else if op == "ne":
+        if x != y:
+            n = 1
+    else if op == "slt":
+        if x < y:
+            n = 1
+    else if op == "sle":
+        if x <= y:
+            n = 1
+    else if op == "sgt":
+        if x > y:
+            n = 1
+    else if op == "sge":
+        if x >= y:
+            n = 1
+    else:
+        return ins
+    return sirMakeInstructionEmpty(arena, sirInstId(arena,ins), sirInstType(arena,ins), sirOpConst(), intToString(n))
+
+fn sirResolveCallAlias(aliases: bytearray, id: int) -> int:
+    var v = id
+    var next = sirNumericLookup(aliases,v)
+    while next >= 0:
+        v = next
+        next = sirNumericLookup(aliases,v)
+    return v
+
+struct SIRCallExpansion:
+    ok: bool
+    code: bytearray
+    result: int
+    nextID: int
+
+fn sirExpandScalarCall(arena:SIRTypeArena,ins: int, callee: SIRFunction, nextID: int, constants: map[string]string, types: map[string]int, options: CompilerOptions) -> SIRCallExpansion:
+    var local: map[string]string = {"": ""}
+    var localTypes: map[string]int = {"": 0}
+    let mapping=bytearray(callee.nextID*4)
+    var known = 0
+    var i = 0
+    while i < sirInstArgCount(arena,ins):
+        let v: int = sirInstArgGet(arena,ins,i)
+        let key = intToString(v)
+        compilerPackedSet(mapping,i,v+1)
+        let kind = sirCount(types, key)
+        if kind > 0:
+            known += 1
+            local[key] = mapGet(constants, key, "")
+            localTypes[key] = kind
+        i += 1
+    let b = callee.blocks[0]
+    var expand = (options.callInline && compilerPackedLen(b.instructions) <= 4) || (options.callSpecialize && known > 0)
+    let evaluate = options.callConstants && known == sirInstArgCount(arena,ins)
+    if !expand && !evaluate:
+        return SIRCallExpansion{ok: false, code: bytearray(), result: -1, nextID: nextID}
+    var code=bytearray()
+    var next = nextID
+    var callIter3 = 0
+    while callIter3 < compilerPackedLen(b.instructions):
+        let src = compilerPackedGet(b.instructions,callIter3)
+        callIter3 += 1
+        let start=sirRemapArgs(arena,callee.typeArena,src,mapping)
+        var x=sirAppendInstruction(arena,next,sirCopyTypeCode(arena,callee.typeArena,src),sirInstOp(callee.typeArena,src),start,sirInstArgCount(callee.typeArena,src),0,0,sirInstLiteral(callee.typeArena,src))
+        compilerPackedSet(mapping,sirInstId(callee.typeArena,src),next+1)
+        next += 1
+        if options.callConstants || options.callSpecialize:
+            x = sirFoldCallScalar(arena,x, local, localTypes)
+        if sirInstOp(arena,x) == sirOpConst():
+            local[intToString(sirInstId(arena,x))] = sirInstLiteral(arena,x)
+            localTypes[intToString(sirInstId(arena,x))] = sirCallConstantKind(sirInstType(arena,x))
+        compilerPackedPush(code,x)
+    var result = sirNumericLookup(mapping,b.end.value)
+    if evaluate && sirCount(localTypes, intToString(result)) > 0:
+        let c: string = mapGet(local, intToString(result), "")
+        let polls=bytearray()
+        var pollIndex = 0
+        while pollIndex < compilerPackedLen(code):
+            let candidate=compilerPackedGet(code,pollIndex)
+            if sirInstOp(arena,candidate) == sirOpPoll():
+                compilerPackedPush(polls,candidate)
+            pollIndex += 1
+        compilerPackedPush(polls, sirMakeInstructionEmpty(arena, sirInstId(arena,ins), sirInstType(arena,ins), 1, c))
+        code = polls
+        result = sirInstId(arena,ins)
+        expand = true
+    return SIRCallExpansion{ok: expand, code: code, result: result, nextID: next}
+
+fn sirOptimizeCalls(f: SIRFunction, templates: SIRCallTemplates, options: CompilerOptions) -> SIRFunction:
+    if len(templates.entries) == 0 || !(options.callConstants || options.callSpecialize || options.callInline):
+        return f
+    var eligible = false
+    var eb = 0
+    while eb < len(f.blocks) && !eligible:
+        var ei = 0
+        while ei < compilerPackedLen(f.blocks[eb].instructions):
+            let ins = compilerPackedGet(f.blocks[eb].instructions,ei)
+            if sirInstOp(f.typeArena,ins) == sirOpCall() && sirInstLiteral(f.typeArena,ins) != f.name && sirCount(templates.byName, sirInstLiteral(f.typeArena,ins)) > 0:
+                eligible = true
+                break
+            ei += 1
+        eb += 1
+    if !eligible:
+        return f
+    var out = sirNewSameSignature(f)
+    out.blocks = []SIRBlock{}
+    out.nextID = f.nextID
+    var constants: map[string]string = {"": ""}
+    var types: map[string]int = {"": 0}
+    let aliases=bytearray(f.nextID*4)
+    var budget = 48
+    var changed = false
+    var callIter5 = 0
+    while callIter5 < len(f.blocks):
+        let b = f.blocks[callIter5]
+        callIter5 += 1
+        let code=bytearray()
+        var callIter6 = 0
+        while callIter6 < compilerPackedLen(b.instructions):
+            let original = compilerPackedGet(b.instructions,callIter6)
+            callIter6 += 1
+            let start=compilerPackedLen(out.typeArena.words)
+            var callIter7 = 0
+            while callIter7 < sirInstArgCount(f.typeArena,original):
+                let v = sirInstArgGet(f.typeArena,original,callIter7)
+                callIter7 += 1
+                sirPackedOperand(out.typeArena.words,sirResolveCallAlias(aliases,v))
+            var ins=sirAppendInstruction(out.typeArena,sirInstId(f.typeArena,original),sirInstTypeCode(f.typeArena,original),sirInstOp(f.typeArena,original),start,sirInstArgCount(f.typeArena,original),sirInstPredStart(f.typeArena,original),sirInstPredCount(f.typeArena,original),sirInstLiteral(f.typeArena,original))
+            if sirInstOp(f.typeArena,ins) == sirOpCall() && budget > 0:
+                let at = sirCount(templates.byName, sirInstLiteral(f.typeArena,ins)) - 1
+                if at >= 0 && sirInstLiteral(f.typeArena,ins) != f.name:
+                    let callee = templates.entries[at]
+                    let size = compilerPackedLen(callee.blocks[0].instructions)
+                    if size <= budget:
+                        let expansion = sirExpandScalarCall(out.typeArena,ins, callee, out.nextID, constants, types, options)
+                        if expansion.ok:
+                            out.nextID = expansion.nextID
+                            budget -= size + 1
+                            changed = true
+                            var callIter8 = 0
+                            while callIter8 < compilerPackedLen(expansion.code):
+                                let x=compilerPackedGet(expansion.code,callIter8)
+                                callIter8 += 1
+                                if sirInstOp(f.typeArena,x) == sirOpConst():
+                                    constants[intToString(sirInstId(f.typeArena,x))] = sirInstLiteral(f.typeArena,x)
+                                    types[intToString(sirInstId(f.typeArena,x))] = sirCallConstantKind(sirInstType(f.typeArena,x))
+                                compilerPackedPush(code, x)
+                            if expansion.result != sirInstId(f.typeArena,ins):
+                                compilerPackedSet(aliases,sirInstId(f.typeArena,ins),expansion.result+1)
+                            compilerPackedPush(code, sirMakeInstructionEmpty(out.typeArena, out.nextID, "void", sirOpPoll(), ""))
+                            out.nextID += 1
+                            continue
+            if options.callConstants:
+                ins = sirFoldCallScalar(f.typeArena,ins, constants, types)
+            if sirInstOp(f.typeArena,ins) == sirOpConst():
+                constants[intToString(sirInstId(f.typeArena,ins))] = sirInstLiteral(f.typeArena,ins)
+                types[intToString(sirInstId(f.typeArena,ins))] = sirCallConstantKind(sirInstType(f.typeArena,ins))
+            compilerPackedPush(code, ins)
+        let end = SIRTerminator{kind: b.end.kind, value: b.end.value, targets: b.end.targets}
+        push(out.blocks, SIRBlock{instructions: code, end: end})
+    if !changed:
+        return f
+    # Renumber surviving definitions densely before fixing all operands.
+    let dense=bytearray(out.nextID*4)
+    var pi = 0
+    while pi < sirVectorLen(f.signature.paramIDs):
+        compilerPackedSet(dense,pi,pi+1)
+        pi += 1
+    out.nextID = sirVectorLen(f.signature.paramIDs)
+    var db = 0
+    while db < len(out.blocks):
+        let block = out.blocks[db]
+        var di = 0
+        while di < compilerPackedLen(block.instructions):
+            let ins = compilerPackedGet(block.instructions,di)
+            compilerPackedSet(dense,sirInstId(f.typeArena,ins),out.nextID+1)
+            sirInstSetId(f.typeArena,ins,out.nextID)
+            out.nextID += 1
+            di += 1
+        db += 1
+    # Phi inputs may point at later-listed blocks. Resolve only after all
+    # aliases have been collected, preserving predecessor order.
+    var bi = 0
+    while bi < len(out.blocks):
+        let b = out.blocks[bi]
+        var ii = 0
+        while ii < compilerPackedLen(b.instructions):
+            let ins = compilerPackedGet(b.instructions,ii)
+            var j = 0
+            let start=compilerPackedLen(f.typeArena.words)
+            while j < sirInstArgCount(f.typeArena,ins):
+                sirPackedOperand(f.typeArena.words,sirNumericLookup(dense,sirResolveCallAlias(aliases,sirInstArgGet(f.typeArena,ins,j))))
+                j += 1
+            sirInstSetField(f.typeArena,ins,3,start)
+            ii += 1
+        if b.end.kind == "ret" || b.end.kind == "cond":
+            b.end.value = sirNumericLookup(dense,sirResolveCallAlias(aliases,b.end.value))
+        bi += 1
+    if !sirVerifyFast(out).ok:
+        return f
+    return out
+
+# Bounded discovery of transitive, acyclic templates; never seed recursive SCCs.
+fn sirExtendCallTemplates(candidates: []SIRFunction, options: CompilerOptions) -> SIRCallTemplates:
+    let templates = sirEmptyCallTemplates()
+    var i = 0
+    while i < len(candidates):
+        let f = candidates[i]
+        if sirScalarTemplate(f):
+            push(templates.entries, f)
+            templates.byName[f.name] = len(templates.entries)
+        i += 1
+    var round = 0
+    while round < 2:
+        var added: []SIRFunction = []SIRFunction{}
+        i = 0
+        while i < len(candidates):
+            let f = candidates[i]
+            if sirCount(templates.byName, f.name) == 0 && sirScalarTemplateShape(f, true):
+                let optimized = sirOptimizeCalls(f, templates, options)
+                if sirScalarTemplate(optimized):
+                    push(added, optimized)
+            i += 1
+        if len(added) == 0:
+            break
+        i = 0
+        while i < len(added):
+            let f = added[i]
+            push(templates.entries, f)
+            templates.byName[f.name] = len(templates.entries)
+            i += 1
+        round += 1
+    return templates
+
+fn sirScalarSignature(signature: SIRSignature) -> bool:
+    if !sirScalarType(sirSignatureResult(signature)):
+        return false
+    var i = 0
+    while i < sirVectorLen(signature.paramIDs):
+        if !sirScalarType(sirSignatureParam(signature,i)):
+            return false
+        i += 1
+    return true

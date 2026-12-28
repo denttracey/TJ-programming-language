@@ -1,0 +1,29 @@
+import "lib/bt_async"
+fn main():
+    let idle = tcpConnectTimeout("127.0.0.1", toInt(arg(0)), 1000)
+    let active = tcpConnectTimeout("127.0.0.1", toInt(arg(1)), 1000)
+    if idle < 0 || active < 0:
+        exit(1)
+    let fds = [idle, active]
+    let buffers = btEventLoopBuffersCreate(fds)
+    let started = monotonicMillis()
+    let count = btEventLoopPoll(fds, buffers, 2000)
+    if count < 1 || monotonicMillis() - started > 1000:
+        println("poll fairness failed", count)
+        exit(2)
+    var total = count
+    var attempts = 0
+    while total < 130 && attempts < 10:
+        total += btEventLoopPoll(fds, buffers, 200)
+        attempts += 1
+    if total != 130:
+        println("buffered delivery failed", total)
+        exit(3)
+    var i = 0
+    while i < 130:
+        if btEventLoopPop(buffers, 1) != "00000000":
+            exit(4)
+        i += 1
+    tcpClose(idle)
+    tcpClose(active)
+    println("poll fairness and buffered delivery: PASS")

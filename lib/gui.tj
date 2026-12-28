@@ -1,0 +1,505 @@
+# Phase K: platform-native toolkit. GUI operations belong to the main task.
+namespace gui
+
+enum EventKind:
+    Idle
+    Click
+    Closed
+    Failed
+
+struct Event:
+    kind: gui::EventKind
+    widget: int
+
+struct Widget:
+    id: int
+
+# A column tracks the next top edge; successive controls share this cursor.
+struct Layout:
+    x: int
+    y: int
+    width: int
+    gap: int
+
+fn open(title: string, width: int, height: int) -> bool:
+    return guiNativeOpen(title, width, height)
+
+fn column(x: int, y: int, width: int, gap: int) -> gui::Layout:
+    if x < 0 || x > 4096 || y < 0 || y > 4096 || width < 12 || width > 4096 || gap < 0 || gap > 4096:
+        throw "invalid GUI layout"
+    return gui::Layout{x: x, y: y, width: width, gap: gap}
+
+private fn add(layout: gui::Layout, kind: int, text: string, height: int) -> gui::Widget:
+    let id = guiNativeAdd(kind, text, layout.x, layout.y, layout.width, height)
+    layout.y += height + layout.gap
+    return gui::Widget{id: id}
+
+fn label(layout: gui::Layout, text: string) -> gui::Widget:
+    return gui::add(layout, 1, text, 28)
+
+fn button(layout: gui::Layout, text: string) -> gui::Widget:
+    return gui::add(layout, 2, text, 32)
+
+fn entry(layout: gui::Layout, text: string) -> gui::Widget:
+    return gui::add(layout, 3, text, 32)
+
+fn set(widget: gui::Widget, text: string) -> bool:
+    return guiNativeSet(widget.id, text)
+
+fn get(widget: gui::Widget) -> string:
+    return guiNativeGet(widget.id)
+
+# All backends report window close and widget events through the same ID space.
+private fn eventFromId(id: int) -> gui::Event:
+    if id > 0:
+        return gui::Event{kind: gui::EventKind.Click, widget: id}
+    if id == 0:
+        return gui::Event{kind: gui::EventKind.Idle, widget: 0}
+    if id <= -2:
+        return gui::Event{kind: gui::EventKind.Closed, widget: 0 - id - 2}
+    return gui::Event{kind: gui::EventKind.Failed, widget: 0}
+
+fn poll() -> gui::Event:
+    return gui::eventFromId(guiNativePoll())
+
+# Non-sleeping event pump for paced render loops and benchmarking.
+fn pollNow() -> gui::Event:
+    return gui::eventFromId(guiNativeCommand(19, 0, "", 0, 0, 0, 0, 0))
+
+fn close():
+    guiNativeClose()
+
+# Callbacks are held by TJ and invoked from the application's main task.
+# No callback or managed pointer is stored in a foreign widget.
+struct Binding:
+    widget: int
+    action: Callable[gui::Event, void]
+
+struct Dispatcher:
+    bindings: []gui::Binding
+
+fn dispatcher() -> gui::Dispatcher:
+    return gui::Dispatcher{bindings: []gui::Binding{}}
+
+fn onClick(dispatcher: gui::Dispatcher, widget: gui::Widget, action: Callable[gui::Event, void]):
+    if widget.id < 1 || len(dispatcher.bindings) >= 128:
+        throw "GUI callback limit or invalid widget"
+    for binding in dispatcher.bindings:
+        if binding.widget == widget.id:
+            throw "duplicate GUI callback"
+    push(dispatcher.bindings, gui::Binding{widget: widget.id, action: action})
+
+fn dispatch(dispatcher: gui::Dispatcher, event: gui::Event) -> bool:
+    match event.kind:
+        gui::EventKind.Click:
+            for binding in dispatcher.bindings:
+                if binding.widget == event.widget:
+                    binding.action(event)
+                    return true
+        Idle:
+            return false
+        Closed:
+            return false
+        Failed:
+            return false
+    return false
+
+struct CheckBox:
+    widget: gui::Widget
+
+struct Progress:
+    widget: gui::Widget
+
+fn checkbox(layout: gui::Layout, text: string, selected: bool) -> gui::CheckBox:
+    let widget = gui::add(layout, 4, text, 28)
+    let result = gui::CheckBox{widget: widget}
+    gui::setChecked(result, selected)
+    return result
+
+fn checked(control: gui::CheckBox) -> bool:
+    return gui::get(control.widget) == "1"
+
+fn setChecked(control: gui::CheckBox, value: bool):
+    var text = "0"
+    if value:
+        text = "1"
+    if !gui::set(control.widget, text):
+        throw "invalid GUI checkbox"
+
+fn progress(layout: gui::Layout, value: int) -> gui::Progress:
+    if value < 0 || value > 100:
+        throw "invalid GUI progress"
+    return gui::Progress{widget: gui::add(layout, 5, toString(value), 24)}
+
+fn setProgress(control: gui::Progress, value: int):
+    if value < 0 || value > 100 || !gui::set(control.widget, toString(value)):
+        throw "invalid GUI progress"
+
+fn getProgress(control: gui::Progress) -> int:
+    return toInt(gui::get(control.widget))
+
+# Windows share a single main-task event pump. A Closed event identifies the
+# destroyed window in event.widget; zero means no windows remain.
+struct Window:
+    id: int
+
+fn openWindow(title: string, width: int, height: int) -> gui::Window:
+    let id = guiNativeCommand(1, 0, title, width, height, 0, 0, 0)
+    if id < 1:
+        throw "GUI window creation failed"
+    return gui::Window{id: id}
+
+fn activeWindow() -> gui::Window:
+    return gui::Window{id: toInt(guiNativeQuery(7, 0, ""))}
+
+fn useWindow(window: gui::Window) -> bool:
+    return guiNativeCommand(2, window.id, "", 0, 0, 0, 0, 0) > 0
+
+fn closeWindow(window: gui::Window) -> bool:
+    return guiNativeCommand(3, window.id, "", 0, 0, 0, 0, 0) > 0
+
+fn windowSize(window: gui::Window) -> (int, int):
+    let parts = split(guiNativeQuery(5, window.id, ""), " ")
+    return toInt(parts[0]), toInt(parts[1])
+
+fn backend() -> string:
+    return guiNativeQuery(8, 0, "")
+
+fn place(widget: gui::Widget, x: int, y: int, width: int, height: int) -> bool:
+    return guiNativeCommand(4, widget.id, "", x, y, width, height, 0) > 0
+
+# Configure resize anchors explicitly. Repositioning a widget clears its anchors.
+fn anchorWidth(widget: gui::Widget, rightMargin: int) -> bool:
+    return guiNativeCommand(10, widget.id, "", rightMargin, 0, 0, 0, 0) > 0
+
+fn anchorHeight(widget: gui::Widget, bottomMargin: int) -> bool:
+    return guiNativeCommand(23, widget.id, "", bottomMargin, 0, 0, 0, 0) > 0
+
+fn enable(widget: gui::Widget, value: bool) -> bool:
+    var v = 0
+    if value:
+        v = 1
+    return guiNativeCommand(11, widget.id, "", v, 0, 0, 0, 0) > 0
+
+fn remove(widget: gui::Widget) -> bool:
+    return guiNativeCommand(12, widget.id, "", 0, 0, 0, 0, 0) > 0
+
+fn focus(widget: gui::Widget) -> bool:
+    return guiNativeCommand(15, widget.id, "", 0, 0, 0, 0, 0) > 0
+
+fn fontSize(widget: gui::Widget, size: int) -> bool:
+    return guiNativeCommand(14, widget.id, "", size, 0, 0, 0, 0) > 0
+
+fn measureText(text: string) -> int:
+    return toInt(guiNativeQuery(6, 0, text))
+
+fn setClipboard(text: string) -> bool:
+    return guiNativeCommand(9, 0, text, 0, 0, 0, 0, 0) > 0
+
+fn clipboard() -> string:
+    return guiNativeQuery(1, 0, "")
+
+# Native modal panels. A provider failure raises an exception.
+# Cancellation returns an empty string or an empty list.
+fn openFile(prompt: string) -> string:
+    return guiNativeQuery(2, 0, prompt)
+
+private fn decodePaths(result: string) -> []string:
+    if result == "":
+        return []string{}
+    let selected = []string{}
+    for path in split(result, "\n"):
+        if path != "":
+            push(selected, bytes.fromhex(path).decode())
+    return selected
+
+fn openFiles(prompt: string) -> []string:
+    return gui::decodePaths(guiNativeQuery(10, 0, prompt))
+
+# The first call registers the window for native file drops. Subsequent calls
+# drain unread paths after the event pump.
+fn droppedFiles(window: gui::Window) -> []string:
+    return gui::decodePaths(guiNativeQuery(11, window.id, ""))
+
+fn chooseDirectory(prompt: string) -> string:
+    return guiNativeQuery(3, 0, prompt)
+
+fn saveFile(prompt: string) -> string:
+    return guiNativeQuery(4, 0, prompt)
+
+struct Canvas:
+    widget: gui::Widget
+
+fn canvas(layout: gui::Layout, height: int) -> gui::Canvas:
+    return gui::Canvas{widget: gui::add(layout, 6, "", height)}
+
+fn clear(canvas: gui::Canvas) -> bool:
+    return guiNativeCommand(5, canvas.widget.id, "", 0, 0, 0, 0, 0) > 0
+
+fn rectangle(canvas: gui::Canvas, x: int, y: int, width: int, height: int, rgb: int) -> bool:
+    return guiNativeCommand(6, canvas.widget.id, "", x, y, width, height, rgb) > 0
+
+fn line(canvas: gui::Canvas, x: int, y: int, x2: int, y2: int, rgb: int) -> bool:
+    return guiNativeCommand(7, canvas.widget.id, "", x, y, x2, y2, rgb) > 0
+
+fn drawText(canvas: gui::Canvas, x: int, baseline: int, text: string, rgb: int) -> bool:
+    return guiNativeCommand(8, canvas.widget.id, text, x, baseline, 0, 0, rgb) > 0
+
+# Small raw RGB tiles; each pixel contains exactly three bytes, no decoder.
+fn imageRGB(canvas: gui::Canvas, x: int, y: int, width: int, height: int, pixels: bytes) -> bool:
+    if width < 1 || height < 1 || width > 682 || height > 682 || width * height > 682 || len(pixels) != width * height * 3:
+        return false
+    return guiNativeCommand(13, canvas.widget.id, pixels.hex(), x, y, width, height, 0) > 0
+
+# Deterministic grid geometry usable for rows and columns. The returned layout
+# is independent of its siblings; explicit resize anchoring is opt-in.
+fn gridCell(x: int, y: int, width: int, height: int, gap: int, columns: int, index: int) -> gui::Layout:
+    if x < 0 || x > 4096 || y < 0 || y > 4096 || columns < 1 || columns > 128 || index < 0 || index >= 128 || width < 12 || width > 4096 || height < 12 || height > 4096 || gap < 0 || gap > 4096:
+        throw "invalid GUI grid"
+    let cell = (width - (columns - 1) * gap) / columns
+    return gui::column(x + (index % columns) * (cell + gap), y + (index / columns) * (height + gap), cell, gap)
+
+# Platform shortcut: Command on macOS, Control on X11.
+fn shortcut(widget: gui::Widget, key: string) -> bool:
+    let bytes = key.lower().encode()
+    if len(bytes) != 1 || bytes[0] < 97 || bytes[0] > 122:
+        return false
+    return guiNativeCommand(16, widget.id, "", bytes[0], 0, 0, 0, 0) > 0
+
+fn measureTextSize(text: string, size: int) -> int:
+    if size < 8 || size > 72:
+        throw "invalid GUI font size"
+    return toInt(guiNativeQuery(6, size, text))
+
+# macOS backing scale in thousandths. X11 uses pixel coordinates (1000).
+fn scale(window: gui::Window) -> int:
+    return toInt(guiNativeQuery(9, window.id, ""))
+
+fn show(widget: gui::Widget, visible: bool) -> bool:
+    var v = 0
+    if visible:
+        v = 1
+    return guiNativeCommand(17, widget.id, "", v, 0, 0, 0, 0) > 0
+
+# Read-only multiline scrolling output; replace the bounded text as needed.
+fn logView(layout: gui::Layout, text: string, height: int) -> gui::Widget:
+    return gui::add(layout, 7, text, height)
+
+fn textArea(layout: gui::Layout, text: string, height: int) -> gui::Widget:
+    return gui::add(layout, 10, text, height)
+
+struct List:
+    widget: gui::Widget
+    count: int
+
+# Rows cross the native boundary as one bounded, newline-delimited string.
+private fn listText(values: []string) -> string:
+    if len(values) < 1 || len(values) > 64:
+        throw "GUI list capacity"
+    let text = bytearray()
+    var i = 0
+    while i < len(values):
+        if values[i].find("\n") >= 0:
+            throw "GUI list rows must not contain newlines"
+        if i > 0:
+            text.append(10)
+        text.extend(values[i].encode())
+        i += 1
+    return text.freeze().decode()
+
+fn list(layout: gui::Layout, values: []string, height: int) -> gui::List:
+    return gui::List{widget: gui::add(layout, 8, gui::listText(values), height), count: len(values)}
+
+fn replaceItems(control: gui::List, values: []string) -> bool:
+    if guiNativeCommand(22, control.widget.id, gui::listText(values), 0, 0, 0, 0, 0) <= 0:
+        return false
+    control.count = len(values)
+    return true
+
+fn selection(control: gui::List) -> int:
+    return toInt(gui::get(control.widget))
+
+fn select(control: gui::List, index: int) -> bool:
+    if index < 0 || index >= control.count:
+        return false
+    return gui::set(control.widget, toString(index))
+
+# Simple tab/page composition. Pages are ordinary widget arrays. The
+# application retains the page and tab IDs and switches visibility itself.
+fn showPage(pages: [][]gui::Widget, index: int):
+    if index < 0 || index >= len(pages):
+        throw "GUI page index"
+    var i = 0
+    while i < len(pages):
+        for widget in pages[i]:
+            if !gui::show(widget, i == index):
+                throw "stale GUI page widget"
+        i += 1
+
+# Bounded worker-to-main mailbox. Producers never block waiting for UI space;
+# the caller explicitly handles backpressure. Only destroy after joining all
+# producers and consumers. All managed fields are accessed under one mutex.
+struct Mailbox:
+    lock: int
+    items: []string
+    head: int
+    used: int
+    capacity: int
+    closed: bool
+
+fn mailbox(capacity: int) -> gui::Mailbox:
+    if capacity < 1 || capacity > 256:
+        throw "GUI mailbox capacity"
+    let items = []string{}
+    var i = 0
+    while i < capacity:
+        push(items, "")
+        i += 1
+    return gui::Mailbox{lock: mutexCreate(), items: items, head: 0, used: 0, capacity: capacity, closed: false}
+
+fn tryPost(mailbox: gui::Mailbox, text: string) -> bool:
+    if len(text.encode()) > 4096:
+        return false
+    mutexLock(mailbox.lock)
+    try:
+        if mailbox.closed || mailbox.used == mailbox.capacity:
+            return false
+        let index = (mailbox.head + mailbox.used) % mailbox.capacity
+        mailbox.items[index] = text
+        mailbox.used += 1
+        return true
+    finally:
+        mutexUnlock(mailbox.lock)
+
+fn tryReceive(mailbox: gui::Mailbox) -> Option[string]:
+    mutexLock(mailbox.lock)
+    try:
+        if mailbox.used == 0:
+            return Option[string].None
+        let value = mailbox.items[mailbox.head]
+        mailbox.items[mailbox.head] = ""
+        mailbox.head = (mailbox.head + 1) % mailbox.capacity
+        mailbox.used -= 1
+        return Option[string].Some(value)
+    finally:
+        mutexUnlock(mailbox.lock)
+
+fn closeMailbox(mailbox: gui::Mailbox):
+    mutexLock(mailbox.lock)
+    try:
+        mailbox.closed = true
+    finally:
+        mutexUnlock(mailbox.lock)
+
+fn destroyMailbox(mailbox: gui::Mailbox):
+    gui::closeMailbox(mailbox)
+    mutexDestroy(mailbox.lock)
+
+fn offClick(dispatcher: gui::Dispatcher, widget: gui::Widget) -> bool:
+    let remaining = []gui::Binding{}
+    var found = false
+    for binding in dispatcher.bindings:
+        if binding.widget == widget.id:
+            found = true
+        else:
+            push(remaining, binding)
+    dispatcher.bindings = remaining
+    return found
+
+# System-level Actions menu on AppKit; X11 applications can use a row of
+# buttons and shortcut() instead. Unsupported providers return false.
+fn menuItem(widget: gui::Widget, title: string, key: string) -> bool:
+    let data = key.lower().encode()
+    if len(data) != 1 || data[0] < 97 || data[0] > 122:
+        return false
+    return guiNativeCommand(18, widget.id, title, data[0], 0, 0, 0, 0) > 0
+
+# AppKit exposes native control accessibility. X11 currently has no AT-SPI bridge.
+fn accessibilityLabel(widget: gui::Widget, text: string) -> bool:
+    return guiNativeCommand(20, widget.id, text, 0, 0, 0, 0, 0) > 0
+
+struct Table:
+    widget: gui::Widget
+    count: int
+
+private fn tableLine(values: []string, width: int) -> string:
+    if len(values) != width:
+        throw "GUI table row width"
+    var text = ""
+    var i = 0
+    while i < width:
+        if values[i].find("\n") >= 0 || values[i].find("\t") >= 0:
+            throw "GUI table cells cannot contain separators"
+        if i > 0:
+            text += "\t"
+        text += values[i]
+        i += 1
+    return text
+
+fn table(layout: gui::Layout, columns: []string, rows: [][]string, height: int) -> gui::Table:
+    if len(columns) < 1 || len(columns) > 8 || len(rows) < 1 || len(rows) > 64 || height < 44:
+        throw "GUI table bounds"
+    var text = gui::tableLine(columns, len(columns))
+    for row in rows:
+        text += "\n"+gui::tableLine(row, len(columns))
+    return gui::Table{widget: gui::add(layout, 9, text, height), count: len(rows)}
+
+fn selectedRow(table: gui::Table) -> int:
+    return toInt(gui::get(table.widget))
+
+fn selectRow(table: gui::Table, index: int) -> bool:
+    if index < 0 || index >= table.count:
+        return false
+    return gui::set(table.widget, toString(index))
+
+struct Tabs:
+    buttons: []gui::Widget
+    pages: [][]gui::Widget
+    active: int
+
+fn tabs(x: int, y: int, width: int, labels: []string, pages: [][]gui::Widget) -> gui::Tabs:
+    if len(labels) < 1 || len(labels) > 8 || len(labels) != len(pages):
+        throw "GUI tab bounds"
+    let buttons = []gui::Widget{}
+    var i = 0
+    while i < len(labels):
+        push(buttons, gui::button(gui::gridCell(x, y, width, 32, 4, len(labels), i), labels[i]))
+        i += 1
+    let result = gui::Tabs{buttons: buttons, pages: pages, active: 0}
+    gui::showPage(pages, 0)
+    gui::enable(buttons[0], false)
+    return result
+
+fn selectTab(tabs: gui::Tabs, index: int):
+    if index < 0 || index >= len(tabs.buttons):
+        throw "GUI tab index"
+    gui::showPage(tabs.pages, index)
+    var i = 0
+    while i < len(tabs.buttons):
+        gui::enable(tabs.buttons[i], i != index)
+        i += 1
+    tabs.active = index
+
+fn tabEvent(tabs: gui::Tabs, event: gui::Event) -> bool:
+    match event.kind:
+        gui::EventKind.Click:
+            var i = 0
+            while i < len(tabs.buttons):
+                if tabs.buttons[i].id == event.widget:
+                    gui::selectTab(tabs, i)
+                    return true
+                i += 1
+        Idle:
+            return false
+        Closed:
+            return false
+        Failed:
+            return false
+    return false
+
+# Trusted local PNG/JPEG, decoded by the optional platform image provider.
+# Source and destination dimensions <= 1024, 8 MiB encoded, 16 live images.
+fn imageFile(canvas: gui::Canvas, x: int, y: int, width: int, height: int, path: string) -> bool:
+    if width < 1 || height < 1 || width > 1024 || height > 1024 || len(path) == 0:
+        return false
+    return guiNativeCommand(21, canvas.widget.id, path, x, y, width, height, 0) > 0

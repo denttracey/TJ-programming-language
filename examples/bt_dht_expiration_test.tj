@@ -1,0 +1,61 @@
+import "lib/bt_dht_routing"
+fn main():
+    let local = "0000000000000000000000000000000000000000"
+    let a = "8000000000000000000000000000000000000000"
+    let b = "4000000000000000000000000000000000000000"
+    let c = "2000000000000000000000000000000000000000"
+    let addr = "7f0000011ae1"
+    let addr2 = "7f0000011ae2"
+    let addr3 = "7f0000011ae3"
+    let now = 200000
+    let old = btNetU32(now - 86400) + a + addr
+    let valid = btNetU32(now - 86399) + b + addr2
+    let future = btNetU32(now + 1) + c + addr3
+    if btDhtRoutingAge(old + valid + future, 6, now) != valid:
+        exit(1)
+    let newer = btNetU32(now - 1) + a + addr
+    let older = btNetU32(now - 100) + b + addr2
+    if !writeFileHex(arg(0), older + newer + old + future):
+        exit(2)
+    let loaded = btDhtRoutingTimedLoad(arg(0), local, 6, now)
+    if loaded != older + newer:
+        exit(3)
+    let refreshed = btDhtRoutingTimedInsert(loaded, local, b, addr2, 6, now)
+    if refreshed != btNetU32(now) + b + addr2 + newer:
+        exit(4)
+    let addr6 = "000000000000000000000000000000011ae1"
+    if btDhtRoutingAge(btNetU32(now - 86400) + a + addr6 + btNetU32(now) + b + addr6, 18, now) != btNetU32(now) + b + addr6:
+        exit(5)
+    if !btDhtCloser(local, c, b) || btDhtCloser(local, a, b) || btDhtCloser(local, b, b):
+        exit(6)
+    if btDhtClosestRecords(a + addr + c + addr3 + b + addr2, local, 6, 2) != c + addr3 + b + addr2:
+        exit(7)
+    if btDhtClosestRecords(a + addr + c + addr3 + b + addr2, a, 6, 1) != a + addr:
+        exit(8)
+    var full = ""
+    var n = 1
+    while n <= 8:
+        let id = "80000000000000000000000000000000" + btNetU32(n)
+        let endpoint = "7f000001" + substr(btNetU32(7000 + n), 4, 4)
+        full = btDhtRoutingTimedInsert(full, local, id, endpoint, 6, now - 10)
+        n += 1
+    let extra = "80000000000000000000000000000000" + btNetU32(9)
+    if len(full) != 8 * 60 || btDhtRoutingTimedInsert(full, local, extra, "7f0000011b59", 6, now) != full:
+        exit(9)
+    let admitted = btDhtRoutingTimedInsert(full, local, extra, "7f0000011b59", 6, now + 86400)
+    if len(admitted) != 60:
+        exit(10)
+    # A new seen set and bucket table start empty. Duplicate IDs, duplicate
+    # endpoints, invalid contacts, and a ninth member must not be admitted.
+    let duplicateId = btNetU32(now) + substr(full, 8, 40) + "7f0000011b60"
+    let duplicateAddress = btNetU32(now) + extra + substr(full, 48, 12)
+    let ninth = btNetU32(now) + extra + "7f0000011b59"
+    if !writeFileHex(arg(0), full + duplicateId + duplicateAddress + ninth + old + future):
+        exit(11)
+    if btDhtRoutingTimedLoad(arg(0), local, 6, now) != full:
+        exit(12)
+    let valid6 = btNetU32(now) + a + addr6
+    let duplicate6 = btNetU32(now) + b + addr6
+    if !writeFileHex(arg(0), valid6 + duplicate6) || btDhtRoutingTimedLoad(arg(0), local, 18, now) != valid6:
+        exit(13)
+    println("DHT contact expiration and timestamp preservation: PASS")

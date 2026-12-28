@@ -1,0 +1,31 @@
+# Independent CPU work with a bounded checksum (no overflow).
+fn compute(n: int) -> int:
+    var i: int = 0
+    var x: int = 17
+    while i < n:
+        x = (x * 31 + i) % 1000003
+        i += 1
+    return x
+
+fn main():
+    var n: int = 1000000
+    if len(args()) > 0:
+        n = toInt(arg(0))
+    if n < 1:
+        throw "benchmark count must be positive"
+    let start = monotonicMillis()
+    let a = compute(n)
+    let b = compute(n)
+    let c = compute(n)
+    let d = compute(n)
+    let serial = monotonicMillis() - start
+    let begin = monotonicMillis()
+    let t1 = spawn(compute, n)
+    let t2 = spawn(compute, n)
+    let t3 = spawn(compute, n)
+    let t4 = spawn(compute, n)
+    let total = join(t1) + join(t2) + join(t3) + join(t4)
+    let elapsed = monotonicMillis() - begin
+    if total != a + b + c + d:
+        throw "parallel checksum mismatch"
+    println("serial_ms=" + intToString(serial) + " task_ms=" + intToString(elapsed) + " checksum=" + intToString(total))

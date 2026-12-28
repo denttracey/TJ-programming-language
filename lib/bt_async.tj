@@ -1,0 +1,310 @@
+# Cooperative non-blocking BitTorrent peer event loop.
+# Call this once for each connected peer on every application tick. Unlike
+# btPeerReceive, this function never waits for a full frame: it polls the fd,
+# appends available bytes to rxBuffer, and processes only complete messages.
+import "bittorrent"
+
+# Mutable binary receive and frame queue objects survive session store/restore.
+fn btPeerEventLoopStep(peer: PeerSession, timeoutMs: int) -> PeerSession:
+    if peer.connected != true:
+        peer.eventCount = 0
+        return peer
+    let fd = peer.fd
+    let buffer = peer.rxBuffer
+    let queue = peer.eventFrames
+    var count = 0
+    var buffered = false
+    if len(buffer) >= 4:
+        let prefix = buffer.readAt(0, 4)
+        let size = btReadU32Bytes(prefix, 0)
+        buffered = size < 0 || size > 1048576 || len(buffer) >= size + 4
+    if !buffered:
+        let ready = tcpPollReadable(fd, timeoutMs)
+        if ready < 0:
+            peer.connected = false
+            peer.eventError = "peer socket closed or poll failed"
+        elif ready == 1:
+            let countRead = tcpRecvInto(fd, buffer, 65536)
+            if countRead < 0:
+                peer.connected = false
+                peer.eventError = "peer closed"
+    var consumed = 0
+    var validEnd = 0
+    while len(buffer) - consumed >= 4 && count < 64:
+        let prefix = buffer.readAt(consumed, 4)
+        let length = btReadU32Bytes(prefix, 0)
+        if length < 0 || length > 1048576:
+            peer.connected = false
+            peer.eventError = "invalid peer frame length"
+            consumed = len(buffer)
+            break
+        let frameBytes = length + 4
+        if len(buffer) - consumed < frameBytes:
+            break
+        if length > 0:
+            let tag: bytes = buffer.readAt(consumed + 4, 1)
+            if !btPeerFrameShape(length, tag[0]):
+                peer.connected = false
+                peer.eventError = "invalid peer frame"
+                consumed = len(buffer)
+                break
+        consumed += frameBytes
+        validEnd = consumed
+        count += 1
+    if count > 0:
+        let oldOffset = peer.eventOffset
+        if oldOffset > 0:
+            queue.consume(oldOffset)
+            peer.eventOffset = 0
+        queue.extend(buffer.readAt(0, validEnd))
+    if consumed > 0:
+        buffer.consume(consumed)
+    peer.eventCount = count
+    return peer
+
+# Advance a queue cursor instead of shifting the remaining payload for each
+# frame. Compact at most once when appending the next batch.
+fn btPeerEventQueuePop(initial_peer: PeerSession) -> PeerSession:
+    var peer = initial_peer
+    let queue = peer.eventFrames
+    let offset = peer.eventOffset
+    peer.queueReady = false
+    if len(queue) - offset < 4:
+        return peer
+    let length = btReadU32Bytes(queue.readAt(offset, 4), 0)
+    if length < 0 || length > 1048576:
+        peer.eventError = "invalid queued peer frame length"
+        peer.connected = false
+        queue.clear()
+        peer.eventOffset = 0
+        return peer
+    let frameBytes = length + 4
+    if len(queue) - offset < frameBytes:
+        return peer
+    let frame: bytes = queue.readAt(offset, frameBytes)
+    let nextOffset = offset + frameBytes
+    if nextOffset == len(queue):
+        queue.clear()
+        peer.eventOffset = 0
+    else:
+        peer.eventOffset = nextOffset
+    let message = btPeerDecodeFrameBytes(frame)
+    if message.ok != true:
+        peer.eventError = "invalid queued peer frame"
+        peer.connected = false
+        return peer
+    if message.kind == "have" && !btPeerHaveAllowed(peer,message.piece):
+        peer.eventError = "HAVE piece index exceeds torrent or protocol limit"
+        peer.connected = false
+        queue.clear()
+        peer.eventOffset = 0
+        return peer
+    peer = btPeerApplyMessage(peer, message)
+    peer.lastMessage = message.kind
+    peer.queueReady = true
+    peer.queuedType = message.kind
+    peer.queuedPiece = message.piece
+    peer.queuedBegin = message.begin
+    peer.queuedBlockLength = message.blockLength
+    peer.queuedBlockBytes = message.blockBytes
+    peer.queuedBitfield = message.bitfield
+    if message.kind == "extended":
+        peer.queuedExtensionId = message.extensionId
+        let payload = message.extensionPayloadBytes
+        peer.queuedExtensionPayload = ""
+        if len(payload) <= 4096:
+            peer.queuedExtensionPayload = payload.hex()
+    return peer
+
+
+# Read and frame any currently available bytes for one peer. Per-peer input
+# buffers and queued complete frames are stored in caller-owned string maps.
+fn btEventLoopDrain(peerIndex: int, buffers: map[string]string) -> int:
+    let rxKey = "rx:" + toString(peerIndex)
+    let eventKey = "events:" + toString(peerIndex)
+    let buffer = toString(buffers[rxKey])
+    var consumed = 0
+    var validEnd = 0
+    var count = 0
+    while len(buffer) - consumed >= 8 && count < 64:
+        let length = btReadU32(buffer, consumed)
+        if length < 0 || length > 1048576:
+            buffers["closed:" + toString(peerIndex)] = "1"
+            consumed = len(buffer)
+            break
+        let frameBytes = (length + 4) * 2
+        if len(buffer) - consumed < frameBytes:
+            break
+        consumed += frameBytes
+        validEnd = consumed
+        count += 1
+    if count > 0:
+        buffers[eventKey] = toString(buffers[eventKey]) + substr(buffer, 0, validEnd)
+    if consumed > 0:
+        buffers[rxKey] = substr(buffer, consumed, len(buffer) - consumed)
+    return count
+
+fn btEventLoopReadReady(fd: int, peerIndex: int, buffers: map[string]string) -> int:
+    let incoming = tcpRecvHex(fd, 65536)
+    if incoming == "":
+        buffers["closed:" + toString(peerIndex)] = "1"
+        return 0
+    let rxKey = "rx:" + toString(peerIndex)
+    buffers[rxKey] = toString(buffers[rxKey]) + incoming
+    return btEventLoopDrain(peerIndex, buffers)
+
+# Drain all pending frames before polling. If no descriptor is ready, wait
+# in short round-robin slices instead of blocking on the first idle socket.
+fn btEventLoopPoll(fds: []int, buffers: map[string]string, timeoutMs: int) -> int:
+    let deadline = monotonicMillis() + timeoutMs
+    var cursor = 0
+    while true:
+        var total = 0
+        var active = 0
+        var i = 0
+        while i < len(fds):
+            let drained = btEventLoopDrain(i, buffers)
+            total += drained
+            if buffers["closed:" + toString(i)] != "1":
+                active += 1
+                if drained == 0:
+                    let ready = tcpPollReadable(fds[i], 0)
+                    if ready == 1:
+                        total += btEventLoopReadReady(fds[i], i, buffers)
+                    elif ready < 0:
+                        buffers["closed:" + toString(i)] = "1"
+            i += 1
+        if total > 0 || active == 0 || timeoutMs <= 0:
+            return total
+        var remaining = deadline - monotonicMillis()
+        if remaining <= 0:
+            return 0
+        if remaining > 5:
+            remaining = 5
+        var checked = 0
+        while checked < len(fds) && buffers["closed:" + toString(cursor)] == "1":
+            cursor = (cursor + 1) % len(fds)
+            checked += 1
+        if checked == len(fds):
+            return 0
+        let ready = tcpPollReadable(fds[cursor], remaining)
+        if ready == 1:
+            total = btEventLoopReadReady(fds[cursor], cursor, buffers)
+            if total > 0:
+                return total
+        elif ready < 0:
+            buffers["closed:" + toString(cursor)] = "1"
+        cursor = (cursor + 1) % len(fds)
+    return 0
+
+# Returns the next complete frame for one peer, or an empty string when its
+# event queue is empty. Decode with btPeerDecodeFrame and apply to peer state.
+fn btEventLoopPop(buffers: map[string]string, peerIndex: int) -> string:
+    let key = "events:" + toString(peerIndex)
+    let queue = toString(buffers[key])
+    if len(queue) < 8:
+        return ""
+    let length = btReadU32(queue, 0)
+    if length < 0 || length > 1048576:
+        buffers[key] = ""
+        return ""
+    let frameBytes = (length + 4) * 2
+    if len(queue) < frameBytes:
+        return ""
+    let frame = substr(queue, 0, frameBytes)
+    buffers[key] = substr(queue, frameBytes, len(queue) - frameBytes)
+    return frame
+
+fn btEventLoopBuffersCreate(fds: []int) -> map[string]string:
+    var buffers: map[string]string = {"seed": ""}
+    var i = 0
+    while i < len(fds):
+        buffers["rx:" + toString(i)] = ""
+        buffers["events:" + toString(i)] = ""
+        buffers["closed:" + toString(i)] = "0"
+        i += 1
+    return buffers
+
+# A peer session is durable across event-loop ticks. The client stores this
+# state between calls so fragmented frames, choke/interest flags, bitfields,
+# and keepalive scheduling are never reset when another peer is serviced.
+fn btPeerSessionCreate(peer: PeerSession) -> PeerSession:
+    peer.txBuffer = bytearray()
+    peer.txDeadline = 0
+    peer.rxBuffer = bytearray()
+    peer.eventFrames = bytearray()
+    peer.eventOffset = 0
+    peer.eventCount = 0
+    peer.eventError = ""
+    peer.lastMessage = ""
+    peer.lastActivityTicks = 0
+    peer.ticksSinceKeepAlive = 0
+    peer.peerInterested = false
+    peer.amInterested = false
+    peer.amChoking = true
+    peer.peerHasAll = false
+    peer.peerHasNone = false
+    peer.msg_choke = 0
+    peer.msg_unchoke = 0
+    peer.msg_bitfield = 0
+    peer.msg_have = 0
+    peer.msg_have_all = 0
+    peer.msg_have_none = 0
+    peer.msg_piece = 0
+    peer.msg_reject_request = 0
+    peer.msg_keepalive = 0
+    if peer.choked != true:
+        peer.choked = true
+    return peer
+
+fn btPeerSessionRestore(fd: int, states: []PeerSession, slot: int) -> PeerSession:
+    let peer = states[slot]
+    peer.fd = fd
+    peer.eventCount = 0
+    return peer
+
+fn btPeerSessionStore(states: []PeerSession, slot: int, peer: PeerSession) -> []PeerSession:
+    if slot == len(states):
+        push(states, peer)
+    else:
+        states[slot] = peer
+    return states
+
+fn btPeerSessionStep(initial_peer: PeerSession, timeoutMs: int) -> PeerSession:
+    var peer = initial_peer
+    if peer.connected != true:
+        peer.eventCount = 0
+        return peer
+    if !btPeerFlushTx(peer):
+        return peer
+    peer = btPeerEventLoopStep(peer, timeoutMs)
+    if peer.connected != true:
+        return peer
+    if peer.eventCount > 0:
+        peer.lastActivityTicks = 0
+    else:
+        peer.lastActivityTicks = peer.lastActivityTicks + 1
+    let keepAliveTicks = peer.ticksSinceKeepAlive + 1
+    if keepAliveTicks >= 2400:
+        if !btPeerSendKeepAlive(peer):
+            peer.connected = false
+            peer.eventError = "failed to send peer keepalive"
+        peer.ticksSinceKeepAlive = 0
+    else:
+        peer.ticksSinceKeepAlive = keepAliveTicks
+    return peer
+
+fn btPeerSessionClose(peer: PeerSession) -> PeerSession:
+    # A poll/read failure may already have marked the session disconnected,
+    # but the local descriptor still needs closing.
+    let fd = peer.fd
+    if fd >= 0:
+        tcpClose(fd)
+    peer.connected = false
+    peer.rxBuffer = bytearray()
+    peer.eventFrames = bytearray()
+    peer.eventOffset = 0
+    return peer
+
+
+

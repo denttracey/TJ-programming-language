@@ -1,0 +1,105 @@
+# Common in-memory archive entries. Archive names are portable relative paths.
+namespace archive
+
+struct Metadata:
+    modified: int
+    mode: int
+    uid: int
+    gid: int
+    dosDate: int
+    dosTime: int
+
+fn normalized(directory: bool) -> archive::Metadata:
+    var mode = 420
+    if directory:
+        mode = 493
+    return archive::Metadata{modified: 0, mode: mode, uid: 0, gid: 0, dosDate: 33, dosTime: 0}
+
+fn sourceMetadata(path: string) -> archive::Metadata:
+    let fields = split(archiveSourceMetadata(path), ":")
+    return archive::Metadata{modified: toInt(fields[0]), mode: toInt(fields[1]), uid: toInt(fields[2]), gid: toInt(fields[3]), dosDate: toInt(fields[4]), dosTime: toInt(fields[5])}
+
+struct Entry:
+    name: string
+    data: bytes
+    directory: bool
+
+struct Member:
+    name: string
+    directory: bool
+    offset: int
+    size: int
+    packed: int
+    method: int
+    crc: int
+
+# The file browser includes implicit folders, even when a producer omitted
+# their header entries. Extraction can select these names by prefix.
+fn withParents(members: []archive::Member) -> []archive::Member:
+    let listed: map[string]bool = {}
+    for item in members:
+        if item.directory:
+            listed[item.name] = true
+    let visible = []archive::Member{}
+    for item in members:
+        let parts = split(item.name, "/")
+        var prefix = parts[0]
+        var i = 1
+        while i < len(parts):
+            if !mapHas(listed, prefix):
+                push(visible, archive::Member{name: prefix, directory: true, offset: 0, size: 0, packed: 0, method: 0, crc: -1})
+                listed[prefix] = true
+            prefix += "/" + parts[i]
+            i += 1
+        push(visible, item)
+    return visible
+
+fn name(path: string, directory: bool) -> string:
+    return archiveMemberName(path, directory)
+
+fn file(path: string, data: bytes) -> archive::Entry:
+    return archive::Entry{name: archive::name(path, false), data: data, directory: false}
+
+fn directory(path: string) -> archive::Entry:
+    return archive::Entry{name: archive::name(path, true), data: bytes.fromhex(""), directory: true}
+
+# Validate explicit entries and the implicit parent directories they create.
+struct Paths:
+    seen: map[string]bool
+    spelling: map[string]string
+
+fn paths() -> archive::Paths:
+    return archive::Paths{seen: {}, spelling: {}}
+
+private fn rejectSpelling(first: string, second: string, key: string):
+    if first.lower() == second.lower():
+        throw "Archive paths conflict when letter case is ignored: " + key
+    throw "Archive paths conflict after Unicode normalization: " + second
+
+fn addPath(tree: archive::Paths, original: string, directory: bool):
+    let key = archivePathKey(original)
+    if mapHas(tree.spelling, key) && tree.spelling[key] != original:
+        archive::rejectSpelling(tree.spelling[key], original, key)
+    if mapHas(tree.seen, key) || (!directory && mapHas(tree.spelling, key)):
+        throw "Archive has a duplicate or conflicting path: " + original
+    let originalParts = split(original, "/")
+    let keyParts = split(key, "/")
+    var prefix = keyParts[0]
+    var spelling = originalParts[0]
+    var i = 1
+    while i < len(keyParts):
+        if mapHas(tree.seen, prefix) && !tree.seen[prefix]:
+            throw "Archive file is also used as a directory: " + spelling
+        if mapHas(tree.spelling, prefix) && tree.spelling[prefix] != spelling:
+            archive::rejectSpelling(tree.spelling[prefix], spelling, prefix)
+        tree.spelling[prefix] = spelling
+        prefix += "/" + keyParts[i]
+        spelling += "/" + originalParts[i]
+        i += 1
+    tree.spelling[key] = original
+    tree.seen[key] = directory
+
+fn check(entries: []archive::Entry):
+    let tree = archive::paths()
+    for item in entries:
+        archive::addPath(tree, archive::name(item.name, item.directory), item.directory)

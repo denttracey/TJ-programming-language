@@ -1,0 +1,42 @@
+# More simultaneous synchronization handles than the old fixed table.
+fn handleAt(values: []int, i: int) -> int:
+    return values[i]
+
+fn addOne(a: int) -> int:
+    return atomicAdd(a, 1)
+
+fn main():
+    let channels = []int{}
+    let locks = []int{}
+    let counters = []int{}
+    var i = 0
+    while i < 384:
+        push(channels, channelCreate(1))
+        push(locks, mutexCreate())
+        push(counters, atomicInt(i))
+        channelSend(handleAt(channels, i), "root-" + intToString(i))
+        i += 1
+    i = 0
+    while i < 384:
+        let task = spawn(addOne, handleAt(counters, i))
+        mutexLock(handleAt(locks, i))
+        if channelReceiveString(handleAt(channels, i)) != "root-" + intToString(i):
+            throw "channel root lost"
+        mutexUnlock(handleAt(locks, i))
+        if join(task) != i + 1 || atomicLoad(handleAt(counters, i)) != i + 1:
+            throw "dynamic atomic mismatch"
+        channelClose(handleAt(channels, i))
+        channelDestroy(handleAt(channels, i))
+        mutexDestroy(handleAt(locks, i))
+        atomicDestroy(handleAt(counters, i))
+        i += 1
+    let replacement = atomicInt(9)
+    var caught = false
+    try:
+        atomicLoad(handleAt(counters, 0))
+    catch err:
+        caught = true
+    if !caught || atomicLoad(replacement) != 9:
+        throw "stale handle accepted"
+    atomicDestroy(replacement)
+    println("1152 dynamic synchronization handles and stale IDs: PASS")

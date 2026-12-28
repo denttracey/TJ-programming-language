@@ -1,0 +1,84 @@
+# OpenSSL 3 provider loaded only when requested; verified client identity.
+import "lib/tcp"
+namespace tls
+
+fn available() -> bool:
+    return tlsNativeAvailable()
+
+private fn handshake(stream: tcp::Stream, until: int):
+    while monotonicMillis()<until:
+        let state = tlsNativeHandshake(stream.tlsHandle)
+        if state>0:
+            return
+        if state==-2:
+            tcp::waitReady(stream.fd,1,until)
+        elif state==-3:
+            tcp::waitReady(stream.fd,2,until)
+        else:
+            throw "TLS handshake or certificate verification failed"
+    throw tcp::Timeout.Expired("TLS handshake")
+
+# TCP endpoint is numeric; verifyName may be DNS name or IP. CA empty selects
+# provider trust paths, not disabled verification. Transfer ownership on entry.
+fn connect(host: string, port: int, verifyName: string, caFile: string, timeoutMs: int) -> tcp::Stream:
+    let until = tcp::deadline(timeoutMs)
+    let stream = tcp::connect(host,port,timeoutMs)
+    try:
+        stream.tlsHandle=tlsNativeOpen(stream.fd,false,verifyName,caFile,"","")
+        tls::handshake(stream,until)
+        return stream
+    catch err:
+        tcp::close(stream)
+        throw err
+
+# The caller owns the stream; a failed upgrade closes it. Unencrypted PEM key.
+fn wrapServer(stream: tcp::Stream, certFile: string, keyFile: string, timeoutMs: int):
+    try:
+        if stream.tlsHandle!=0:
+            throw "TLS stream already wrapped"
+        let until = tcp::deadline(timeoutMs)
+        stream.tlsHandle=tlsNativeOpen(stream.fd,true,"","",certFile,keyFile)
+        tls::handshake(stream,until)
+    catch err:
+        tcp::close(stream)
+        throw err
+
+# Immutable trust/identity configuration, reusable until explicitly closed.
+# Closing a context prevents new streams; established streams retain their
+# provider reference. Configure before serving, close after draining tasks.
+struct Context:
+    id: int
+    server: bool
+
+fn clientContext(verifyName: string, caFile: string, certFile: string, keyFile: string) -> tls::Context:
+    return tls::Context{id:tlsNativeContextCreate(false,false,verifyName,caFile,certFile,keyFile),server:false}
+
+# Nonempty clientCA requires a trusted client certificate (mutual TLS).
+fn serverContext(certFile: string, keyFile: string, clientCA: string) -> tls::Context:
+    return tls::Context{id:tlsNativeContextCreate(true,len(clientCA)>0,"",clientCA,certFile,keyFile),server:true}
+
+fn closeContext(context: tls::Context):
+    if context.id>0:
+        tlsNativeContextClose(context.id)
+        context.id=-1
+
+fn wrapContext(context: tls::Context, stream: tcp::Stream, until: int):
+    try:
+        if context.id<=0 || stream.tlsHandle!=0:
+            throw "invalid TLS context or stream"
+        stream.tlsHandle=tlsNativeContextOpen(context.id,stream.fd)
+        tls::handshake(stream,until)
+    catch err:
+        tcp::close(stream)
+        throw err
+
+fn connectContext(context: tls::Context, host: string, port: int, timeoutMs: int) -> tcp::Stream:
+    if context.server:
+        throw "TLS client context required"
+    let until = tcp::deadline(timeoutMs)
+    let stream = tcp::connectHost(host,port,timeoutMs)
+    tls::wrapContext(context,stream,until)
+    return stream
+
+fn resumed(stream: tcp::Stream) -> bool:
+    return tlsNativeResumed(stream.tlsHandle)

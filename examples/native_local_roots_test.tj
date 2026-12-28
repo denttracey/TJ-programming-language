@@ -1,0 +1,23 @@
+fn selectValue(flag: bool, n: int) -> []int:
+    var value: []int = [n]
+    let alias = value
+    if flag:
+        value = [n + 1]
+    else:
+        value = [n + 2]
+    var i: int = 0
+    while i < 5:
+        if i == 2:
+            value = [value[0] + alias[0]]
+        else:
+            value = [value[0] + 1]
+        i += 1
+    try:
+        throw "root-test"
+    catch err:
+        value = [value[0] + alias[0]]
+    return [value[0], alias[0]]
+fn main():
+    let a = selectValue(true, 10)
+    let b = selectValue(false, 20)
+    println(a[0], a[1], b[0], b[1])

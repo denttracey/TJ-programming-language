@@ -1,0 +1,6 @@
+import "../lib/bencode"
+
+fn main():
+    println(bencodeIsValid("64313a6169316565"))
+    println(bencodeIsValid("69303065"))
+    println(bencodeIsValid("64313a6169"))

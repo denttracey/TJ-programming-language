@@ -1,0 +1,2 @@
+fn moduleBase() -> int:
+    return 7

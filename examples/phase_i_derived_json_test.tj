@@ -1,0 +1,8 @@
+import "examples/json_model"
+import "examples/json_model_json"
+import "lib/json"
+fn main():
+    let scores: map[string]int = {"a":7}
+    let value = model::Person{name:"TJ",active:true,address:model::Address{city:"Detroit",postal:42},aliases:[]string{"one","two"},scores:scores,nickname:Option[string].None}
+    let doc = jsonderived::encodePerson(value)
+    println(doc.source.decode())

@@ -1,0 +1,12 @@
+fn make(base: int, data: []int) -> Callable[int,Callable[int,int]]:
+    return lambda[int,Callable[int,int]](x: lambda[int,int](y: base+x+y+data[0]))
+fn shadow(base: int) -> Callable[int,Callable[int,int]]:
+    return lambda[int,Callable[int,int]](x: lambda[int,int](x: base+x))
+fn main():
+    let outer: Callable[int,Callable[int,int]] = make(10,[]int{2})
+    let first: Callable[int,int] = outer(20)
+    let second: Callable[int,int] = outer(30)
+    println(first(10),second(10))
+    let s: Callable[int,Callable[int,int]] = shadow(2)
+    let inner: Callable[int,int] = s(100)
+    println(inner(40))

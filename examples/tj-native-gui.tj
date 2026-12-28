@@ -1,0 +1,34 @@
+import "lib/gui"
+
+fn main():
+    if !gui::open("TJ native GUI",440,340):
+        throw "native GUI unavailable"
+    try:
+        let layout=gui::column(20,20,400,12)
+        let label=gui::label(layout,"Welcome to TJ's independent GUI")
+        let field=gui::entry(layout,"")
+        let greet=gui::button(layout,"Greet")
+        let selected=gui::checkbox(layout,"Include greeting",true)
+        let progress=gui::progress(layout,0)
+        let quit=gui::button(layout,"Quit")
+        var running=true
+        while running:
+            let event=gui::poll()
+            match event.kind:
+                gui::EventKind.Idle:
+                    taskYield()
+                Click:
+                    if event.widget==greet.id:
+                        if gui::checked(selected):
+                            gui::set(label,"Hello, "+gui::get(field)+"!")
+                        else:
+                            gui::set(label,gui::get(field))
+                        gui::setProgress(progress,100)
+                    if event.widget==quit.id:
+                        running=false
+                Closed:
+                    running=false
+                Failed:
+                    throw "GUI event failure"
+    finally:
+        gui::close()

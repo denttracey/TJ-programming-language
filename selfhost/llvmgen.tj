@@ -1,0 +1,3316 @@
+# TJ-written textual LLVM IR generator. It consumes the self-hosted Node AST
+# and emits the same opaque-pointer runtime ABI used by the stage-0 backend.
+struct IRBinding:
+    symbol: int
+    name: string
+    slot: string
+    depth: int
+    active: bool
+    typ: int
+
+struct IRLoop:
+    breakLabel: string
+    continueLabel: string
+    active: bool
+
+struct IRGen:
+    options: CompilerOptions
+    out: []string
+    entryAllocas: []string
+    globals: []string
+    literalIDs: map[string]int
+    literalPrefix: string
+    n: int
+    depth: int
+    bindings: []IRBinding
+    symbolBindings: map[int]int
+    bindingTypes: []string
+    bindingTypeIDs: map[string]int
+    loops: []IRLoop
+    catches: []string
+    funcs: []FnInfo
+    funcIndex: map[string]int
+    classIndex: map[string]int
+    structs: []int
+    classes: []int
+    terminated: bool
+    error: string
+    retType: string
+    entryIndex: int
+    gcCount: int
+    hasParallel: bool
+    directPlans: map[string]SIRDirectPlan
+    allDirect: bool
+    directOrder: []string
+
+# One lazy per-function occurrence index, shared by all optimization passes.
+# Prefix counts are retained for diagnostic comparisons only.
+struct IRUseCache:
+    exact: map[string]int
+    prefix: map[string]int
+    ready: bool
+    wantExact: bool
+    wantPrefix: bool
+
+fn irScalarLeafLine(line: string) -> bool:
+    let t: string = line.strip()
+    if t == "" || t.endswith(":"):
+        return t.find("@") < 0
+    if t == "call void @tj_gc_leave(ptr %tj.gc.frame)" || t == "; TJ task loop poll":
+        return true
+    if t.find("@") >= 0:
+        return false
+    if t.startswith("br label %") || t.startswith("br i1 ") || t.startswith("ret i64 "):
+        return true
+    if t.startswith("store i64 ") || t.startswith("store i1 "):
+        return t.find(", ptr %") >= 0
+    let at = t.find(" = ")
+    if at < 0 || !t.startswith("%"):
+        return false
+    let rhs: string = substr(t, at + 3, len(t) - at - 3)
+    if rhs == "alloca i64" || rhs == "alloca i1" || rhs.startswith("load i64, ptr %") || rhs.startswith("load i1, ptr %"):
+        return true
+    if rhs.find("ptr") >= 0:
+        return false
+    return rhs.startswith("add i64 ") || rhs.startswith("sub i64 ") || rhs.startswith("mul i64 ") || rhs.startswith("sdiv i64 ") || rhs.startswith("srem i64 ") || rhs.startswith("icmp ") || rhs.startswith("xor i1 ") || rhs.startswith("and i1 ") || rhs.startswith("or i1 ") || rhs.startswith("zext i1 ")
+
+fn irScalarLeaf(g: IRGen) -> bool:
+    if g.gcCount != 0:
+        return false
+    let header: []string = split(g.out[g.entryIndex], "\n")
+    if len(header) == 0 || !header[0].startswith("define i64 @tj_fn_") || header[0].find("ptr") >= 0:
+        return false
+    var i = 1
+    while i < len(header):
+        if !irScalarLeafLine(header[i]):
+            return false
+        i += 1
+    i = g.entryIndex + 1
+    while i < len(g.out):
+        let lines = split(g.out[i], "\n")
+        var j = 0
+        while j < len(lines):
+            if !irScalarLeafLine(lines[j]):
+                return false
+            j += 1
+        i += 1
+    return true
+
+# Same closed scalar round-trip rule as Stage 0. No arbitrary root clearing
+# or stack object addresses. Exact LLVM identifier counts distinguish prefixes.
+fn irScalarRoundTrip(g: IRGen, cache: IRUseCache):
+    var i: int = g.entryIndex + 1
+    let occurrence: map[string]int = cache.exact
+    while i + 4 < len(g.out):
+        let raw: string = g.out[i]
+        if !raw.startswith("  %v") || (raw.find(" = call ptr @tj_int(") < 0 && raw.find(" = call ptr @tj_float(") < 0 && raw.find(" = call ptr @tj_bool(") < 0):
+            i += 1
+            continue
+        let definition: string = g.out[i].strip()
+        let at: int = definition.find(" = call ptr @tj_")
+        if at >= 3 && definition.startswith("%v") && definition.endswith(")"):
+            let name: string = substr(definition, 0, at)
+            var valid: bool = true
+            var j: int = 2
+            while j < len(name):
+                if !isDigit(charAt(name, j)):
+                    valid = false
+                j += 1
+            let rhs: string = substr(definition, at + 3, len(definition) - at - 3)
+            let root: string = g.out[i + 1].strip()
+            let sep: int = root.find(" = getelementptr ptr, ptr %tj.gc.roots, i64 ")
+            if valid && sep >= 0 && root.startswith("%tj.gc.r") && g.out[i + 2] == "  call void @tj_gc_poll()\n" && g.out[i + 4] == "  call void @tj_gc_poll()\n":
+                let slot: string = substr(root, 0, sep)
+                if root.endswith("\n  store ptr " + name + ", ptr " + slot):
+                    let use: string = g.out[i + 3].strip()
+                    let u: int = use.find(" = ")
+                    if u >= 2 && use.startswith("%v"):
+                        let consumer: string = substr(use, u + 3, len(use) - u - 3)
+                        var value: string = ""
+                        let intPrefix: string = "call ptr @tj_int(i64 "
+                        let floatPrefix: string = "call ptr @tj_float(double "
+                        let boolPrefix: string = "call ptr @tj_bool(i32 "
+                        if rhs.startswith(intPrefix) && consumer == "call i64 @tj_unbox_int(ptr " + name + ")":
+                            let arg: string = substr(rhs, len(intPrefix), len(rhs) - len(intPrefix) - 1)
+                            value = "select i1 true, i64 " + arg + ", i64 " + arg
+                        else if rhs.startswith(floatPrefix) && consumer == "call double @tj_unbox_float(ptr " + name + ")":
+                            let arg: string = substr(rhs, len(floatPrefix), len(rhs) - len(floatPrefix) - 1)
+                            value = "select i1 true, double " + arg + ", double " + arg
+                        else if rhs.startswith(boolPrefix) && (consumer == "call i1 @tj_unbox_bool(ptr " + name + ")" || consumer == "call i1 @tj_truth(ptr " + name + ")"):
+                            let arg: string = substr(rhs, len(boolPrefix), len(rhs) - len(boolPrefix) - 1)
+                            value = "icmp ne i32 " + arg + ", 0"
+                        if value != "":
+                            irEnsureUseIndex(g, cache)
+                            if irUseCount(occurrence, name) == 3:
+                                irRewriteChunk(g, cache, i, "")
+                                irRewriteChunk(g, cache, i + 1, "")
+                                irRewriteChunk(g, cache, i + 3, "  " + substr(use, 0, u) + " = " + value + "\n")
+        i += 1
+
+# Closed call summaries for reference-free, immutable scalar boxes. Unknown
+# calls, stores, aliases, returns and publication all retain the heap box.
+fn irStackBoxConsumer(line: string, name: string) -> bool:
+    let s: string = line.strip()
+    let at: int = s.find(" = call ")
+    if at < 0 || !s.endswith(")"):
+        return false
+    let rhs: string = substr(s, at + 3, len(s) - at - 3)
+    if rhs == "call i64 @tj_unbox_int(ptr " + name + ")" || rhs == "call double @tj_unbox_float(ptr " + name + ")" || rhs == "call i1 @tj_unbox_bool(ptr " + name + ")" || rhs == "call i1 @tj_truth(ptr " + name + ")":
+        return true
+    var prefix: string = ""
+    var arity: int = 0
+    if rhs.startswith("call ptr @tj_binary("):
+        prefix = "call ptr @tj_binary("
+        arity = 3
+    else if rhs.startswith("call ptr @tj_unary("):
+        prefix = "call ptr @tj_unary("
+        arity = 2
+    else if rhs.startswith("call ptr @tj_index("):
+        prefix = "call ptr @tj_index("
+        arity = 2
+    else if rhs.startswith("call i64 @tj_index_int("):
+        prefix = "call i64 @tj_index_int("
+        arity = 2
+    else if rhs.startswith("call double @tj_index_float("):
+        prefix = "call double @tj_index_float("
+        arity = 2
+    else if rhs.startswith("call i1 @tj_index_bool("):
+        prefix = "call i1 @tj_index_bool("
+        arity = 2
+    if arity == 0:
+        return false
+    let args: []string = split(substr(rhs, len(prefix), len(rhs) - len(prefix) - 1), ", ")
+    if len(args) != arity:
+        return false
+    var j: int = 1
+    while j < len(args):
+        if args[j] == "ptr " + name:
+            return true
+        j += 1
+    return false
+
+fn irStackBoxes(g: IRGen, cache: IRUseCache):
+    var i: int = g.entryIndex + 1
+    let occurrence: map[string]int = cache.exact
+    var count: int = 0
+    while i + 1 < len(g.out) && count < 32:
+        let raw: string = g.out[i]
+        if !raw.startswith("  %v") || (raw.find(" = call ptr @tj_int(") < 0 && raw.find(" = call ptr @tj_float(") < 0 && raw.find(" = call ptr @tj_bool(") < 0):
+            i += 1
+            continue
+        let definition: string = g.out[i].strip()
+        let at: int = definition.find(" = call ptr @tj_")
+        if at >= 3 && definition.startswith("%v") && definition.endswith(")"):
+            let name: string = substr(definition, 0, at)
+            let rhs: string = substr(definition, at + 3, len(definition) - at - 3)
+            let root: string = g.out[i + 1].strip()
+            let sep: int = root.find(" = getelementptr ptr, ptr %tj.gc.roots, i64 ")
+            if sep >= 0 && root.startswith("%tj.gc.r"):
+                let slot: string = substr(root, 0, sep)
+                if root.endswith("\n  store ptr " + name + ", ptr " + slot):
+                    var prefix: string = ""
+                    var kind: string = ""
+                    var typ: string = ""
+                    if rhs.startswith("call ptr @tj_int(i64 "):
+                        prefix = "call ptr @tj_int(i64 "
+                        kind = "int"
+                        typ = "i64"
+                    else if rhs.startswith("call ptr @tj_float(double "):
+                        prefix = "call ptr @tj_float(double "
+                        kind = "float"
+                        typ = "double"
+                    else if rhs.startswith("call ptr @tj_bool(i32 "):
+                        prefix = "call ptr @tj_bool(i32 "
+                        kind = "bool"
+                        typ = "i32"
+                    if kind != "":
+                        var consumer: bool = false
+                        var j: int = i + 2
+                        # Search a small forward window for an audited call.
+                        # Exact whole-body counts reject every extra actual use.
+                        while j < len(g.out) && j < i + 32 && !consumer:
+                            if g.out[j].find(name) >= 0 && irStackBoxConsumer(g.out[j], name):
+                                consumer = true
+                                break
+                            j += 1
+                        if consumer:
+                            irEnsureUseIndex(g, cache)
+                            if irUseCount(occurrence, name) == 3:
+                                g.out[g.entryIndex] = g.out[g.entryIndex] + "  " + name + " = alloca [64 x i8], align 16\n"
+                                irRewriteChunk(g, cache, i, "  call void @tj_scalar_stack_" + kind + "(ptr " + name + ", " + typ + " " + substr(rhs, len(prefix), len(rhs) - len(prefix)) + "\n")
+                                irRewriteChunk(g, cache, i + 1, "")
+                                count += 1
+        i += 1
+
+# Fresh array literal scalar replacement. Preserve rooted element stores and
+# all polls. Both array identity and the boxed constant key must be unobservable.
+fn irSmallArrayNumber(s: string) -> int:
+    if len(s) == 0 || len(s) > 2:
+        return -1
+    var i: int = 0
+    while i < len(s):
+        if !isDigit(charAt(s, i)):
+            return -1
+        i += 1
+    let n: int = toInt(s)
+    if n < 0 || n > 32 || intToString(n) != s:
+        return -1
+    return n
+
+fn irRootMirror(chunk: string, value: string) -> bool:
+    let s: string = chunk.strip()
+    let at: int = s.find(" = getelementptr ptr, ptr %tj.gc.roots, i64 ")
+    if at < 0 || !s.startswith("%tj.gc.r"):
+        return false
+    let slot: string = substr(s, 0, at)
+    return s.endswith("\n  store ptr " + value + ", ptr " + slot)
+
+# Track transitive copies through private single-assignment local slots.
+# Every path must end at the one audited read; reject additional aliases,
+# returns, calls, mutation and publication before changing the IR.
+struct IRArrayAliasPath:
+    value: string
+    nextIndex: int
+    erase: []int
+    ok: bool
+
+fn irFreshArrayAliases(g: IRGen, occurrence: map[string]int, start: int, initial: string) -> IRArrayAliasPath:
+    var erase: []int = []int{}
+    var value: string = initial
+    var pos: int = start
+    var step: int = 0
+    while step < 8:
+        if pos >= len(g.out):
+            return IRArrayAliasPath{value: "", nextIndex: 0, erase: erase, ok: false}
+        let store: string = g.out[pos].strip()
+        let prefix: string = "store ptr " + value + ", ptr "
+        if !store.startswith(prefix):
+            break
+        let slot: string = substr(store, len(prefix), len(store) - len(prefix))
+        if pos + 1 >= len(g.out) || !slot.startswith("%v") || g.out[g.entryIndex].find("\n  " + slot + " = alloca ptr\n") < 0 || irUseCount(occurrence, value) != 4 || !irRootMirror(g.out[pos + 1], value):
+            return IRArrayAliasPath{value: "", nextIndex: 0, erase: erase, ok: false}
+        if irUseCount(occurrence, slot) > 2:
+            return IRArrayAliasPath{value: value, nextIndex: pos, erase: erase, ok: true}
+        if irUseCount(occurrence, slot) != 2:
+            return IRArrayAliasPath{value: "", nextIndex: 0, erase: erase, ok: false}
+        push(erase, pos)
+        push(erase, pos + 1)
+        pos += 2
+        # Self-hosted local declarations can emit unused null constructors.
+        # Keep their roots and polls intact; no arbitrary call may intervene.
+        var skipped: int = 0
+        while skipped < 2 && pos + 2 < len(g.out):
+            let d: string = g.out[pos].strip()
+            let suffix: string = " = call ptr @tj_null()"
+            if !d.startswith("%v") || !d.endswith(suffix):
+                break
+            let name: string = substr(d, 0, len(d) - len(suffix))
+            if irUseCount(occurrence, name) != 2 || !irRootMirror(g.out[pos + 1], name) || g.out[pos + 2] != "  call void @tj_gc_poll()\n":
+                return IRArrayAliasPath{value: "", nextIndex: 0, erase: erase, ok: false}
+            pos += 3
+            skipped += 1
+        if pos + 1 >= len(g.out):
+            return IRArrayAliasPath{value: "", nextIndex: 0, erase: erase, ok: false}
+        let load: string = g.out[pos].strip()
+        let suffix: string = " = load ptr, ptr " + slot
+        if !load.startswith("%v") || !load.endswith(suffix):
+            return IRArrayAliasPath{value: "", nextIndex: 0, erase: erase, ok: false}
+        let next: string = substr(load, 0, len(load) - len(suffix))
+        if !irRootMirror(g.out[pos + 1], next):
+            return IRArrayAliasPath{value: "", nextIndex: 0, erase: erase, ok: false}
+        push(erase, pos)
+        push(erase, pos + 1)
+        pos += 2
+        value = next
+        step += 1
+    return IRArrayAliasPath{value: value, nextIndex: pos, erase: erase, ok: irUseCount(occurrence, value) == 3}
+
+# Validate the private backing array and all element shadow-root mirrors.
+fn irFreshArrayBuffer(g: IRGen, occurrence: map[string]int, i: int, n: int, base: string, arrayType: string) -> string:
+    let bp: string = base + " = getelementptr inbounds " + arrayType + ", ptr "
+    let prev: string = g.out[i - 1].strip()
+    let suffix: string = ", i32 0, i32 0"
+    if !base.startswith("%v") || !prev.startswith(bp) || !prev.endswith(suffix):
+        return ""
+    let buf: string = substr(prev, len(bp), len(prev) - len(bp) - len(suffix))
+    if !buf.startswith("%v") || g.out[g.entryIndex].find("\n  " + buf + " = alloca " + arrayType + "\n") < 0:
+        return ""
+    let first: int = i - 1 - 3 * n
+    if first <= g.entryIndex:
+        return ""
+    var j: int = 0
+    while j < n:
+        let pos: int = first + 3 * j
+        let gep: string = g.out[pos].strip()
+        let sep: int = gep.find(" = ")
+        if sep < 0 || !gep.startswith("%v") || irUseCount(occurrence, substr(gep, 0, sep)) != 2 || substr(gep, sep + 3, len(gep) - sep - 3) != "getelementptr inbounds " + arrayType + ", ptr " + buf + ", i32 0, i32 " + intToString(j):
+            return ""
+        let store: string = g.out[pos + 1].strip()
+        let dest: string = ", ptr " + substr(gep, 0, sep)
+        if !store.startswith("store ptr ") || !store.endswith(dest):
+            return ""
+        let value: string = substr(store, len("store ptr "), len(store) - len("store ptr ") - len(dest))
+        if !irRootMirror(g.out[pos + 2], value):
+            return ""
+        j += 1
+    return buf
+
+fn irFreshArrayReplacement(g: IRGen, consumerPos: int, arr: string, key: string, base: string, index: int) -> string:
+    let use: string = g.out[consumerPos].strip()
+    let u: int = use.find(" = ")
+    if u < 3 || !use.startswith("%v"):
+        return ""
+    let result: string = substr(use, 0, u)
+    let call: string = substr(use, u + 3, len(use) - u - 3)
+    let tail: string = "(ptr " + arr + ", ptr " + key + ")"
+    let gep: string = "%tj.sroa." + substr(result, 1, len(result) - 1)
+    let value: string = "%tj.sroa.value." + substr(result, 1, len(result) - 1)
+    let prefix: string = "  " + gep + " = getelementptr ptr, ptr " + base + ", i64 " + intToString(index) + "\n"
+    if call == "call ptr @tj_index" + tail:
+        if consumerPos + 1 >= len(g.out) || !irRootMirror(g.out[consumerPos + 1], result):
+            return ""
+        return prefix + "  " + result + " = load ptr, ptr " + gep + "\n"
+    var kind: string = ""
+    var typ: string = ""
+    if call == "call i64 @tj_index_int" + tail:
+        kind = "int"
+        typ = "i64"
+    else if call == "call double @tj_index_float" + tail:
+        kind = "float"
+        typ = "double"
+    else if call == "call i1 @tj_index_bool" + tail:
+        kind = "bool"
+        typ = "i1"
+    if kind == "":
+        return ""
+    return prefix + "  " + value + " = load ptr, ptr " + gep + "\n  " + result + " = call " + typ + " @tj_unbox_" + kind + "(ptr " + value + ")\n"
+
+# Only scalar instructions may occur before a computed integer box.
+fn irArrayMutationScalarLine(chunk: string) -> bool:
+    let d: string = chunk.strip()
+    let at: int = d.find(" = ")
+    if at < 3 || !d.startswith("%v"):
+        return false
+    let op: string = substr(d, at + 3, len(d) - at - 3)
+    return op.startswith("load i64, ptr ") || op.startswith("add i64 ") || op.startswith("sub i64 ") || op.startswith("mul i64 ") || op.startswith("and i64 ") || op.startswith("or i64 ") || op.startswith("xor i64 ")
+
+# A private single-assignment slot may feed multiple adjacent audited reads.
+# Check every use before committing edits; accept only audited rooted integer writes.
+fn irReplaceRepeatedArrayReads(g: IRGen, cache: IRUseCache, occurrence: map[string]int, allocation: int, start: int, n: int, arr: string, base: string, aliases: []int) -> bool:
+    if start + 1 >= len(g.out) || irUseCount(occurrence, arr) != 4:
+        return false
+    let prefix: string = "store ptr " + arr + ", ptr "
+    let store: string = g.out[start].strip()
+    if !store.startswith(prefix):
+        return false
+    let slot: string = substr(store, len(prefix), len(store) - len(prefix))
+    if !slot.startswith("%v") || g.out[g.entryIndex].find("\n  " + slot + " = alloca ptr\n") < 0 || !irRootMirror(g.out[start + 1], arr):
+        return false
+    let count: int = irUseCount(occurrence, slot) - 1
+    if count < 2 || count > 32:
+        return false
+    var erase: []int = aliases
+    push(erase, allocation)
+    push(erase, allocation + 1)
+    push(erase, start)
+    push(erase, start + 1)
+    var positions: []int = []int{}
+    var replacements: []string = []string{}
+    var pos: int = start + 2
+    var j: int = 0
+    while j < count:
+        # A subsequent local declaration may emit an unused null constructor.
+        # Preserve it, its root and its poll; no other calls may intervene.
+        var skipped: int = 0
+        while skipped < 2 && pos + 2 < len(g.out):
+            let d: string = g.out[pos].strip()
+            let nullSuffix: string = " = call ptr @tj_null()"
+            if !d.startswith("%v") || !d.endswith(nullSuffix):
+                break
+            let name: string = substr(d, 0, len(d) - len(nullSuffix))
+            if irUseCount(occurrence, name) != 2 || !irRootMirror(g.out[pos + 1], name) || g.out[pos + 2] != "  call void @tj_gc_poll()\n":
+                return false
+            pos += 3
+            skipped += 1
+        if pos + 5 >= len(g.out):
+            return false
+        let load: string = g.out[pos].strip()
+        let suffix: string = " = load ptr, ptr " + slot
+        if !load.startswith("%v") || !load.endswith(suffix):
+            return false
+        let alias: string = substr(load, 0, len(load) - len(suffix))
+        if irUseCount(occurrence, alias) != 3 || !irRootMirror(g.out[pos + 1], alias):
+            return false
+        let kp: int = pos + 2
+        let kd: string = g.out[kp].strip()
+        let keyPrefix: string = " = call ptr @tj_int(i64 "
+        let k: int = kd.find(keyPrefix)
+        if k < 3 || !kd.startswith("%v") || !kd.endswith(")"):
+            return false
+        let key: string = substr(kd, 0, k)
+        let index: int = irSmallArrayNumber(substr(kd, k + len(keyPrefix), len(kd) - k - len(keyPrefix) - 1))
+        if index < 0 || index >= n || irUseCount(occurrence, key) != 3 || !irRootMirror(g.out[kp + 1], key) || g.out[kp + 2] != "  call void @tj_gc_poll()\n":
+            return false
+        var cp: int = kp + 3
+        # The target and key are evaluated before the RHS, matching language semantics.
+        var writeValue: string = ""
+        let rhs: int = cp
+        while cp < len(g.out) && cp - rhs < 16 && irArrayMutationScalarLine(g.out[cp]):
+            cp += 1
+        if cp + 3 < len(g.out):
+            let d: string = g.out[cp].strip()
+            let marker: string = " = call ptr @tj_int(i64 "
+            let at: int = d.find(marker)
+            if at >= 3 && d.startswith("%v") && d.endswith(")"):
+                let name: string = substr(d, 0, at)
+                let literal: string = substr(d, at + len(marker), len(d) - at - len(marker) - 1)
+                var valid: bool = len(literal) > 0
+                var digit: int = 0
+                if literal.startswith("%v"):
+                    digit = 2
+                    valid = len(literal) > 2
+                else if literal.startswith("-"):
+                    digit = 1
+                    valid = len(literal) > 1
+                while digit < len(literal):
+                    if !isDigit(charAt(literal, digit)):
+                        valid = false
+                    digit += 1
+                if valid && irUseCount(occurrence, name) == 3 && irRootMirror(g.out[cp + 1], name) && g.out[cp + 2] == "  call void @tj_gc_poll()\n":
+                    writeValue = name
+                    cp += 3
+        if writeValue == "" && cp != rhs:
+            return false
+        if cp >= len(g.out):
+            return false
+        var replacement: string = ""
+        var next: int = cp + 1
+        if writeValue != "":
+            let use: string = g.out[cp].strip()
+            let u: int = use.find(" = ")
+            if u < 3 || !use.startswith("%v") || substr(use, u + 3, len(use) - u - 3) != "call ptr @tj_setindex(ptr " + alias + ", ptr " + key + ", ptr " + writeValue + ")":
+                return false
+            let result: string = substr(use, 0, u)
+            if cp + 1 >= len(g.out) || !irRootMirror(g.out[cp + 1], result):
+                return false
+            let gep: string = "%tj.sroa." + substr(result, 1, len(result) - 1)
+            replacement = "  " + gep + " = getelementptr ptr, ptr " + base + ", i64 " + intToString(index) + "\n  store ptr " + writeValue + ", ptr " + gep + "\n  " + result + " = call ptr @tj_null()\n"
+            next += 1
+        else:
+            replacement = irFreshArrayReplacement(g, cp, alias, key, base, index)
+            if g.out[cp].find(" = call ptr @tj_index(") >= 0:
+                next += 1
+        if replacement == "":
+            return false
+        if next >= len(g.out) || g.out[next] != "  call void @tj_gc_poll()\n":
+            return false
+        push(erase, pos)
+        push(erase, pos + 1)
+        push(erase, kp)
+        push(erase, kp + 1)
+        push(positions, cp)
+        push(replacements, replacement)
+        pos = next + 1
+        j += 1
+    j = 0
+    while j < len(erase):
+        irRewriteChunk(g, cache, erase[j], "")
+        j += 1
+    j = 0
+    while j < len(positions):
+        irRewriteChunk(g, cache, positions[j], replacements[j])
+        j += 1
+    return true
+
+fn irReplaceFreshArrayRead(g: IRGen, cache: IRUseCache):
+    let arrPrefix: string = " = call ptr @tj_array_fixed(i32 "
+    let keyPrefix: string = " = call ptr @tj_int(i64 "
+    let occurrence: map[string]int = cache.exact
+    var i: int = g.entryIndex + 2
+    while i + 6 < len(g.out):
+        let definition: string = g.out[i].strip()
+        let at: int = definition.find(arrPrefix)
+        if at >= 3 && definition.startswith("%v") && definition.endswith(")"):
+            let arr: string = substr(definition, 0, at)
+            let args: []string = split(substr(definition, at + len(arrPrefix), len(definition) - at - len(arrPrefix) - 1), ", ptr ")
+            if len(args) == 2:
+                let n: int = irSmallArrayNumber(args[0])
+                let base: string = args[1]
+                let next: string = g.out[i + 3].strip()
+                if n > 0 && irRootMirror(g.out[i + 1], arr) && g.out[i + 2] == "  call void @tj_gc_poll()\n" && (next.find(keyPrefix) >= 0 || next.startswith("store ptr " + arr + ", ptr ")):
+                    irEnsureUseIndex(g, cache)
+                    let path: IRArrayAliasPath = irFreshArrayAliases(g, occurrence, i + 3, arr)
+                    let keyPos: int = path.nextIndex
+                    if path.ok && irUseCount(occurrence, path.value) == 4:
+                        let buf: string = irFreshArrayBuffer(g, occurrence, i, n, base, "[" + args[0] + " x ptr]")
+                        if buf != "" && irUseCount(occurrence, base) == 2 && irUseCount(occurrence, buf) == n + 1:
+                            if irReplaceRepeatedArrayReads(g, cache, occurrence, i, keyPos, n, path.value, base, path.erase):
+                                i += 1
+                                continue
+                    if path.ok && irUseCount(occurrence, path.value) == 3 && keyPos + 3 < len(g.out):
+                        let kd: string = g.out[keyPos].strip()
+                        let k: int = kd.find(keyPrefix)
+                        if k >= 3 && kd.startswith("%v") && kd.endswith(")"):
+                            let key: string = substr(kd, 0, k)
+                            let index: int = irSmallArrayNumber(substr(kd, k + len(keyPrefix), len(kd) - k - len(keyPrefix) - 1))
+                            if index >= 0 && index < n && irRootMirror(g.out[keyPos + 1], key) && g.out[keyPos + 2] == "  call void @tj_gc_poll()\n":
+                                let replacement: string = irFreshArrayReplacement(g, keyPos + 3, path.value, key, base, index)
+                                if replacement != "":
+                                    let buf: string = irFreshArrayBuffer(g, occurrence, i, n, base, "[" + args[0] + " x ptr]")
+                                    if buf != "" && irUseCount(occurrence, key) == 3 && irUseCount(occurrence, base) == 2 && irUseCount(occurrence, buf) == n + 1:
+                                        var j: int = 0
+                                        while j < len(path.erase):
+                                            irRewriteChunk(g, cache, path.erase[j], "")
+                                            j += 1
+                                        irRewriteChunk(g, cache, i, "")
+                                        irRewriteChunk(g, cache, i + 1, "")
+                                        irRewriteChunk(g, cache, keyPos, "")
+                                        irRewriteChunk(g, cache, keyPos + 1, "")
+                                        irRewriteChunk(g, cache, keyPos + 3, replacement)
+        i += 1
+
+# Opt-in exact root-slot compaction and local overwrite coalescing.
+# Only direct load/store uses of a pointer alloca are accepted. Unknown uses
+# retain distinct roots; all SSA loads, calls, and aggregate stores stay rooted.
+fn irRootDestination(line: string) -> string:
+    let at: int = line.find(", ptr ")
+    if at < 0:
+        return ""
+    let tail: string = substr(line, at + 6, len(line) - at - 6)
+    if tail.find(", ptr ") >= 0:
+        return ""
+    return tail
+
+# Count exact identifiers and conservative numeric prefixes. The initial
+# scan visits each occurrence only once. Prefix counts are derived from unique
+# identifiers for the full build; subsequent whole-chunk edits update deltas.
+fn irPrefixAdjust(counts: map[string]int, name: string, delta: int):
+    if len(name) > 2 && name.startswith("%v"):
+        var k: int = 3
+        while k <= len(name) && isDigit(charAt(name, k - 1)):
+            let p: string = substr(name, 0, k)
+            counts[p] = irUseCount(counts, p) + delta
+            k += 1
+
+fn irIndexAdjust(cache: IRUseCache, body: string, delta: int, initial: bool):
+    if body == "":
+        return
+    let exact: map[string]int = cache.exact
+    let prefixes: map[string]int = cache.prefix
+    let wantExact: bool = cache.wantExact
+    let wantPrefix: bool = cache.wantPrefix
+    var names: []string = []string{}
+    let parts: []string = split(body, "%")
+    var i: int = 1
+    while i < len(parts):
+        let tail: string = parts[i]
+        if !wantExact && !tail.startswith("v"):
+            i += 1
+            continue
+        var j: int = 0
+        while j < len(tail):
+            let ch: string = charAt(tail, j)
+            if !isDigit(ch) && !isLetter(ch) && ch != "." && ch != "_" && ch != "-" && ch != "$":
+                break
+            j += 1
+        if j > 0:
+            let name: string = "%" + substr(tail, 0, j)
+            if wantExact || initial:
+                let old: int = irUseCount(exact, name)
+                if initial && old == 0 && wantPrefix && name.startswith("%v"):
+                    push(names, name)
+                exact[name] = old + delta
+            if wantPrefix && !initial:
+                irPrefixAdjust(prefixes, name, delta)
+        i += 1
+    if initial && wantPrefix:
+        i = 0
+        while i < len(names):
+            let name: string = names[i]
+            irPrefixAdjust(prefixes, name, irUseCount(exact, name))
+            i += 1
+
+fn irEnsureUseIndex(g: IRGen, cache: IRUseCache):
+    if cache.ready:
+        return
+    var parts: []string = []string{}
+    var i: int = g.entryIndex + 1
+    while i < len(g.out):
+        push(parts, g.out[i])
+        i += 1
+    irIndexAdjust(cache, joinStrings(parts, ""), 1, true)
+    cache.ready = true
+
+# Compiler-generated chunks end in newlines (or are empty). No identifier
+# spans a chunk boundary. Keep the index exact as passes rewrite chunks.
+fn irRewriteChunk(g: IRGen, cache: IRUseCache, pos: int, text: string):
+    if g.out[pos] == text:
+        return
+    irIndexAdjust(cache, g.out[pos], -1, false)
+    irIndexAdjust(cache, text, 1, false)
+    g.out[pos] = text
+
+fn irUseCount(counts: map[string]int, name: string) -> int:
+    let value: int = mapGet(counts, name, 0)
+    return value
+
+fn irCompactLocalRoots(g: IRGen, cache: IRUseCache):
+    let gep: string = " = getelementptr ptr, ptr %tj.gc.roots, i64 "
+    var localNames: []string = []string{}
+    var locals: map[string]int = {"": 0}
+    var uses: map[string]int = {"": 0}
+    var stores: map[string]int = {"": 0}
+    var slots: map[string]int = {"": 0}
+    let header: []string = split(g.out[g.entryIndex], "\n")
+    var i = 0
+    while i < len(header):
+        let line: string = header[i].strip()
+        if line.endswith(" = alloca ptr"):
+            let name: string = substr(line, 0, len(line) - len(" = alloca ptr"))
+            push(localNames, name)
+            locals[name] = 1
+            uses[name] = 0
+            stores[name] = 0
+        i += 1
+    i = g.entryIndex + 1
+    while i < len(g.out) && len(localNames) > 0:
+        let line: string = g.out[i].strip()
+        if !line.startswith("store ptr ") && line.find(" = load ptr, ptr ") < 0:
+            i += 1
+            continue
+        let d: string = irRootDestination(line)
+        if irUseCount(locals, d) == 1:
+            if line.startswith("store ptr "):
+                uses[d] = mapGet(uses, d, 0) + 1
+                stores[d] = mapGet(stores, d, 0) + 1
+            else if line.find(" = load ptr, ptr ") >= 0:
+                uses[d] = mapGet(uses, d, 0) + 1
+        i += 1
+    let occurrence: map[string]int = cache.exact
+    i = 0
+    while i < len(localNames):
+        let d: string = localNames[i]
+        if mapGet(stores, d, 0) < 2:
+            locals[d] = 0
+        else:
+            irEnsureUseIndex(g, cache)
+            if irUseCount(occurrence, d) != mapGet(uses, d, 0):
+                locals[d] = 0
+        i += 1
+    var count = 0
+    i = g.entryIndex + 1
+    while i < len(g.out):
+        let line: string = g.out[i].strip()
+        let at = line.find(gep)
+        if at >= 0 && line.startswith("%tj.gc.r"):
+            let newline = line.find("\n")
+            if newline >= 0:
+                var index = count
+                var shared = false
+                if i > g.entryIndex + 1:
+                    let prev: string = g.out[i - 1].strip()
+                    let d: string = irRootDestination(prev)
+                    if prev.startswith("store ptr ") && irUseCount(locals, d) == 1:
+                        let old = irUseCount(slots, d)
+                        if old > 0:
+                            index = old - 1
+                            shared = true
+                        else:
+                            slots[d] = index + 1
+                if !shared:
+                    count += 1
+                g.out[i] = "  " + substr(line, 0, at) + gep + intToString(index) + substr(line, newline, len(line) - newline) + "\n"
+        i += 1
+    g.gcCount = count
+
+# Closed CFG for local-slot liveness. SSA/aggregate roots are deliberately
+# untouched: a loaded pointer has its own root even after its local dies.
+struct IRRootBlock:
+    start: int
+    end: int
+    targetA: string
+    targetB: string
+    succA: int
+    succB: int
+
+fn irRootDeadStore(slot: int, block: int, where: string) -> string:
+    let name: string = "%tj.gc.dead." + intToString(slot) + "." + intToString(block) + "." + where
+    return "  " + name + " = getelementptr ptr, ptr %tj.gc.roots, i64 " + intToString(slot) + "\n  store ptr null, ptr " + name + "\n"
+
+fn irLocalRootLiveness(g: IRGen, cache: IRUseCache):
+    if g.out[g.entryIndex].find(" = alloca ptr\n") < 0:
+        return
+    irEnsureUseIndex(g, cache)
+    let occurrence: map[string]int = cache.exact
+    let gep: string = " = getelementptr ptr, ptr %tj.gc.roots, i64 "
+    var parts: []string = []string{}
+    var i: int = g.entryIndex + 1
+    while i < len(g.out):
+        push(parts, g.out[i])
+        i += 1
+    let body: string = joinStrings(parts, "")
+    let lines: []string = split(body, "\n")
+    var clean: []string = []string{}
+    var blocks: []IRRootBlock = []IRRootBlock{IRRootBlock{start: 0, end: -1, targetA: "", targetB: "", succA: -1, succB: -1}}
+    var names: map[string]int = {"entry": 1}
+    var bi: int = 0
+    i = 0
+    while i < len(lines):
+        let s: string = lines[i].strip()
+        push(clean, s)
+        if s != "" && !s.startswith(";"):
+            if s.endswith(":"):
+                if blocks[bi].end < 0:
+                    return
+                let name: string = substr(s, 0, len(s) - 1)
+                if irUseCount(names, name) > 0:
+                    return
+                push(blocks, IRRootBlock{start: i + 1, end: -1, targetA: "", targetB: "", succA: -1, succB: -1})
+                bi += 1
+                names[name] = bi + 1
+            else:
+                if blocks[bi].end >= 0:
+                    return
+                if s.startswith("br label %"):
+                    blocks[bi].targetA = substr(s, len("br label %"), len(s) - len("br label %"))
+                    blocks[bi].end = i
+                else if s.startswith("br i1 "):
+                    let p: []string = split(s, ", label %")
+                    if len(p) != 3:
+                        return
+                    blocks[bi].targetA = p[1]
+                    blocks[bi].targetB = p[2]
+                    blocks[bi].end = i
+                else if s.startswith("ret ") || s == "unreachable":
+                    blocks[bi].end = i
+                else if s.find(" = phi ") >= 0 || s.find("invoke ") >= 0 || s.find("callbr ") >= 0 || s.startswith("switch ") || s.startswith("indirectbr ") || s.startswith("resume ") || s.startswith("catchswitch ") || s.startswith("catchret ") || s.startswith("cleanupret "):
+                    return
+        i += 1
+    bi = 0
+    while bi < len(blocks):
+        if blocks[bi].end < 0:
+            return
+        if blocks[bi].targetA != "":
+            let a: int = irUseCount(names, blocks[bi].targetA) - 1
+            if a < 0:
+                return
+            blocks[bi].succA = a
+        if blocks[bi].targetB != "":
+            let b: int = irUseCount(names, blocks[bi].targetB) - 1
+            if b < 0:
+                return
+            blocks[bi].succB = b
+        bi += 1
+    # Build predecessor adjacency once for all local dataflow queries.
+    var predHead: []int = []int{}
+    var predFrom: []int = []int{}
+    var predNext: []int = []int{}
+    bi = 0
+    while bi < len(blocks):
+        push(predHead, -1)
+        bi += 1
+    bi = 0
+    while bi < len(blocks):
+        let a: int = blocks[bi].succA
+        let b: int = blocks[bi].succB
+        if a >= 0:
+            push(predFrom, bi)
+            push(predNext, predHead[a])
+            predHead[a] = len(predFrom) - 1
+        if b >= 0 && b != a:
+            push(predFrom, bi)
+            push(predNext, predHead[b])
+            predHead[b] = len(predFrom) - 1
+        bi += 1
+    var physical: map[string]int = {"": 0}
+    var inserts: []string = []string{}
+    var lineBlock: []int = []int{}
+    var nextUse: []int = []int{}
+    var firstUse: map[string]int = {"": 0}
+    var lastUse: map[string]int = {"": 0}
+    i = 0
+    bi = 0
+    while i < len(lines):
+        push(inserts, "")
+        let s: string = clean[i]
+        while bi + 1 < len(blocks) && i > blocks[bi].end:
+            bi += 1
+        push(lineBlock, bi)
+        push(nextUse, -1)
+        let at: int = s.find(gep)
+        if at >= 0 && s.startswith("%tj.gc.r"):
+            let key: string = substr(s, at + len(gep), len(s) - at - len(gep))
+            physical[key] = irUseCount(physical, key) + 1
+        if s.startswith("store ptr ") || s.find(" = load ptr, ptr ") >= 0:
+            let d: string = irRootDestination(s)
+            if d != "":
+                let last: int = irUseCount(lastUse, d) - 1
+                if last < 0:
+                    firstUse[d] = i + 1
+                else:
+                    nextUse[last] = i
+                lastUse[d] = i + 1
+        i += 1
+    let header: []string = split(g.out[g.entryIndex], "\n")
+    # Epoch tags replace per-candidate clearing and a separate gen array.
+    var kill: []int = []int{}
+    var liveIn: []int = []int{}
+    var liveOut: []int = []int{}
+    var edgeClear: []int = []int{}
+    var work: []int = []int{}
+    var killed: []int = []int{}
+    var outgoing: []int = []int{}
+    var epoch: int = 0
+    var insertCount: int = 0
+    bi = 0
+    while bi < len(blocks):
+        push(kill, 0)
+        push(liveIn, 0)
+        push(liveOut, 0)
+        push(edgeClear, 0)
+        push(work, 0)
+        push(killed, 0)
+        push(outgoing, 0)
+        bi += 1
+    var h: int = 0
+    while h < len(header):
+        let decl: string = header[h].strip()
+        if decl.endswith(" = alloca ptr"):
+            let local: string = substr(decl, 0, len(decl) - len(" = alloca ptr"))
+            let destination: string = ", ptr " + local
+            var uses: int = 0
+            var stores: int = 0
+            var slot: int = -1
+            var valid: bool = true
+            i = irUseCount(firstUse, local) - 1
+            while i >= 0:
+                bi = lineBlock[i]
+                let s: string = clean[i]
+                if s.find(" = load ptr, ptr ") >= 0:
+                    uses += 1
+                if s.startswith("store ptr "):
+                    uses += 1
+                    stores += 1
+                    if i + 2 >= len(lines):
+                        valid = false
+                    else:
+                        let r: string = clean[i + 1]
+                        let at: int = r.find(gep)
+                        if at < 0 || !r.startswith("%tj.gc.r"):
+                            valid = false
+                        else:
+                            let key: string = substr(r, at + len(gep), len(r) - at - len(gep))
+                            let n: int = toInt(key)
+                            let value: string = substr(s, len("store ptr "), len(s) - len("store ptr ") - len(destination))
+                            if n < 0 || intToString(n) != key || clean[i + 2] != "store ptr " + value + ", ptr " + substr(r, 0, at) || (slot >= 0 && slot != n):
+                                valid = false
+                            else:
+                                slot = n
+                i = nextUse[i]
+            if valid && slot >= 0 && irUseCount(physical, intToString(slot)) == stores && irUseCount(occurrence, local) == uses:
+                epoch += 1
+                var workCount: int = 0
+                var killCount: int = 0
+                var outCount: int = 0
+                i = irUseCount(firstUse, local) - 1
+                while i >= 0:
+                    bi = lineBlock[i]
+                    let s: string = clean[i]
+                    if s.find(" = load ptr, ptr ") >= 0 && kill[bi] != epoch && liveIn[bi] != epoch:
+                        liveIn[bi] = epoch
+                        work[workCount] = bi
+                        workCount += 1
+                    if s.startswith("store ptr ") && kill[bi] != epoch:
+                        kill[bi] = epoch
+                        killed[killCount] = bi
+                        killCount += 1
+                    i = nextUse[i]
+                # Liveness is monotone: each block enters the queue at most once.
+                var cursor: int = 0
+                while cursor < workCount:
+                    let node: int = work[cursor]
+                    var edge: int = predHead[node]
+                    while edge >= 0:
+                        let prev: int = predFrom[edge]
+                        if liveOut[prev] != epoch:
+                            liveOut[prev] = epoch
+                            outgoing[outCount] = prev
+                            outCount += 1
+                        if kill[prev] != epoch && liveIn[prev] != epoch:
+                            liveIn[prev] = epoch
+                            work[workCount] = prev
+                            workCount += 1
+                        edge = predNext[edge]
+                    cursor += 1
+                # Sparse emission: only blocks affected by this local matter.
+                cursor = 0
+                while cursor < outCount:
+                    bi = outgoing[cursor]
+                    let a: int = blocks[bi].succA
+                    let b: int = blocks[bi].succB
+                    if a > 0 && liveIn[a] != epoch && edgeClear[a] != epoch:
+                        edgeClear[a] = epoch
+                        let k: int = blocks[a].start
+                        inserts[k] = inserts[k] + irRootDeadStore(slot, a, "in")
+                        insertCount += 1
+                    if b > 0 && liveIn[b] != epoch && edgeClear[b] != epoch:
+                        edgeClear[b] = epoch
+                        let k: int = blocks[b].start
+                        inserts[k] = inserts[k] + irRootDeadStore(slot, b, "in")
+                        insertCount += 1
+                    cursor += 1
+                cursor = 0
+                while cursor < workCount:
+                    bi = work[cursor]
+                    if blocks[bi].succA >= 0 && liveOut[bi] != epoch:
+                        let k: int = blocks[bi].end
+                        inserts[k] = inserts[k] + irRootDeadStore(slot, bi, "out")
+                        insertCount += 1
+                    cursor += 1
+                cursor = 0
+                while cursor < killCount:
+                    bi = killed[cursor]
+                    if blocks[bi].succA >= 0 && liveOut[bi] != epoch && liveIn[bi] != epoch:
+                        let k: int = blocks[bi].end
+                        inserts[k] = inserts[k] + irRootDeadStore(slot, bi, "out")
+                        insertCount += 1
+                    cursor += 1
+        h += 1
+    if insertCount == 0:
+        return
+    # Preserve chunks unchanged unless they actually contain an insertion.
+    i = g.entryIndex + 1
+    var lineIndex: int = 0
+    while i < len(g.out):
+        let chunk: string = g.out[i]
+        if chunk != "":
+            let lineCount: int = chunk.count("\n")
+            var j: int = 0
+            var changed: bool = false
+            while j < lineCount:
+                if inserts[lineIndex + j] != "":
+                    changed = true
+                    break
+                j += 1
+            if changed:
+                let chunkLines: []string = split(chunk, "\n")
+                var out: []string = []string{}
+                j = 0
+                while j < lineCount:
+                    let extra: string = inserts[lineIndex + j]
+                    if extra != "":
+                        push(out, extra)
+                    push(out, chunkLines[j] + "\n")
+                    j += 1
+                g.out[i] = joinStrings(out, "")
+            lineIndex += lineCount
+        i += 1
+
+fn irGCFinish(g: IRGen):
+    # Each entry alloca is copied once, not once per subsequently added slot.
+    if len(g.entryAllocas) > 0:
+        g.out[g.entryIndex] = joinStrings([g.out[g.entryIndex], irJoin(g.entryAllocas, "")], "")
+        g.entryAllocas = []string{}
+    if irScalarLeaf(g):
+        g.out[g.entryIndex] = g.out[g.entryIndex] + "  ; TJ scalar region enter\n"
+        var i = g.entryIndex + 1
+        while i < len(g.out):
+            if g.out[i] == "  call void @tj_gc_leave(ptr %tj.gc.frame)\n":
+                g.out[i] = "  ; TJ scalar region leave\n"
+            else if g.out[i] == "  ; TJ task loop poll\n":
+                g.out[i] = ""
+            i += 1
+        return
+    let trace: bool = getEnv("TJ_COMPILER_PASS_TRACE") == "1"
+    var start: int = 0
+    if trace:
+        start = monotonicMillis()
+    let optimize: bool = g.options.optimize
+    let roots: bool = g.options.roots
+    let aggregate: bool = optimize && g.options.aggregate
+    let stack: bool = optimize && g.options.stack
+    let cache: IRUseCache = IRUseCache{exact: {"": 0}, prefix: {"": 0}, ready: false, wantExact: roots || optimize, wantPrefix: false}
+    if optimize:
+        irScalarRoundTrip(g, cache)
+        if trace:
+            printError("TJ pass scalar ms=" + intToString(monotonicMillis() - start))
+            start = monotonicMillis()
+        if aggregate:
+            irReplaceFreshArrayRead(g, cache)
+            if trace:
+                printError("TJ pass aggregate ms=" + intToString(monotonicMillis() - start))
+                start = monotonicMillis()
+        if stack:
+            irStackBoxes(g, cache)
+            if trace:
+                printError("TJ pass stack ms=" + intToString(monotonicMillis() - start))
+                start = monotonicMillis()
+    if roots:
+        # Compaction changes only numeric root slot indices, not identifier uses.
+        irCompactLocalRoots(g, cache)
+        if trace:
+            printError("TJ pass compact ms=" + intToString(monotonicMillis() - start))
+            start = monotonicMillis()
+        if g.options.liveness:
+            irLocalRootLiveness(g, cache)
+            if trace:
+                printError("TJ pass live ms=" + intToString(monotonicMillis() - start))
+    var count = g.gcCount
+    if count == 0:
+        count = 1
+    let n = intToString(count)
+    g.out[g.entryIndex] = g.out[g.entryIndex] + "  %tj.gc.frame = alloca [3 x ptr]\n  %tj.gc.roots = alloca [" + n + " x ptr]\n  store [" + n + " x ptr] zeroinitializer, ptr %tj.gc.roots\n  call void @tj_gc_enter(ptr %tj.gc.frame, ptr %tj.gc.roots, i64 " + intToString(g.gcCount) + ")\n"
+
+fn irPushScope(g: IRGen):
+    g.depth = g.depth + 1
+
+fn irClassIndex(g: IRGen, name: string) -> int:
+    return irUseCount(g.classIndex, name) - 1
+
+fn irMethodOwner(ast: ASTStore, g: IRGen, className: string, methodName: string) -> string:
+    var current = className
+    var depth = 0
+    while current != "" && depth < len(g.classes):
+        let ci = irClassIndex(g, current)
+        if ci < 0:
+            return ""
+        var j = 0
+        while j < astEdgeLen(ast,compilerPackedGet(ast.children,g.classes[ci])):
+            if ast.texts[astEdgeGet(ast,compilerPackedGet(ast.children,g.classes[ci]), j)] == methodName:
+                return current
+            j = j + 1
+        current = toString(astValue(ast, g.classes[ci]))
+        depth = depth + 1
+    return ""
+
+fn irFindMethod(ast: ASTStore, g: IRGen, className: string, methodName: string) -> int:
+    let owner = irMethodOwner(ast, g, className, methodName)
+    let ci = irClassIndex(g, owner)
+    if ci >= 0:
+        var i = 0
+        while i < astEdgeLen(ast,compilerPackedGet(ast.children,g.classes[ci])):
+            if ast.texts[astEdgeGet(ast,compilerPackedGet(ast.children,g.classes[ci]), i)] == methodName:
+                return astEdgeGet(ast,compilerPackedGet(ast.children,g.classes[ci]), i)
+            i = i + 1
+    return 0
+
+fn irClassFields(ast: ASTStore, g: IRGen, className: string) -> []Param:
+    var fields: []Param = []Param{}
+    let ci = irClassIndex(g, className)
+    if ci >= 0:
+        let parent = toString(astValue(ast, g.classes[ci]))
+        if parent != "":
+            fields = irClassFields(ast, g, parent)
+        var i = 0
+        while i < len(ast.parameters[g.classes[ci]]):
+            var exists = false
+            var j = 0
+            while j < len(fields):
+                if fields[j].name == ast.parameters[g.classes[ci]][i].name:
+                    exists = true
+                j = j + 1
+            if !exists:
+                push(fields, ast.parameters[g.classes[ci]][i])
+            i = i + 1
+    return fields
+
+# Keep object schemas and direct method ABIs in the structured registry.
+fn irRegisterStructuredMethods(ast: ASTStore, g: IRGen, registry: SIRRegistry, className: string):
+    let oi = sirObjectIndex(registry, "object." + className)
+    if oi < 0:
+        return
+    let schema = registry.objects[oi]
+    schema.classConstructible = true
+    if registry.extended:
+        let ci=irClassIndex(g,className)
+        if ci>=0:
+            var parent=toString(astValue(ast,g.classes[ci]))
+            if parent!="":
+                schema.parent="object."+parent
+            while parent!="":
+                push(schema.upcasts,"object."+parent)
+                let pi=irClassIndex(g,parent)
+                if pi<0:
+                    break
+                parent=toString(astValue(ast,g.classes[pi]))
+    let owner = irMethodOwner(ast, g, className, "init")
+    if owner != "":
+        let m = irFindMethod(ast, g, owner, "init")
+        var params: []string = []string{}
+        if (compilerPackedGet(ast.mutables, m) != 0) || toString(astValue(ast, m)) != "void" || len(ast.parameters[m]) < 1 || !sirValidSymbol(owner + "_init"):
+            schema.classConstructible = false
+        else:
+            var pi = 1
+            while pi < len(ast.parameters[m]):
+                let typ = sirSourceTypeID(ast,ast.parameters[m][pi].type,registry)
+                if !sirValueType(typ):
+                    schema.classConstructible = false
+                    break
+                push(params, typ)
+                pi += 1
+        schema.initializer = sirMakeMethod(registry,"init",owner+"_init",params,"void")
+    var seen: map[string]int = {"": 0}
+    var current = className
+    var depth = 0
+    while current != "" && depth < len(g.classes):
+        let ci = irClassIndex(g, current)
+        if ci < 0:
+            break
+        let cl = g.classes[ci]
+        var mi = 0
+        while mi < astEdgeLen(ast,compilerPackedGet(ast.children,cl)):
+            let m = astEdgeGet(ast,compilerPackedGet(ast.children,cl), mi)
+            if irUseCount(seen, ast.texts[m]) == 0:
+                seen[ast.texts[m]] = 1
+                if registry.extended && compilerPackedGet(ast.mutables,m)!=0 && astEdgeLen(ast,compilerPackedGet(ast.alternates,m))>0 && ast.texts[astEdgeGet(ast,compilerPackedGet(ast.alternates,m),0)]=="public":
+                    let result=sirSourceTypeID(ast,compilerPackedGet(ast.typeRefs,m),registry)
+                    let alias="__tj_local_static_call_"+current+"_"+ast.texts[m]
+                    let params:[]string=[]string{}
+                    var valid=sirValueType(result)
+                    for p in ast.parameters[m]:
+                        let t=sirSourceTypeID(ast,p.type,registry)
+                        if !sirValueType(t):
+                            valid=false
+                        push(params,t)
+                    if valid:
+                        push(schema.staticMethods,sirMakeMethod(registry,ast.texts[m],alias,params,result))
+                        if sirRegistryFind(registry,alias)==0:
+                            sirRegistryAppend(registry,sirMakeSignature(registry,alias,params,result))
+                if ast.texts[m] != "init" && !(compilerPackedGet(ast.mutables, m) != 0) && len(ast.parameters[m]) >= 1 && astEdgeLen(ast,compilerPackedGet(ast.alternates,m)) > 0 && ast.texts[astEdgeGet(ast,compilerPackedGet(ast.alternates,m), 0)] == "public":
+                    let result = sirSourceTypeID(ast,compilerPackedGet(ast.typeRefs,m),registry)
+                    let symbol = current + "_" + ast.texts[m]
+                    if sirValueType(result) && sirValidSymbol(symbol):
+                        var params: []string = []string{}
+                        var valid = true
+                        var pi = 1
+                        while pi < len(ast.parameters[m]):
+                            let typ = sirSourceTypeID(ast,ast.parameters[m][pi].type,registry)
+                            if !sirValueType(typ):
+                                valid = false
+                                break
+                            push(params, typ)
+                            pi += 1
+                        if valid:
+                            push(schema.methods, sirMakeMethod(registry,ast.texts[m],symbol,params,result))
+            mi += 1
+        current = toString(astValue(ast, cl))
+        depth += 1
+
+fn irHasFunction(g: IRGen, name: string) -> bool:
+    return irUseCount(g.funcIndex, name) > 0
+
+fn irJoin(parts: []string, separator: string) -> string:
+    return joinStrings(parts, separator)
+
+# Deterministic module-local interning of short immutable C literals.
+# Long literals are not retained in the cache.
+# Seeded parser primitive IDs, shared by checker and ABI lowering.
+fn irNativeTypeID(id:int)->string:
+    if id==2 || id==3:
+        return "i64"
+    if id==4 || id==5:
+        return "double"
+    if id==6:
+        return "i1"
+    return ""
+
+fn irNativeType(typ: string) -> string:
+    if typ == "int" || typ == "int64":
+        return "i64"
+    if typ == "float" || typ == "float64":
+        return "double"
+    if typ == "bool":
+        return "i1"
+    return ""
+
+fn prependString(first: string, rest: []string) -> []string:
+    var out: []string = []string{}
+    push(out, first)
+    compilerArrayExtend(out, rest)
+    return out
+
+# Only side-effect-free scalar conditions take the unboxed fast path.
+fn irParallelGuardName(name: string) -> string:
+    if name=="tj_monotonic_millis_raw":
+        return ""
+    if name=="":
+        return ""
+    if name.startswith("tj_fn_") || name.startswith("tj_method_") || name.startswith("tj_gc_") || name.startswith("tj_scalar_") || name.startswith("tj_compiler_packed_") || name == "tj_compiler_seal_graph" || name == "tj_compiler_arena_phase" || name == "tj_compiler_array_truncate" || name == "tj_compiler_array_extend":
+        return ""
+    if name == "tj_struct_direct" || name == "tj_field_set_int_raw" || name == "tj_field_set_float_raw" || name == "tj_field_set_bool_raw":
+        return ""
+    if name == "tj_array_index_ref_raw" || name == "tj_array_set_ref_raw":
+        return ""
+    if name == "tj_array_int_fixed" || name == "tj_array_float_fixed" || name == "tj_array_bool_fixed" || name == "tj_array_index_int_raw" || name == "tj_array_index_float_raw" || name == "tj_array_index_bool_raw" || name == "tj_array_set_int_raw" || name == "tj_array_set_float_raw" || name == "tj_array_set_bool_raw" || name == "tj_array_push_int_raw" || name == "tj_array_push_float_raw" || name == "tj_array_push_bool_raw" || name == "tj_check_array_bounds" || name == "tj_map_get" || name == "tj_map_has" || name == "tj_map_keys" || name == "tj_iteration_sequence" || name == "tj_sequence_len" || name == "tj_map_int" || name == "tj_map_int_i64" || name == "tj_compiler_epoch" || name == "tj_compiler_start_workers" || name == "tj_sync_atomic_create" || name == "tj_sync_atomic_load" || name == "tj_sync_atomic_add" || name == "tj_sync_atomic_store" || name == "tj_sync_atomic_destroy" || name == "tj_set_args" || name == "tj_int" || name == "tj_float" || name == "tj_bool" || name == "tj_null" || name == "tj_string" || name == "tj_array_fixed" || name == "tj_struct_fixed" || name == "tj_unbox_int" || name == "tj_unbox_float" || name == "tj_has_error" || name == "tj_drop" || name == "tj_map_fixed" || name == "tj_map_fixed_fresh" || name == "tj_object_is" || name == "tj_int_string" || name == "tj_monotonic_millis" || name == "tj_unix_seconds" || name == "tj_to_int" || name == "tj_throw" || name == "tj_take_error" || name == "tj_substr" || name == "tj_ord" || name == "tj_is_digit" || name == "tj_is_letter" || name == "tj_is_space" || name == "tj_bytes_fromhex" || name == "tj_bytes_encode" || name == "tj_bytes_decode" || name == "tj_bytes_slice" || name == "tj_bytes_concat" || name == "tj_bytes_find" || name == "tj_bytes_startswith" || name == "tj_bytes_endswith" || name == "tj_bytes_count" || name == "tj_hex_to_text" || name == "tj_sha1_hex":
+        return ""
+    return name
+
+fn irCompilerWriterFree(name:string)->bool:
+    if name=="tj_bytearray" || name=="tj_get_env" || name=="tj_string_n" || name=="tj_int_div" || name=="tj_int_rem":
+        return true
+    return name=="tj_compiler_string_byte_len_raw" || name=="tj_compiler_string_byte_at_raw" || name=="tj_compiler_string_byte_len" || name=="tj_compiler_string_byte_at"
+
+fn irParallelObjectPolicy(name: string, fastText: bool) -> bool:
+    return (fastText && (name == "tj_to_string" || name == "tj_split" || name == "tj_char_at" || name == "tj_lower" || name == "tj_upper" || name == "tj_str_strip" || name == "tj_str_lstrip" || name == "tj_str_rstrip" || name == "tj_str_lower" || name == "tj_str_upper" || name == "tj_str_capitalize" || name == "tj_str_startswith" || name == "tj_str_endswith" || name == "tj_str_count" || name == "tj_str_find" || name == "tj_str_isdigit" || name == "tj_str_isalpha" || name == "tj_str_isalnum" || name == "tj_str_isspace")) || name == "tj_binary" || name == "tj_binary_opcode" || name == "tj_truth" || name == "tj_unbox_bool" || name == "tj_tcp_poll_readable" || name == "tj_push" || name == "tj_index" || name == "tj_index_int" || name == "tj_index_float" || name == "tj_index_bool" || name == "tj_field" || name == "tj_field_int" || name == "tj_field_float" || name == "tj_field_bool" || name == "tj_setindex" || name == "tj_setfield" || name == "tj_len" || name == "tj_buffer_freeze" || name == "tj_buffer_length" || name == "tj_buffer_reserve_op" || name == "tj_buffer_append" || name == "tj_buffer_extend" || name == "tj_buffer_writeAt" || name == "tj_buffer_readAt" || name == "tj_buffer_consume" || name == "tj_buffer_clear" || name == "tj_bytes_hex" || name == "tj_join_strings"
+
+struct IREscapeSignature:
+    name: string
+    result: string
+    args: []string
+
+struct IRRenderContext:
+    profileAllocations: bool
+    options: CompilerOptions
+    funcs: []FnInfo
+    funcIndex: map[string]int
+    classIndex: map[string]int
+    structs: []int
+    classes: []int
+    clonePlan: SIRClonePlan
+    privateAccessors: SIRCallTemplates
+    callTemplates: SIRCallTemplates
+    emptyCandidate: SIRCandidate
+    emptyRender: IRRenderResult
+
+struct IRRenderJob:
+    ordinal: int
+    node: int
+    candidate: SIRCandidate
+    proposals: []SIRCloneProposal
+    needsCandidate: bool
+    ready: bool
+    rendered: IRRenderResult
+
+struct IRRenderResult:
+    globals: string
+    error: string
+    parallel: bool
+    symbol: string
+    directPlan: SIRDirectPlan
+
+struct IRRenderBatch:
+    ast: ASTStore
+    context: IRRenderContext
+    jobs: []IRRenderJob
+    indexes: []int
+    results: []IRRenderResult
+    elapsed: int
+    trace: bool
+
+# A fully direct module retains per-function instruction fragments and their
+# typed emission metadata. It does not concatenate and then parse a module.
+fn irRetainTarget(plan:SIRDirectPlan):
+    plan.retain=true
+
+fn irRetainedHeader(plan:SIRDirectPlan,symbol:string,types:[]string,names:[]string):
+    plan.headerSymbol=symbol
+    plan.headerTypes=types
+    plan.headerNames=names
+
+fn irRetainedHeaderText(plan:SIRDirectPlan)->string:
+    let args:[]string=[]string{}
+    var i=0
+    while i<len(plan.headerTypes):
+        push(args,plan.headerTypes[i]+" "+plan.headerNames[i])
+        i+=1
+    return "define "+plan.headerLinkage+plan.resultLLVM+" @"+plan.headerSymbol+"("+joinStrings(args,", ")+") {"
+
+fn irRegisterDirect(g:IRGen,symbol:string,plan:SIRDirectPlan,chunk:int):
+    # No interning after registration. Keep only IDs and immutable pool.
+    if plan.compactTarget:
+        plan.targetIntern={}
+    g.directPlans[symbol]=plan
+    if plan.headerSymbol!="":
+        plan.chunk=chunk
+        push(g.directOrder,symbol)
+
+fn irRenderFailure(message: string) -> IRRenderResult:
+    compilerArenaPhase(4)
+    return IRRenderResult{ globals: "", error: message, parallel: false,symbol:"",directPlan:sirDirectPlan(false)}
+
+fn irOptimizeRender(context: IRRenderContext, f: SIRFunction, scratch: SIRRootScratch, last: bytearray) -> SIRFunction:
+    var optimized = f
+    if sirExtendedGraph(f):
+        if context.options.aggregate && context.options.privateObjects && sirHasManagedRoots(f) && getEnv("TJ_COMPILER_NATIVE_AGGREGATE_ABI")=="1" && getEnv("TJ_COMPILER_NATIVE_AGGREGATE_REFS")=="1":
+            optimized=sirReplacePrivateObjects(f,context.privateAccessors)
+        if context.options.liveness && sirHasManagedRoots(optimized):
+            return sirShortenRootsScratch(optimized,scratch,last)
+        return optimized
+    if context.options.callInline:
+        let beforeBlocks = len(optimized.blocks)
+        optimized = sirInlineCFG(optimized, context.clonePlan, false)
+        if context.options.callConstants && len(optimized.blocks) != beforeBlocks:
+            optimized = sirConditionalConstants(optimized)
+    if context.options.aggregate && (context.options.callConstants || context.options.callSpecialize || context.options.callInline):
+        optimized = sirFoldPrivateArrays(sirFlattenLinearCFG(optimized))
+    if context.options.aggregate && context.options.privateObjects && sirHasManagedRoots(optimized):
+        optimized = sirReplacePrivateObjects(optimized, context.privateAccessors)
+        optimized = sirPromoteCFGArrays(sirPromotePrivateFields(optimized))
+    if (context.options.liveness || (context.options.aggregate && context.options.privateObjects)) && sirHasManagedRoots(optimized):
+        optimized = sirShortenRootsScratch(optimized, scratch, last)
+    return optimized
+
+# All plan/clone publication for this wave has finished. The private render
+# frame retains the optimized graph only until verification and packing.
+fn irPrepareRenderJob(context: IRRenderContext, job: IRRenderJob, scratch: SIRRootScratch, last: bytearray, packed: bool, consume:bool) -> SIRPreparedEmission:
+    let optimized = irOptimizeRender(context, job.candidate.function, scratch, last)
+    let prepared = sirPrepareEmissionOwned(optimized,packed,consume)
+    irReleaseJob(job, context.emptyCandidate)
+    return prepared
+
+fn irRenderFunction(ast: ASTStore, context: IRRenderContext, job: IRRenderJob, scratch: SIRRootScratch, last: bytearray, consume:bool) -> IRRenderResult:
+    if !context.profileAllocations || job.ready:
+        return irRenderFunctionBody(ast,context,job,scratch,last,consume)
+    let target=ast.texts[job.node]
+    compilerFunctionProfile("irRenderFunctionBody",target,true)
+    let result=irRenderFunctionBody(ast,context,job,scratch,last,consume)
+    compilerFunctionProfile("irRenderFunctionBody",target,false)
+    return result
+
+fn irRenderFunctionBody(ast: ASTStore, context: IRRenderContext, job: IRRenderJob, scratch: SIRRootScratch, last: bytearray, consume:bool) -> IRRenderResult:
+    if job.ready:
+        return job.rendered
+    compilerArenaPhase(3)
+    let fnNode=job.node
+    if !job.candidate.ok:
+        return irRenderFailure("typed lowering required: "+ast.texts[fnNode])
+    let argTypes:[]string=[]string{}
+    let argNames:[]string=[]string{}
+    var j=0
+    while j<len(ast.parameters[fnNode]):
+        var typ=irNativeTypeID(ast.parameters[fnNode][j].type)
+        if typ=="":
+            typ="ptr"
+        push(argTypes,typ)
+        push(argNames,"%arg"+intToString(j))
+        j+=1
+    let plan=sirDirectPlan(true)
+    irRetainTarget(plan)
+    let failure=sirLowerDirect(irPrepareRenderJob(context,job,scratch,last,getEnv("TJ_COMPILER_COLUMNAR_IR")=="1",consume),plan)
+    if failure!="":
+        return irRenderFailure("structured IR verification failed for "+ast.texts[fnNode]+": "+failure)
+    irRetainedHeader(plan,"tj_fn_"+ast.texts[fnNode],argTypes,argNames)
+    compilerArenaPhase(4)
+    return IRRenderResult{globals:"",error:"",parallel:plan.parallel,symbol:"tj_fn_"+ast.texts[fnNode],directPlan:plan}
+
+fn irReleaseJob(job: IRRenderJob, empty: SIRCandidate):
+    job.candidate = empty
+    job.proposals = []SIRCloneProposal{}
+
+# Reserved compiler-owned callback. Only compiler executables containing this
+# actual definition receive the opt-in compiler parallel startup hook.
+fn __tj_compiler_render_worker(batch: IRRenderBatch) -> int:
+    let ast = batch.ast
+    var started = 0
+    if batch.trace:
+        started = monotonicMillis()
+    var results: []IRRenderResult = []IRRenderResult{}
+    let scratch = sirNewRootScratch()
+    let last=bytearray()
+    var i = 0
+    while i < len(batch.indexes):
+        push(results, irRenderFunction(ast, batch.context, batch.jobs[batch.indexes[i]], scratch, last,false))
+        i += 1
+    batch.results = results
+    if batch.trace:
+        batch.elapsed = monotonicMillis() - started
+    return len(results)
+
+fn irMergeRendered(g: IRGen, result: IRRenderResult):
+    if g.error == "":
+        g.error = result.error
+        push(g.out, "")
+        if result.directPlan.enabled:
+            irRegisterDirect(g,result.symbol,result.directPlan,len(g.out)-1)
+        else:
+            g.allDirect=false
+        if result.globals != "":
+            push(g.globals, result.globals)
+        if result.parallel:
+            g.hasParallel = true
+
+# Independent pre-specialization planning. Workers only read the frozen
+# templates/registry; the coordinator alone commits new clone names/signatures.
+struct IRPlanResult:
+    candidate: SIRCandidate
+    proposals: []SIRCloneProposal
+
+struct IRPlanBatch:
+    context: IRRenderContext
+    jobs: []IRRenderJob
+    indexes: []int
+    results: []IRPlanResult
+    parallelClones: bool
+
+fn irPlanCandidate(context: IRRenderContext, candidate: SIRCandidate) -> SIRCandidate:
+    if !candidate.ok || sirExtendedGraph(candidate.function):
+        return candidate
+    var optimized = sirOptimizeCalls(candidate.function, context.callTemplates, context.options)
+    if context.options.callConstants:
+        optimized = sirConditionalConstants(sirPathConstants(optimized))
+        let beforeBlocks = len(optimized.blocks)
+        optimized = sirInlineCFG(optimized, context.clonePlan, true)
+        if len(optimized.blocks) != beforeBlocks:
+            optimized = sirConditionalConstants(optimized)
+    return SIRCandidate{ok: true, function: optimized}
+
+fn __tj_compiler_plan_worker(batch: IRPlanBatch) -> int:
+    var results: []IRPlanResult = []IRPlanResult{}
+    let arenas = getEnv("TJ_COMPILER_IR_ARENAS") == "1" || (getEnv("TJ_COMPILER_R7_LANE_SLABS")=="1" && getEnv("TJ_COMPILER_R8_RETIRE_SLABS")=="1")
+    var i = 0
+    while i < len(batch.indexes):
+        if arenas:
+            compilerArenaPhase(3)
+        let candidate = irPlanCandidate(batch.context, batch.jobs[batch.indexes[i]].candidate)
+        var proposals: []SIRCloneProposal = []SIRCloneProposal{}
+        if batch.parallelClones && candidate.ok && !sirExtendedGraph(candidate.function):
+            proposals = sirCloneProposals(candidate.function, batch.context.clonePlan)
+        if arenas:
+            compilerArenaPhase(4)
+        push(results, IRPlanResult{candidate: candidate, proposals: proposals})
+        i += 1
+    batch.results = results
+    return len(results)
+
+# Count nested AST work, not just top-level statements. Bound the walk so
+# pathological functions cannot make the scheduler itself a bottleneck.
+fn irASTWeight(ast: ASTStore, node: int, budget: int, depth: int) -> int:
+    if budget <= 1 || depth >= 32:
+        return 1
+    var count = 1
+    let children = compilerPackedGet(ast.children,node)
+    var i = 0
+    while i < astEdgeLen(ast,children) && count < budget:
+        count += irASTWeight(ast, astEdgeGet(ast,children, i), budget - count, depth + 1)
+        i += 1
+    let alternates = compilerPackedGet(ast.alternates,node)
+    i = 0
+    while i < astEdgeLen(ast,alternates) && count < budget:
+        count += irASTWeight(ast, astEdgeGet(ast,alternates, i), budget - count, depth + 1)
+        i += 1
+    return count
+
+fn irJobWeight(ast: ASTStore, job: IRRenderJob) -> int:
+    if job.ready:
+        return 1
+    if job.candidate.ok:
+        return job.candidate.function.nextID * 2 + len(job.candidate.function.blocks) * 8 + 1
+    return astEdgeLen(ast,compilerPackedGet(ast.children,job.node))*16+1
+
+struct IRScheduledLane:
+    indexes: []int
+    weight: int
+
+# Longest estimated job first, then greedily fill the lightest lane.
+# Up to two lanes per worker let the existing task scheduler take another
+# lane when one finishes. Output and clone registration still use source order.
+fn irScheduleWave(ast: ASTStore, jobs: []IRRenderJob, workers: int, skipReady: bool) -> []IRScheduledLane:
+    var lanes: []IRScheduledLane = []IRScheduledLane{}
+    let weights=bytearray()
+    let order=bytearray()
+    let balanced = getEnv("TJ_COMPILER_BALANCED_IR") != "0"
+    var i = 0
+    while i < len(jobs):
+        if balanced:
+            compilerPackedPush(weights, irJobWeight(ast, jobs[i]))
+        else:
+            compilerPackedPush(weights, 0)
+        if !skipReady || !jobs[i].ready:
+            compilerPackedPush(order, i)
+        i += 1
+    let scheduled=compilerPackedLen(order)
+    if scheduled==0:
+        return lanes
+    var count = workers
+    if balanced && getEnv("TJ_COMPILER_FINE_IR_JOBS") == "1":
+        count = workers * 2
+    if count > scheduled:
+        count = scheduled
+    # Reference path: retain the previous cost-weighted contiguous ranges.
+    if !balanced:
+        var total = 0
+        i = 0
+        while i < scheduled:
+            let jobIndex=compilerPackedGet(order,i)
+            if jobs[jobIndex].candidate.ok:
+                compilerPackedSet(weights,jobIndex,jobs[jobIndex].candidate.function.nextID + 1)
+            else:
+                compilerPackedSet(weights,jobIndex,astEdgeLen(ast,compilerPackedGet(ast.children,jobs[jobIndex].node)) * 4 + 1)
+            total += compilerPackedGet(weights,jobIndex)
+            i += 1
+        var used = 0
+        i = 0
+        while i < scheduled:
+            var left = count - len(lanes)
+            if left < 1:
+                left = 1
+            let goal = (total - used + left - 1) / left
+            let lane = IRScheduledLane{indexes: []int{}, weight: 0}
+            while i < scheduled:
+                let jobIndex=compilerPackedGet(order,i)
+                push(lane.indexes, jobIndex)
+                lane.weight += compilerPackedGet(weights,jobIndex)
+                i += 1
+                if left > 1 && (lane.weight >= goal || scheduled - i <= left - 1):
+                    break
+            push(lanes, lane)
+            used += lane.weight
+        return lanes
+    i = 1
+    while i < compilerPackedLen(order):
+        let item = compilerPackedGet(order,i)
+        let weight=compilerPackedGet(weights,item)
+        var j = i
+        while j > 0:
+            let previous=compilerPackedGet(order,j-1)
+            if compilerPackedGet(weights,previous)>=weight:
+                break
+            compilerPackedSet(order,j,previous)
+            j -= 1
+        compilerPackedSet(order,j,item)
+        i += 1
+    i = 0
+    while i < count:
+        push(lanes, IRScheduledLane{indexes: []int{}, weight: 0})
+        i += 1
+    i = 0
+    while i < compilerPackedLen(order):
+        var best = 0
+        var j = 1
+        while j < count:
+            if lanes[j].weight < lanes[best].weight:
+                best = j
+            j += 1
+        let index = compilerPackedGet(order,i)
+        push(lanes[best].indexes, index)
+        lanes[best].weight += compilerPackedGet(weights,index)
+        i += 1
+    return lanes
+
+fn irPlanWave(ast: ASTStore, g: IRGen, context: IRRenderContext, jobs: []IRRenderJob, workers: int):
+    # Skip task dispatch for waves with fewer than two structured candidates.
+    var count = 0
+    var i = 0
+    while i < len(jobs):
+        if jobs[i].candidate.ok && !sirExtendedGraph(jobs[i].candidate.function):
+            count += 1
+        i += 1
+    if count==0:
+        return
+    if workers <= 1 || count < workers*2:
+        let arenas = getEnv("TJ_COMPILER_IR_ARENAS") == "1" || (getEnv("TJ_COMPILER_R7_LANE_SLABS")=="1" && getEnv("TJ_COMPILER_R8_RETIRE_SLABS")=="1")
+        i = 0
+        while i < len(jobs):
+            if arenas:
+                compilerArenaPhase(3)
+            jobs[i].candidate = irPlanCandidate(context, jobs[i].candidate)
+            if arenas:
+                compilerArenaPhase(4)
+            i += 1
+    else:
+        var handles: []int = []int{}
+        var batches: []IRPlanBatch = []IRPlanBatch{}
+        let lanes = irScheduleWave(ast, jobs, workers,false)
+        let parallelClones = context.options.callSpecialize && getEnv("TJ_COMPILER_PARALLEL_CLONES") == "1"
+        i = 0
+        while len(batches) < len(lanes):
+            let lane = lanes[len(batches)]
+            let batch = IRPlanBatch{context: context, jobs: jobs, indexes: lane.indexes, results: []IRPlanResult{}, parallelClones: parallelClones}
+            push(batches, batch)
+            push(handles, spawn(__tj_compiler_plan_worker, batch))
+        # Join ALL workers before writing any part of the shared job array.
+        i = 0
+        while i < len(handles):
+            let n = join(handles[i])
+            if n != len(batches[i].results) || n != len(batches[i].indexes):
+                g.error = "compiler planning worker failed"
+            i += 1
+        if g.error != "":
+            return
+        i = 0
+        while i < len(batches):
+            let batch = batches[i]
+            var j = 0
+            while j < len(batch.results):
+                jobs[batch.indexes[j]].candidate = batch.results[j].candidate
+                jobs[batch.indexes[j]].proposals = batch.results[j].proposals
+                j += 1
+            batch.results = []IRPlanResult{}
+            i += 1
+        if parallelClones && getEnv("TJ_COMPILER_WORKER_TRACE") == "1":
+            var proposed = 0
+            var j = 0
+            while j < len(jobs):
+                proposed += len(jobs[j].proposals)
+                j += 1
+            if proposed > 0:
+                printError("TJ compiler parallel clone proposals=" + intToString(proposed) + " workers=" + intToString(workers))
+    # Only this ordered phase can mutate the shared signature registry.
+    if context.options.callSpecialize:
+        i = 0
+        while i < len(jobs):
+            let candidate = jobs[i].candidate
+            if candidate.ok && !sirExtendedGraph(candidate.function):
+                jobs[i].candidate = SIRCandidate{ok: true, function: sirRewriteSpecialized(candidate.function, context.clonePlan, jobs[i].proposals)}
+            jobs[i].proposals = []SIRCloneProposal{}
+            i += 1
+
+fn irRenderWave(ast: ASTStore, g: IRGen, context: IRRenderContext, jobs: []IRRenderJob, workers: int, scratch: SIRRootScratch, last: bytearray):
+    let trace = getEnv("TJ_COMPILER_IR_TRACE") == "1"
+    var started = 0
+    if trace:
+        started = monotonicMillis()
+    irPlanWave(ast, g, context, jobs, workers)
+    if trace:
+        printError("TJ compiler IR wave plan ms=" + intToString(monotonicMillis() - started) + " jobs=" + intToString(len(jobs)) + " workers=" + intToString(workers))
+        started = monotonicMillis()
+    if g.error != "":
+        return
+    var pending=0
+    for job in jobs:
+        if !job.ready:
+            pending+=1
+    if workers <= 1 || pending < 2:
+        var i = 0
+        while i < len(jobs) && g.error == "":
+            irMergeRendered(g, irRenderFunction(ast, context, jobs[i], scratch, last,false))
+            i += 1
+        if trace:
+            printError("TJ compiler IR wave serial render ms=" + intToString(monotonicMillis() - started))
+        return
+    var handles: []int = []int{}
+    var batches: []IRRenderBatch = []IRRenderBatch{}
+    var i = 0
+    # Indexed lanes may finish in any order. Merge only in source order.
+    var usefulWorkers=workers
+    if pending<usefulWorkers:
+        usefulWorkers=pending
+    let lanes = irScheduleWave(ast, jobs, usefulWorkers,true)
+    while len(batches) < len(lanes):
+        let lane = lanes[len(batches)]
+        let batch = IRRenderBatch{ast: ast, context: context, jobs: jobs, indexes: lane.indexes, results: []IRRenderResult{}, elapsed: 0, trace: trace}
+        push(batches, batch)
+        push(handles, spawn(__tj_compiler_render_worker, batch))
+    let empty = IRRenderResult{ globals: "", error: "", parallel: false,symbol:"",directPlan:sirDirectPlan(false)}
+    var ordered: []IRRenderResult = []IRRenderResult{}
+    var ready: []bool = []bool{}
+    i = 0
+    while i < len(jobs):
+        if jobs[i].ready:
+            push(ordered,jobs[i].rendered)
+            push(ready,true)
+        else:
+            push(ordered,empty)
+            push(ready,false)
+        i += 1
+    var next = 0
+    i = 0
+    while i < len(handles):
+        let count = join(handles[i])
+        let results = batches[i].results
+        if trace:
+            printError("TJ compiler IR worker ms=" + intToString(batches[i].elapsed) + " jobs=" + intToString(len(batches[i].indexes)) + " weight=" + intToString(lanes[i].weight))
+        if count != len(results) || count != len(batches[i].indexes):
+            g.error = "compiler render worker failed"
+        else:
+            var j = 0
+            while j < len(results):
+                let index = batches[i].indexes[j]
+                ordered[index] = results[j]
+                ready[index] = true
+                j += 1
+        batches[i].results = []IRRenderResult{}
+        while next < len(jobs) && ready[next]:
+            irMergeRendered(g, ordered[next])
+            ordered[next] = empty
+            next += 1
+        i += 1
+    if next != len(jobs) && g.error == "":
+        g.error = "compiler render result missing"
+    if trace:
+        printError("TJ compiler IR wave render ms=" + intToString(monotonicMillis() - started))
+
+# Candidate lowering reads the frozen registry and writes only a private result vector.
+struct IRCandidateBatch:
+    ast: ASTStore
+    nodes: []int
+    registry: SIRRegistry
+    scalarReplace: bool
+    start: int
+    end: int
+    results: []SIRCandidate
+
+fn __tj_compiler_candidate_worker(batch: IRCandidateBatch) -> int:
+    let ast = batch.ast
+    let arenas = getEnv("TJ_COMPILER_IR_ARENAS") == "1" || (getEnv("TJ_COMPILER_R7_LANE_SLABS")=="1" && getEnv("TJ_COMPILER_R8_RETIRE_SLABS")=="1")
+    var out: []SIRCandidate = []SIRCandidate{}
+    var i = batch.start
+    while i < batch.end:
+        if arenas:
+            compilerArenaPhase(3)
+        let candidate = sirCandidate(ast, batch.nodes[i], batch.registry, batch.scalarReplace)
+        if arenas:
+            compilerArenaPhase(4)
+        push(out, candidate)
+        i += 1
+    batch.results = out
+    return len(out)
+
+fn irCollectScalarCandidates(ast: ASTStore, nodes: []int, registry: SIRRegistry, scalarReplace: bool, initialWorkers: int, accepted: SIRCallTemplates) -> bool:
+    var workers = initialWorkers
+    var start = 0
+    let trace=getEnv("TJ_COMPILER_WORKER_TRACE")=="1"
+    let weights=bytearray()
+    var remainingWeight=0
+    if workers>1:
+        for node in nodes:
+            let weight=irASTWeight(ast,node,128,0)
+            compilerPackedPush(weights,weight)
+            remainingWeight+=weight
+    while start < len(nodes):
+        if workers < 2 || len(nodes)-start<workers*2 || remainingWeight<workers*96:
+            let candidate = sirCandidate(ast, nodes[start], registry, scalarReplace)
+            if candidate.ok:
+                push(accepted.entries, candidate.function)
+                accepted.byName[ast.texts[nodes[start]]] = len(accepted.entries)
+            if compilerPackedLen(weights)>0:
+                remainingWeight-=compilerPackedGet(weights,start)
+            start += 1
+        else:
+            var handles: []int = []int{}
+            var batches: []IRCandidateBatch = []IRCandidateBatch{}
+            # A bounded weighted wave: short functions share a batch; expensive
+            # functions get a lane of their own. The coordinator commits in source order.
+            # At most eight functions per lane; balance the remaining work
+            # across admitted workers while avoiding tasks for tiny tails.
+            var target=(remainingWeight+workers-1)/workers
+            if target<96:
+                target=96
+            if target>512:
+                target=512
+            while start < len(nodes) && len(batches) < workers:
+                var end=start
+                var weight=0
+                while end<len(nodes) && end-start<8:
+                    weight+=compilerPackedGet(weights,end)
+                    end+=1
+                    if weight>=target:
+                        break
+                let batch = IRCandidateBatch{ast: ast, nodes: nodes, registry: registry, scalarReplace: scalarReplace, start: start, end: end, results: []SIRCandidate{}}
+                push(batches, batch)
+                push(handles, spawn(__tj_compiler_candidate_worker, batch))
+                start = end
+                remainingWeight-=weight
+            if trace:
+                printError("TJ compiler lowering wave lanes="+intToString(len(batches))+" target_weight="+intToString(target)+" remaining_weight="+intToString(remainingWeight))
+            var i = 0
+            var valid = true
+            while i < len(handles):
+                if join(handles[i]) != (batches[i].end - batches[i].start) || len(batches[i].results) != (batches[i].end - batches[i].start):
+                    valid = false
+                i += 1
+            if !valid:
+                return false
+            i = 0
+            while i < len(batches):
+                let batch = batches[i]
+                var j = 0
+                while j < len(batch.results):
+                    let candidate = batch.results[j]
+                    if candidate.ok:
+                        push(accepted.entries, candidate.function)
+                        accepted.byName[ast.texts[nodes[batch.start + j]]] = len(accepted.entries)
+                    j += 1
+                batch.results=[]SIRCandidate{}
+                i += 1
+            workers = compilerStartWorkers(len(nodes))
+    return true
+
+# Keep a newly lowered extended function on its owning worker until it
+# has been optimized, verified, and converted to a retained emission plan.
+# Extended graphs do not enter ordered scalar specialization. Scalar graphs
+# return as candidates and still use the ordinary coordinator commit path.
+struct IRFreshResult:
+    candidate: SIRCandidate
+    ready: bool
+    rendered: IRRenderResult
+
+struct IRFreshBatch:
+    ast: ASTStore
+    context: IRRenderContext
+    registry: SIRRegistry
+    nodes: []int
+    indexes: []int
+    results: []IRFreshResult
+    reuseArena: bool
+    arena: SIRTypeArena
+
+fn __tj_compiler_fresh_worker(batch:IRFreshBatch)->int:
+    let ast=batch.ast
+    let context=batch.context
+    let registry=batch.registry
+    let nodes=batch.nodes
+    let indexes=batch.indexes
+    let reuseArena=batch.reuseArena
+    let scratch=sirNewRootScratch()
+    let last=bytearray()
+    var instructionArena=batch.arena
+    if !reuseArena:
+        instructionArena=sirNewTypeArena()
+    let results:[]IRFreshResult=[]IRFreshResult{}
+    let arenas=getEnv("TJ_COMPILER_IR_ARENAS")=="1" || (getEnv("TJ_COMPILER_R7_LANE_SLABS")=="1" && getEnv("TJ_COMPILER_R8_RETIRE_SLABS")=="1")
+    for index in indexes:
+        let node=nodes[index]
+        if arenas:
+            compilerArenaPhase(3)
+        let candidate=sirCandidateIn(ast,node,registry,context.options.aggregate,instructionArena)
+        if arenas:
+            compilerArenaPhase(4)
+        if !candidate.ok || sirExtendedGraph(candidate.function):
+            let privateJob=IRRenderJob{ordinal:index,node:node,candidate:candidate,proposals:[]SIRCloneProposal{},needsCandidate:false,ready:false,rendered:context.emptyRender}
+            # Only fresh nonpersistent worker graphs have no external row aliases.
+            # Opt-in until the macOS memory and timing comparison qualifies it.
+            let consume=!reuseArena && getEnv("TJ_COMPILER_R21_TRANSFER_RENDER")=="1" && getEnv("TJ_DISABLE_OWNERSHIP")!="1"
+            let rendered=irRenderFunction(ast,context,privateJob,scratch,last,consume)
+            push(results,IRFreshResult{candidate:context.emptyCandidate,ready:true,rendered:rendered})
+            sirReuseWorkerArena(instructionArena)
+        else:
+            push(results,IRFreshResult{candidate:candidate,ready:false,rendered:context.emptyRender})
+            # Scalar candidate is published for later module-level planning.
+            instructionArena=sirNewTypeArena()
+    batch.results=results
+    if reuseArena:
+        batch.arena=instructionArena
+    else:
+        sirReleaseWorkerArena(instructionArena)
+    return len(results)
+
+fn irFuseFreshWave(ast:ASTStore,g:IRGen,context:IRRenderContext,jobs:[]IRRenderJob,registry:SIRRegistry,workers:int,pool:[]SIRTypeArena)->bool:
+    let fresh:[]IRRenderJob=[]IRRenderJob{}
+    let nodes:[]int=[]int{}
+    for job in jobs:
+        if job.needsCandidate:
+            push(fresh,job)
+            push(nodes,job.node)
+    let lanes=irScheduleWave(ast,fresh,workers,false)
+    let batches:[]IRFreshBatch=[]IRFreshBatch{}
+    let handles:[]int=[]int{}
+    let reuse=getEnv("TJ_COMPILER_PERSISTENT_ARENAS")=="1"
+    var reused=0
+    if reuse:
+        reused=len(pool)
+        if reused>len(lanes):
+            reused=len(lanes)
+        while len(pool)<len(lanes):
+            push(pool,sirNewTypeArena())
+    var laneID=0
+    for lane in lanes:
+        var arena=context.emptyCandidate.function.typeArena
+        if reuse:
+            arena=pool[laneID]
+        let batch=IRFreshBatch{ast:ast,context:context,registry:registry,nodes:nodes,indexes:lane.indexes,results:[]IRFreshResult{},reuseArena:reuse,arena:arena}
+        laneID+=1
+        push(batches,batch)
+        push(handles,spawn(__tj_compiler_fresh_worker,batch))
+    var i=0
+    var ok=true
+    while i<len(handles):
+        let n=join(handles[i])
+        if n!=len(batches[i].indexes) || n!=len(batches[i].results):
+            ok=false
+        i+=1
+    if !ok:
+        return false
+    # All joins succeeded. Reusable arenas contain only retired private graphs.
+    # Ownership publication makes these ordinary shared objects, not unguarded
+    # worker-private pointers. At most one lane uses each arena per wave.
+    if reuse:
+        var pi=0
+        while pi<len(batches):
+            pool[pi]=batches[pi].arena
+            pi+=1
+        if getEnv("TJ_COMPILER_WORKER_TRACE")=="1":
+            printError("TJ persistent arena lanes reused="+intToString(reused))
+    var fused=0
+    for batch in batches:
+        let results=batch.results
+        let indexes=batch.indexes
+        var j=0
+        while j<len(results):
+            let job=fresh[indexes[j]]
+            let r=results[j]
+            job.candidate=r.candidate
+            job.ready=r.ready
+            job.rendered=r.rendered
+            job.needsCandidate=false
+            if r.ready:
+                fused+=1
+            j+=1
+        batch.results=[]IRFreshResult{}
+    if getEnv("TJ_COMPILER_WORKER_TRACE")=="1":
+        printError("TJ compiler lowering wave lanes="+intToString(len(lanes))+" fused="+intToString(fused)+" deferred="+intToString(len(fresh)))
+    return true
+
+# Lower fresh function candidates using the existing frozen-registry workers.
+# Cache hits and attempted-but-rejected early candidates retain their old semantics.
+fn irFillWaveCandidates(ast:ASTStore, g:IRGen, context:IRRenderContext, jobs:[]IRRenderJob, registry:SIRRegistry, workers:int, effects:[]SIRFunction, traceEffects:bool,pool:[]SIRTypeArena):
+    var deferred=0
+    for job in jobs:
+        if job.needsCandidate:
+            deferred+=1
+    if deferred>0:
+        if workers>1 && deferred>=workers && !traceEffects && getEnv("TJ_COMPILER_FUSED_LOWER")!="0":
+            if !irFuseFreshWave(ast,g,context,jobs,registry,workers,pool):
+                g.error="compiler fused lowering worker failed"
+            return
+        # Tiny waves do not amortize a separate task dispatch. Lower directly
+        # into the already allocated job objects instead of a temporary
+        # SIRCallTemplates vector and name-index map.
+        if workers<2 || deferred<workers*2:
+            for job in jobs:
+                if job.needsCandidate:
+                    job.candidate=sirCandidate(ast,job.node,registry,g.options.aggregate)
+                    job.needsCandidate=false
+        else:
+            let nodes:[]int=[]int{}
+            for job in jobs:
+                if job.needsCandidate:
+                    push(nodes,job.node)
+            let accepted=sirEmptyCallTemplates()
+            if !irCollectScalarCandidates(ast,nodes,registry,g.options.aggregate,workers,accepted):
+                g.error="compiler lowering worker failed"
+                return
+            for job in jobs:
+                if job.needsCandidate:
+                    let idx=sirCount(accepted.byName,ast.texts[job.node])-1
+                    if idx>=0:
+                        job.candidate=SIRCandidate{ok:true,function:accepted.entries[idx]}
+                    job.needsCandidate=false
+    if traceEffects:
+        for job in jobs:
+            if job.candidate.ok:
+                push(effects,job.candidate.function)
+
+fn emitLLVM(ast: ASTStore, program: int) -> string:
+    if toString(astValue(ast, program)) != "":
+        return "ERROR: " + toString(astValue(ast, program))
+    let diagnostic = checkProgram(ast, program)
+    if diagnostic != "":
+        return "ERROR: " + diagnostic
+    return emitCheckedLLVM(ast, program)
+
+# The CLI already checked this exact AST; the public smoke-test entry retains
+# validation. Avoid running the mutating class preparation/checker twice.
+fn emitCheckedLLVM(ast: ASTStore, program: int) -> string:
+    return emitConfiguredLLVM(ast, program, compilerOptions(""))
+
+# Flatten emitter chunks directly to pass lines. The tail is the only
+# fragment that can span chunks; the final empty line is significant.
+# Draft owns emitted chunks only; the parser/checker/emitter graphs can die
+# before module-wide textual passes. No AST or IRGen is retained in the draft.
+struct IRModuleDraft:
+    chunks: []string
+    directPlans: map[string]SIRDirectPlan
+    allDirect: bool
+    retainedModule: bool
+    directOrder: []string
+    globals: string
+    options: CompilerOptions
+    parallel: bool
+    compiler: bool
+    error: string
+
+fn irDraftError(error: string,options: CompilerOptions) -> IRModuleDraft:
+    return IRModuleDraft{chunks:[]string{},directPlans:{},allDirect:false,retainedModule:false,directOrder:[]string{},globals:"",options:options,parallel:false,compiler:false,error:error}
+
+fn emitConfiguredLLVM(ast: ASTStore, program: int, options: CompilerOptions) -> string:
+    return irFinishConfiguredLLVM(irPrepareConfiguredLLVM(ast,program,options))
+
+fn irPrepareConfiguredLLVM(ast: ASTStore, program: int, requested: CompilerOptions) -> IRModuleDraft:
+    var options = requested
+    let strictTyped = true
+    if strictTyped:
+        options.structured = true
+    let profile: bool = getEnv("TJ_COMPILER_PHASE_TRACE") == "1"
+    let started: int = monotonicMillis()
+    if strictTyped && false:
+        return irDraftError("ERROR: typed lowering required: enable extended typed optimization",options)
+    var functionIndex: map[string]int = {"": 0}
+    var typeIndex: map[string]int = {"": 0}
+    var g = IRGen{options: options, out: []string{}, entryAllocas: []string{}, globals: []string{}, literalIDs: {"": 0}, literalPrefix: "@.s", n: 0, depth: 0, bindings: []IRBinding{}, symbolBindings:{0:0}, bindingTypes: []string{}, bindingTypeIDs: {"": 0}, loops: []IRLoop{}, catches: []string{}, funcs: []FnInfo{}, funcIndex: functionIndex, classIndex: typeIndex, structs: []int{}, classes: []int{}, terminated: false, error: "", retType: "", entryIndex: 0, gcCount: 0, hasParallel: false,directPlans:{},allDirect:true,directOrder:[]string{}}
+    var i = 0
+    let programEdges=compilerPackedGet(ast.children,program)
+    let programCount=astEdgeLen(ast,programEdges)
+    while i < programCount:
+        let item=astEdgeGet(ast,programEdges,i)
+        let kind=compilerPackedGet(ast.kinds,item)
+        if kind == kindFunction():
+            let name=ast.texts[item]
+            if irUseCount(g.funcIndex,name)==0:
+                g.funcIndex[name]=len(g.funcs)+1
+            push(g.funcs,FnInfo{name:name,params:ast.parameters[item],ret:compilerPackedGet(ast.typeRefs,item)})
+        elif kind==kindStruct():
+            push(g.structs,item)
+        elif kind==kindClass() || kind==kindInterface():
+            let name=ast.texts[item]
+            if irUseCount(g.classIndex,name)==0:
+                g.classIndex[name]=len(g.classes)+1
+            push(g.classes,item)
+        i+=1
+    let retainedModule=true
+    push(g.out,"")
+    push(g.out,"")
+    if getEnv("TJ_COMPILER_SEAL_AST") != "0":
+        compilerSealGraph(g.funcs)
+        compilerSealGraph(g.funcIndex)
+        compilerSealGraph(g.classIndex)
+        compilerSealGraph(g.structs)
+        compilerSealGraph(g.classes)
+        compilerSealGraph(options)
+    let traceEffects = getEnv("TJ_STRUCTURED_SUMMARIES") == "1"
+    var effectFunctions: []SIRFunction = []SIRFunction{}
+    var structuredRegistry = sirEmptyRegistry()
+    if getEnv("TJ_COMPILER_SIGNATURE_CATALOG")!="0":
+        structuredRegistry.runtimeCatalog=sirBuildRuntimeCatalog()
+        compilerSealGraph(structuredRegistry.runtimeCatalog)
+    if options.structured && (options.optimize || strictTyped):
+        var oi = 0
+        while oi < len(g.structs):
+            sirReserveObject(structuredRegistry, ast.texts[g.structs[oi]], true)
+            oi += 1
+        oi = 0
+        while oi < len(g.classes):
+            if compilerPackedGet(ast.kinds, g.classes[oi]) == kindClass() || structuredRegistry.extended:
+                sirReserveObject(structuredRegistry, ast.texts[g.classes[oi]], false)
+            oi += 1
+        oi = 0
+        while oi < len(g.structs):
+            sirRegisterObject(ast, structuredRegistry, ast.texts[g.structs[oi]], ast.parameters[g.structs[oi]], true)
+            oi += 1
+        oi = 0
+        while oi < len(g.classes):
+            if compilerPackedGet(ast.kinds, g.classes[oi]) == kindClass():
+                sirRegisterObject(ast, structuredRegistry, ast.texts[g.classes[oi]], irClassFields(ast, g, ast.texts[g.classes[oi]]), false)
+            oi += 1
+        oi = 0
+        while oi < len(g.classes):
+            if compilerPackedGet(ast.kinds, g.classes[oi]) == kindClass():
+                irRegisterStructuredMethods(ast, g, structuredRegistry, ast.texts[g.classes[oi]])
+            oi += 1
+        if structuredRegistry.extended:
+            irRegisterStructuredInterfaces(ast,g,structuredRegistry)
+        sirCacheSourceTypes(ast,structuredRegistry)
+        structuredRegistry = sirSignatures(ast, g.funcs, structuredRegistry)
+    let frozenBase=getEnv("TJ_COMPILER_SEAL_AST")!="0" && getEnv("TJ_COMPILER_R7_SEAL_REGISTRY")!="0" && getEnv("TJ_COMPILER_R18_FROZEN_METADATA")!="0"
+    if frozenBase:
+        sirFreezeRegistryBase(structuredRegistry)
+    var callTemplates = sirEmptyCallTemplates()
+    var callCandidates = sirEmptyCallTemplates()
+    var callAttempted: map[string]int = {"": 0}
+    var clonePlan = sirNewClonePlan([]SIRFunction{}, g.funcs)
+    let callOptimize = g.options.callConstants || g.options.callSpecialize || g.options.callInline
+    if g.options.structured && g.options.optimize && callOptimize:
+        var candidates: []SIRFunction = []SIRFunction{}
+        var scalarNodes: []int = []int{}
+        let earlyPlan = getEnv("TJ_COMPILER_EARLY_PLAN") == "1"
+        var callIter1 = 0
+        while callIter1 < programCount:
+            let item = astEdgeGet(ast,programEdges,callIter1)
+            callIter1 += 1
+            if compilerPackedGet(ast.kinds, item) == kindFunction() && sirRegistryFind(structuredRegistry,ast.texts[item]) > 0 && astEdgeLen(ast,compilerPackedGet(ast.children,item)) > 0 && astEdgeLen(ast,compilerPackedGet(ast.children,item)) <= 16:
+                let si = sirRegistryFind(structuredRegistry,ast.texts[item]) - 1
+                if sirScalarSignature(sirRegistryEntry(structuredRegistry,si)):
+                    callAttempted[ast.texts[item]] = 1
+                    if earlyPlan:
+                        push(scalarNodes, item)
+                    else:
+                        let candidate = sirCandidate(ast, item, structuredRegistry, g.options.aggregate)
+                        if candidate.ok:
+                            push(candidates, candidate.function)
+                            push(callCandidates.entries, candidate.function)
+                            callCandidates.byName[ast.texts[item]] = len(callCandidates.entries)
+        if earlyPlan:
+            var candidateWorkers = 1
+            if len(scalarNodes) >= 8:
+                candidateWorkers = compilerStartWorkers(len(g.funcs))
+            if getEnv("TJ_COMPILER_WORKER_TRACE") == "1":
+                printError("TJ compiler candidate workers=" + intToString(candidateWorkers) + " functions=" + intToString(len(scalarNodes)))
+            if !irCollectScalarCandidates(ast, scalarNodes, structuredRegistry, g.options.aggregate, candidateWorkers, callCandidates):
+                return irDraftError("ERROR: compiler candidate worker failed",options)
+            candidates = callCandidates.entries
+        callTemplates = sirExtendCallTemplates(candidates, g.options)
+        if callOptimize:
+            clonePlan = sirNewClonePlan(candidates, g.funcs)
+    var privateAccessors = sirEmptyCallTemplates()
+    var nativeAggregateClones:[]SIRFunction=[]SIRFunction{}
+    if g.options.structured && g.options.optimize && g.options.aggregate && g.options.privateObjects:
+        let boundary=getEnv("TJ_COMPILER_PRIVATE_AGGREGATE_CALLS")=="1" || getEnv("TJ_COMPILER_NATIVE_AGGREGATE_ABI")=="1"
+        var managedCandidates: []SIRFunction = []SIRFunction{}
+        var managedNodes: []int = []int{}
+        let earlyManaged = getEnv("TJ_COMPILER_EARLY_PLAN") == "1"
+        var privateIter = 0
+        while privateIter < programCount:
+            let item = astEdgeGet(ast,programEdges,privateIter)
+            privateIter += 1
+            let si = sirRegistryFind(structuredRegistry,ast.texts[item]) - 1
+            if compilerPackedGet(ast.kinds, item) != kindFunction() || si < 0 || astEdgeLen(ast,compilerPackedGet(ast.children,item)) == 0 || astEdgeLen(ast,compilerPackedGet(ast.children,item)) > 16:
+                continue
+            let signature = sirRegistryEntry(structuredRegistry,si)
+            let oi=sirObjectIndex(structuredRegistry,sirSignatureResult(signature))
+            let factory=boundary && ((oi>=0 && structuredRegistry.objects[oi].constructible) || (getEnv("TJ_COMPILER_NATIVE_AGGREGATE_REFS")=="1" && sirManagedType(sirSignatureResult(signature)) && sirSignatureResult(signature)!="any" && sirSignatureResult(signature)!="unit"))
+            if !sirScalarType(sirSignatureResult(signature)) && !factory:
+                continue
+            var managed = factory
+            var pi = 0
+            while pi < sirVectorLen(signature.paramIDs):
+                if sirManagedType(sirSignatureParam(signature,pi)):
+                    managed = true
+                    break
+                pi += 1
+            if !managed:
+                continue
+            callAttempted[ast.texts[item]] = 1
+            if earlyManaged:
+                push(managedNodes, item)
+            else:
+                let candidate = sirCandidate(ast, item, structuredRegistry, false)
+                if candidate.ok:
+                    push(managedCandidates, candidate.function)
+                    push(callCandidates.entries, candidate.function)
+                    callCandidates.byName[ast.texts[item]] = len(callCandidates.entries)
+        if earlyManaged:
+            var managedWorkers = 1
+            if len(managedNodes) >= 8:
+                managedWorkers = compilerStartWorkers(len(g.funcs))
+            if getEnv("TJ_COMPILER_WORKER_TRACE") == "1":
+                printError("TJ compiler managed candidate workers=" + intToString(managedWorkers) + " functions=" + intToString(len(managedNodes)))
+            let accepted = sirEmptyCallTemplates()
+            if !irCollectScalarCandidates(ast, managedNodes, structuredRegistry, false, managedWorkers, accepted):
+                return irDraftError("ERROR: compiler managed candidate worker failed",options)
+            var acceptedIndex = 0
+            while acceptedIndex < len(accepted.entries):
+                let f = accepted.entries[acceptedIndex]
+                push(managedCandidates, f)
+                push(callCandidates.entries, f)
+                callCandidates.byName[f.name] = len(callCandidates.entries)
+                acceptedIndex += 1
+        privateIter = 0
+        while privateIter < programCount:
+            let item = astEdgeGet(ast,programEdges,privateIter)
+            privateIter += 1
+            if compilerPackedGet(ast.kinds, item) != kindClass() || toString(astValue(ast, item)) != "":
+                continue
+            var mi = 0
+            while mi < astEdgeLen(ast,compilerPackedGet(ast.children,item)):
+                let methodCandidate = sirPrivateMethod(ast, ast.texts[item], astEdgeGet(ast,compilerPackedGet(ast.children,item), mi), structuredRegistry)
+                if methodCandidate.ok:
+                    push(managedCandidates, methodCandidate.function)
+                mi += 1
+        privateAccessors = sirPrivateAccessors(managedCandidates)
+        if getEnv("TJ_COMPILER_NATIVE_AGGREGATE_ABI")=="1":
+            nativeAggregateClones=sirNativeAggregateClones(managedCandidates,structuredRegistry,privateAccessors)
+    let emptyCandidate = SIRCandidate{ok: false, function: sirNew("", []string{}, "i64", structuredRegistry)}
+    let emptyRender=IRRenderResult{globals:"",error:"",parallel:false,symbol:"",directPlan:sirDirectPlan(false)}
+    let renderContext = IRRenderContext{profileAllocations:getEnv("TJ_COMPILER_FUNCTION_ALLOC_TRACE")=="1",options: g.options, funcs: g.funcs, funcIndex: g.funcIndex, classIndex: g.classIndex, structs: g.structs, classes: g.classes, clonePlan: clonePlan, privateAccessors: privateAccessors, callTemplates: callTemplates, emptyCandidate: emptyCandidate,emptyRender:emptyRender}
+    # The late worker path has completed all registry mutation. Early-plan
+    # workers may already exist; retain the checked shared path in that case.
+    if frozenBase && getEnv("TJ_COMPILER_EFFECTIVE_WORKERS")=="1":
+        compilerSealRecord(renderContext)
+    if !frozenBase && getEnv("TJ_COMPILER_SEAL_AST")!="0" && getEnv("TJ_COMPILER_R7_SEAL_REGISTRY")!="0" && getEnv("TJ_COMPILER_EFFECTIVE_WORKERS")=="1":
+        sirFreezeSignatureArena(structuredRegistry)
+        # Late call specialization appends clone signatures and names during
+        # wave planning. Seal only the immutable registry subgraphs in that
+        # mode. The full registry may be sealed when no clones can be added.
+        if !g.options.callSpecialize || len(clonePlan.candidates.entries)==0:
+            compilerSealGraph(structuredRegistry)
+        else:
+            compilerSealGraph(structuredRegistry.signatureArena)
+            compilerSealGraph(structuredRegistry.objects)
+            compilerSealGraph(structuredRegistry.objectByType)
+    var renderWorkers: int = compilerStartWorkers(len(g.funcs))
+    if renderWorkers < 1 || renderWorkers > 8:
+        renderWorkers = 1
+    if len(g.funcs) < 8:
+        renderWorkers = 1
+    let renderTrace = getEnv("TJ_COMPILER_WORKER_TRACE") == "1"
+    let parallelLower=getEnv("TJ_COMPILER_PARALLEL_LOWER")!="0"
+    if renderTrace:
+        printError("TJ compiler render workers=" + intToString(renderWorkers) + " functions=" + intToString(len(g.funcs)))
+    var jobs: []IRRenderJob = []IRRenderJob{}
+    let arenaPool:[]SIRTypeArena=[]SIRTypeArena{}
+    let wideWaves=getEnv("TJ_COMPILER_WIDE_WAVES")=="1"
+    let serialScratch = sirNewRootScratch()
+    let serialLast=bytearray()
+    i = 0
+    while i < programCount && g.error == "":
+        let fnNode = astEdgeGet(ast,programEdges,i)
+        if compilerPackedGet(ast.kinds, fnNode) == kindFunction():
+            var planned = emptyCandidate
+            var needsCandidate=false
+            if g.options.structured && (g.options.optimize || strictTyped) && sirRegistryFind(structuredRegistry,ast.texts[fnNode]) > 0 && astEdgeLen(ast,compilerPackedGet(ast.children,fnNode)) > 0 && astEdgeLen(ast,compilerPackedGet(ast.children,fnNode)) <= sirBodyLimit():
+                var candidate = emptyCandidate
+                let cached = sirCount(callCandidates.byName, ast.texts[fnNode]) - 1
+                if cached >= 0:
+                    candidate = SIRCandidate{ok: true, function: callCandidates.entries[cached]}
+                    callCandidates.entries[cached] = emptyCandidate.function
+                    callCandidates.byName[ast.texts[fnNode]] = 0
+                else if sirCount(callAttempted, ast.texts[fnNode]) == 0:
+                    if renderWorkers>1 && parallelLower:
+                        needsCandidate=true
+                    else:
+                        candidate = sirCandidate(ast, fnNode, structuredRegistry, g.options.aggregate)
+                if candidate.ok:
+                    planned = candidate
+            push(jobs, IRRenderJob{ordinal: i, node: fnNode, candidate: planned, proposals: []SIRCloneProposal{}, needsCandidate:needsCandidate,ready:false,rendered:emptyRender})
+            var waveSize=4
+            if renderWorkers>1:
+                waveSize=renderWorkers*2
+                if wideWaves:
+                    waveSize=renderWorkers*4
+            if len(jobs) >= waveSize:
+                irFillWaveCandidates(ast,g,renderContext,jobs,structuredRegistry,renderWorkers,effectFunctions,traceEffects,arenaPool)
+                if g.error=="":
+                    irRenderWave(ast, g, renderContext, jobs, renderWorkers, serialScratch, serialLast)
+                compilerArrayTruncate(jobs,0)
+                renderWorkers = compilerStartWorkers(len(g.funcs))
+        i += 1
+    if len(jobs) > 0 && g.error == "":
+        irFillWaveCandidates(ast,g,renderContext,jobs,structuredRegistry,renderWorkers,effectFunctions,traceEffects,arenaPool)
+        if g.error=="":
+            irRenderWave(ast, g, renderContext, jobs, renderWorkers, serialScratch, serialLast)
+    jobs = []IRRenderJob{}
+    compilerArrayTruncate(arenaPool,0)
+    if g.error != "":
+        return irDraftError("ERROR: " + g.error,options)
+    callCandidates.entries = []SIRFunction{}
+    callTemplates.entries = []SIRFunction{}
+    privateAccessors.entries = []SIRFunction{}
+    clonePlan.candidates.entries = []SIRFunction{}
+    clonePlan.inlineCandidates.entries = []SIRFunction{}
+    for nativeClone in nativeAggregateClones:
+        push(clonePlan.clones,nativeClone)
+    var cloneIndex = 0
+    while cloneIndex < len(clonePlan.clones):
+        let clone = clonePlan.clones[cloneIndex]
+        if true && getEnv("TJ_COMPILER_TYPED_CLONES")!="0":
+            let plan=sirDirectPlan(true)
+            irRetainTarget(plan)
+            let prepared=sirPrepareEmission(clone,getEnv("TJ_COMPILER_COLUMNAR_IR")=="1")
+            # Clone lowering is typed under both metadata policies. Preserve
+            # its scalar frame policy when the reference index scans text.
+            if prepared.roots==0 && false:
+                prepared.scalarLeaf=sirScalarLeafGraph(clone)
+            let failure=sirLowerDirect(prepared,plan)
+            if failure!="":
+                return irDraftError("ERROR: invalid specialized typed function "+clone.name+": "+failure,options)
+            let symbol="tj_fn_"+clone.name
+            let names:[]string=[]string{}
+            let types:[]string=[]string{}
+            var pi=0
+            while pi<sirVectorLen(clone.signature.paramIDs):
+                push(names,"%arg"+intToString(pi))
+                push(types,sirLLVMType(sirSignatureParam(clone.signature,pi)))
+                pi+=1
+            irRetainedHeader(plan,symbol,types,names)
+            plan.headerLinkage="internal "
+            push(g.out,"")
+            irRegisterDirect(g,symbol,plan,len(g.out)-1)
+            if plan.parallel:
+                g.hasParallel=true
+            clonePlan.clones[cloneIndex]=emptyCandidate.function
+            cloneIndex+=1
+            continue
+        return irDraftError("ERROR: typed lowering required: specialized clone "+clone.name,options)
+    clonePlan.clones = []SIRFunction{}
+    var ci = 0
+    while ci < len(g.classes) && g.error == "":
+        let classNode = g.classes[ci]
+        if compilerPackedGet(ast.kinds, classNode) == kindInterface():
+            if !irRetainedInterface(ast,g,classNode,structuredRegistry):
+                return irDraftError("ERROR: typed lowering required: interface dispatch "+ast.texts[classNode],options)
+            ci+=1
+            continue
+        var mi = 0
+        while mi < astEdgeLen(ast,compilerPackedGet(ast.children,classNode)) && g.error == "":
+            let method = astEdgeGet(ast,compilerPackedGet(ast.children,classNode), mi)
+            g.bindings = []IRBinding{}
+            g.symbolBindings={0:0}
+            g.loops = []IRLoop{}
+            g.depth = 0
+            g.terminated = false
+            g.retType = toString(astValue(ast, method))
+            irPushScope(g)
+            let methodArgTypes:[]string=[]string{}
+            let methodArgNames:[]string=[]string{}
+            var mj=0
+            while mj<len(ast.parameters[method]):
+                var typ=irNativeTypeID(ast.parameters[method][mj].type)
+                if typ=="":
+                    typ="ptr"
+                push(methodArgTypes,typ)
+                push(methodArgNames,"%arg"+intToString(mj))
+                mj+=1
+            let methodReturnType=irNativeType(g.retType)
+            let methodSymbol="tj_method_"+ast.texts[classNode]+"_"+ast.texts[method]
+            push(g.out,"")
+            g.entryIndex = len(g.out) - 1
+            g.gcCount = 0
+            if true && options.structured && (options.optimize || strictTyped):
+                let candidate=sirNativeMethod(ast,ast.texts[classNode],method,structuredRegistry)
+                if candidate.ok:
+                    var graph=candidate.function
+                    if options.liveness:
+                        graph=sirShortenRootsScratch(graph,sirNewRootScratch(),bytearray())
+                    let plan=sirDirectPlan(true)
+                    irRetainTarget(plan)
+                    let failure=sirLowerDirect(sirPrepareEmission(graph,getEnv("TJ_COMPILER_COLUMNAR_IR")=="1"),plan)
+                    if failure!="":
+                        return irDraftError("ERROR: typed method verification failed: "+ast.texts[method]+": "+failure,options)
+                    irRetainedHeader(plan,methodSymbol,methodArgTypes,methodArgNames)
+                    g.out[g.entryIndex]=""
+                    irRegisterDirect(g,methodSymbol,plan,g.entryIndex)
+                    if plan.parallel:
+                        g.hasParallel=true
+                    mi+=1
+                    continue
+            return irDraftError("ERROR: typed lowering required: method "+ast.texts[classNode]+"_"+ast.texts[method],options)
+        ci = ci + 1
+    let hasGlobalBoot=irHasFunction(g,"__tj_local_global_boot")
+    if hasGlobalBoot && !retainedModule:
+        return irDraftError("ERROR: module global declarations require retained native backend",options)
+    var typedEntry=true && !hasGlobalBoot
+    let moduleEdges=compilerPackedGet(ast.children,program)
+    var ei=0
+    while ei<astEdgeLen(ast,moduleEdges):
+        let k=compilerPackedGet(ast.kinds,astEdgeGet(ast,moduleEdges,ei))
+        if k!=kindFunction() && k!=kindStruct() && k!=kindImport() && k!=kindInterface() && k!=kindClass():
+            typedEntry=false
+        ei+=1
+    var moduleEntry=""
+    if !typedEntry && retainedModule:
+        moduleEntry="__tj_local_module_entry"
+        if irHasFunction(g,moduleEntry) || !irRetainedModuleEntry(ast,g,structuredRegistry,moduleEdges,moduleEntry):
+            return irDraftError("ERROR: typed lowering required: executable module statement",options)
+        typedEntry=true
+    if typedEntry:
+        var entry=irTypedEntry(irHasFunction(g,"main"))
+        if moduleEntry!="":
+            entry=irTypedEntryRetained(true,moduleEntry)
+        push(g.out,"")
+        if entry.directPlan.enabled:
+            irRegisterDirect(g,"main",entry.directPlan,len(g.out)-1)
+        else:
+            g.allDirect=false
+    else:
+        return irDraftError("ERROR: typed entry required",options)
+    if g.error != "":
+        return irDraftError("ERROR: " + g.error,options)
+    if traceEffects:
+        let effects = sirAnalyzeEffects(effectFunctions)
+        if !effects.ok:
+            return irDraftError("ERROR: structured effect analysis failed",options)
+        let report = sirEffectReport(effects)
+        var e = 0
+        while e < len(report):
+            printError(report[e])
+            e += 1
+    if profile:
+        printError("TJ compiler phase: IR instructions ms=" + intToString(monotonicMillis() - started))
+    return IRModuleDraft{chunks:g.out,directPlans:g.directPlans,allDirect:g.allDirect,retainedModule:retainedModule,directOrder:g.directOrder,globals:irJoin(g.globals,""),options:g.options,parallel:g.options.unified || g.hasParallel,compiler:irHasFunction(g,"__tj_compiler_render_worker") && irHasFunction(g,"compileSource"),error:""}
+
+# C entry ABI has a fixed, explicit control-flow graph. Construct its
+# instruction metadata while emitting directly,
+# irGCFinish, or the textual call scanner. Root layout matches the reference.
+fn irTypedEntry(hasMain:bool)->IRRenderResult:
+    return irTypedEntryRetained(hasMain,"main")
+
+fn irTypedEntryRetained(hasMain:bool,entryName:string)->IRRenderResult:
+    let plan=sirDirectPlan(true)
+    plan.retain=true
+    plan.blockNames=["entry"]
+    sirTargetCall(plan,"tj_set_args","","void",["i32","%argc","ptr","%argv"])
+    sirTargetEmit(plan,3,["%tj.gc.frame","[3 x ptr]"])
+    sirTargetEmit(plan,3,["%tj.gc.roots","[1 x ptr]"])
+    sirTargetEmit(plan,5,["[1 x ptr]","zeroinitializer","%tj.gc.roots"])
+    var roots="0"
+    if hasMain:
+        roots="1"
+    sirTargetCall(plan,"tj_gc_enter","","void",["ptr","%tj.gc.frame","ptr","%tj.gc.roots","i64",roots])
+    if hasMain:
+        sirTargetCall(plan,"tj_fn_"+entryName,"%entry.result","ptr",[]string{})
+        sirTargetEmit(plan,6,["%tj.gc.r0","","ptr","%tj.gc.roots","i64","0"])
+        sirTargetEmit(plan,5,["ptr","%entry.result","%tj.gc.r0"])
+        sirTargetCall(plan,"tj_gc_poll","","void",[]string{})
+        sirTargetCall(plan,"tj_has_error","%main.has_error","i1",[]string{})
+        sirTargetCall(plan,"tj_gc_poll","","void",[]string{})
+        sirTargetEmit(plan,14,["%main.has_error","main.error.block","main.done"])
+        push(plan.blockNames,"main.error.block")
+        plan.block=1
+        sirTargetEmit(plan,2,["main.error.block"])
+        sirTargetCall(plan,"tj_report_error","","void",[]string{})
+        sirTargetCall(plan,"tj_gc_poll","","void",[]string{})
+        sirTargetCall(plan,"tj_gc_leave","","void",["ptr","%tj.gc.frame"])
+        sirTargetEmit(plan,15,["i32","1"])
+        push(plan.blockNames,"main.done")
+        plan.block=2
+        sirTargetEmit(plan,2,["main.done"])
+    sirTargetCall(plan,"tj_gc_leave","","void",["ptr","%tj.gc.frame"])
+    sirTargetEmit(plan,15,["i32","0"])
+    plan.cleanupKind=3
+    plan.blockCount=len(plan.blockNames)
+    plan.resultLLVM="i32"
+    irRetainedHeader(plan,"main",["i32","ptr"],["%argc","%argv"])
+    return IRRenderResult{globals:"",error:"",parallel:false,symbol:"main",directPlan:plan}
+
+fn irFinishConfiguredLLVM(draft: IRModuleDraft) -> string:
+    if draft.error!="":
+        return draft.error
+    if !draft.retainedModule || !draft.allDirect || draft.globals!="" || len(draft.directOrder)==0:
+        return "ERROR: retained backend required: incomplete module records"
+    return irFinalizeModuleRecords(draft,"")
+
+fn irFinishConfiguredLLVMToFile(draft:IRModuleDraft,output:string)->string:
+    if draft.error!="":
+        return draft.error
+    if !draft.retainedModule || !draft.allDirect || draft.globals!="" || len(draft.directOrder)==0:
+        return "ERROR: retained backend required: incomplete module records"
+    return irFinalizeModuleRecords(draft,output)
+
+struct IRFinalFunction:
+    symbol: int
+    start: int
+    stop: int
+    callStart: int
+    callStop: int
+    cleanup: string
+    resultLLVM: string
+    direct: bool
+
+struct IRFinalIndex:
+    symbols: map[string]int
+    names: []string
+    fallible: any
+    definitions: any
+    effects: any
+    positions: any
+    targets: any
+    checked: any
+    blocks: []string
+    callBlocks: any
+    parallelTargets: any
+    policies: any
+    functions: []IRFinalFunction
+    directPhis: map[int]SIRPhiSite
+    directFunctions: int
+    directCalls: int
+
+fn irFinalSymbol(index: IRFinalIndex,name: string) -> int:
+    let known=mapGet(index.symbols,name,0)
+    if known>0:
+        return known
+    let id=len(index.names)
+    index.symbols[name]=id
+    push(index.names,name)
+    compilerPackedPush(index.fallible,builtinCallFallibility(name))
+    compilerPackedPush(index.definitions,0)
+    compilerPackedPush(index.effects,0)
+    compilerPackedPush(index.policies,0)
+    return id
+
+fn irFinalAddCall(index:IRFinalIndex,pos:int,id:int,block:int,pt:int,parallel:bool,fastText:bool,writerFree:bool,checked:bool):
+    compilerPackedPush(index.positions,pos)
+    compilerPackedPush(index.targets,id)
+    var check=0
+    if checked:
+        check=1
+    compilerPackedPush(index.checked,check)
+    compilerPackedPush(index.callBlocks,block)
+    if parallel:
+        if pt>0 && compilerPackedGet(index.policies,pt)==0:
+            var policy=1
+            if irParallelGuardName(index.names[pt])!="" && !(writerFree && irCompilerWriterFree(index.names[pt])):
+                policy=2
+                if irParallelObjectPolicy(index.names[pt],fastText):
+                    policy=3
+            compilerPackedSet(index.policies,pt,policy)
+        compilerPackedPush(index.parallelTargets,pt)
+
+fn irEmptyFinalIndex()->IRFinalIndex:
+    return IRFinalIndex{symbols:{"":0},names:[""],fallible:bytearray(4),definitions:bytearray(4),effects:bytearray(4),positions:bytearray(),targets:bytearray(),checked:bytearray(),blocks:[]string{},callBlocks:bytearray(),parallelTargets:bytearray(),policies:bytearray(4),functions:[]IRFinalFunction{},directPhis:{},directFunctions:0,directCalls:0}
+
+fn irFinalEffects(index: IRFinalIndex):
+    let targets=index.targets
+    let definitions=index.definitions
+    let fallible=index.fallible
+    let effects=index.effects
+    let reverse:[]SIRIntRow=[]SIRIntRow{}
+    let queue:[]int=[]int{}
+    for name in index.names:
+        push(reverse,SIRIntRow{values:[]int{}})
+    let seen=bytearray(len(index.names)*4)
+    for f in index.functions:
+        var c=f.callStart
+        while c<f.callStop:
+            let target=compilerPackedGet(targets,c)
+            if compilerPackedGet(definitions,target)>0:
+                if compilerPackedGet(seen,target)!=f.symbol+1:
+                    compilerPackedSet(seen,target,f.symbol+1)
+                    push(reverse[target].values,f.symbol)
+            elif compilerPackedGet(fallible,target)!=0 && compilerPackedGet(effects,f.symbol)==0:
+                compilerPackedSet(effects,f.symbol,1)
+                push(queue,f.symbol)
+            c+=1
+    var q=0
+    while q<len(queue):
+        for caller in reverse[queue[q]].values:
+            if compilerPackedGet(effects,caller)==0:
+                compilerPackedSet(effects,caller,1)
+                push(queue,caller)
+        q+=1
+
+fn irFinalCallEffect(index: IRFinalIndex,c: int) -> bool:
+    let id=compilerPackedGet(index.targets,c)
+    if compilerPackedGet(index.definitions,id)>0:
+        return compilerPackedGet(index.effects,id)!=0
+    return compilerPackedGet(index.fallible,id)!=0
+
+# Render calls using cached numeric wrapper policies; inserted propagation
+# checks execute outside any writer lock, exactly as in the reference pass.
+fn irCoreDeclRecords()->[][]string:
+    let records:[][]string=[][]string{}
+    push(records,["tj_gc_enter", "void", "ptr", "ptr", "i64"])
+    push(records,["tj_gc_leave", "void", "ptr"])
+    push(records,["tj_gc_poll", "void"])
+    push(records,["tj_scalar_enter", "void"])
+    push(records,["tj_scalar_leave", "void"])
+    push(records,["tj_scalar_stack_int", "void", "ptr", "i64"])
+    push(records,["tj_scalar_stack_float", "void", "ptr", "double"])
+    push(records,["tj_scalar_stack_bool", "void", "ptr", "i32"])
+    push(records,["tj_int_div", "i64", "i64", "i64"])
+    push(records,["tj_int_rem", "i64", "i64", "i64"])
+    push(records,["tj_null", "ptr"])
+    push(records,["tj_int", "ptr", "i64"])
+    push(records,["tj_float", "ptr", "double"])
+    push(records,["tj_bool", "ptr", "i32"])
+    push(records,["tj_unbox_int", "i64", "ptr"])
+    push(records,["tj_unbox_float", "double", "ptr"])
+    push(records,["tj_unbox_bool", "i1", "ptr"])
+    push(records,["tj_string", "ptr", "ptr"])
+    push(records,["tj_string_n", "ptr", "ptr", "i64"])
+    push(records,["tj_unary", "ptr", "ptr", "ptr"])
+    push(records,["tj_binary", "ptr", "ptr", "ptr", "ptr"])
+    push(records,["tj_binary_opcode", "ptr", "i32", "ptr", "ptr"])
+    push(records,["tj_truth", "i1", "ptr"])
+    push(records,["tj_array_fixed", "ptr", "i32", "ptr"])
+    push(records,["tj_map_fixed", "ptr", "i32", "ptr"])
+    push(records,["tj_map_fixed_fresh", "ptr", "i32", "ptr"])
+    push(records,["tj_struct_fixed", "ptr", "ptr", "i32", "ptr"])
+    push(records,["tj_struct_direct", "ptr", "ptr", "i32", "ptr"])
+    push(records,["tj_field_set_int_raw", "void", "ptr", "ptr", "i64"])
+    push(records,["tj_field_set_float_raw", "void", "ptr", "ptr", "double"])
+    push(records,["tj_field_set_bool_raw", "void", "ptr", "ptr", "i1"])
+    push(records,["tj_object_is", "i1", "ptr", "ptr"])
+    push(records,["tj_index", "ptr", "ptr", "ptr"])
+    push(records,["tj_field", "ptr", "ptr", "ptr"])
+    push(records,["tj_field_int", "i64", "ptr", "ptr"])
+    push(records,["tj_field_float", "double", "ptr", "ptr"])
+    push(records,["tj_field_bool", "i1", "ptr", "ptr"])
+    push(records,["tj_index_int", "i64", "ptr", "ptr"])
+    push(records,["tj_index_float", "double", "ptr", "ptr"])
+    push(records,["tj_index_bool", "i1", "ptr", "ptr"])
+    push(records,["tj_setindex", "ptr", "ptr", "ptr", "ptr"])
+    push(records,["tj_setfield", "ptr", "ptr", "ptr", "ptr"])
+    push(records,["tj_print_fixed", "ptr", "i32", "ptr"])
+    push(records,["tj_print_fixed_no_newline", "ptr", "i32", "ptr"])
+    push(records,["tj_push", "ptr", "ptr", "ptr"])
+    push(records,["tj_drop", "void", "ptr"])
+    push(records,["tj_set_args", "void", "i32", "ptr"])
+    push(records,["tj_has_error", "i1"])
+    push(records,["tj_report_error", "void"])
+    push(records,["tj_take_error", "ptr"])
+    push(records,["tj_throw", "ptr", "ptr"])
+    push(records,["tj_bytearray", "ptr", "ptr"])
+    push(records,["tj_compiler_packed_get_i64", "i64", "ptr", "ptr"])
+    push(records,["tj_compiler_packed_len_i64", "i64", "ptr"])
+    push(records,["tj_task_spawn", "ptr", "ptr", "ptr", "i32"])
+    push(records,["tj_print_error_fixed", "ptr", "i32", "ptr"])
+    push(records,["tj_map_int_i64", "i64", "ptr", "ptr"])
+    return records
+
+fn irParallelFastDeclRecords()->[][]string:
+    let records:[][]string=[][]string{}
+    push(records,["tj_parallel_to_string", "ptr", "ptr"])
+    push(records,["tj_parallel_split", "ptr", "ptr", "ptr"])
+    push(records,["tj_parallel_char_at", "ptr", "ptr", "ptr"])
+    push(records,["tj_parallel_lower", "ptr", "ptr"])
+    push(records,["tj_parallel_upper", "ptr", "ptr"])
+    push(records,["tj_parallel_str_strip", "ptr", "ptr"])
+    push(records,["tj_parallel_str_lstrip", "ptr", "ptr"])
+    push(records,["tj_parallel_str_rstrip", "ptr", "ptr"])
+    push(records,["tj_parallel_str_lower", "ptr", "ptr"])
+    push(records,["tj_parallel_str_upper", "ptr", "ptr"])
+    push(records,["tj_parallel_str_capitalize", "ptr", "ptr"])
+    push(records,["tj_parallel_str_startswith", "ptr", "ptr", "ptr"])
+    push(records,["tj_parallel_str_endswith", "ptr", "ptr", "ptr"])
+    push(records,["tj_parallel_str_count", "ptr", "ptr", "ptr"])
+    push(records,["tj_parallel_str_find", "ptr", "ptr", "ptr"])
+    push(records,["tj_parallel_str_isdigit", "ptr", "ptr"])
+    push(records,["tj_parallel_str_isalpha", "ptr", "ptr"])
+    push(records,["tj_parallel_str_isalnum", "ptr", "ptr"])
+    push(records,["tj_parallel_str_isspace", "ptr", "ptr"])
+    return records
+
+fn irParallelDeclRecords()->[][]string:
+    let records:[][]string=[][]string{}
+    push(records,["tj_rt_lock", "void"])
+    push(records,["tj_rt_unlock", "void"])
+    push(records,["tj_parallel_binary", "ptr", "ptr", "ptr", "ptr"])
+    push(records,["tj_parallel_binary_opcode", "ptr", "i32", "ptr", "ptr"])
+    push(records,["tj_parallel_truth", "i1", "ptr"])
+    push(records,["tj_parallel_unbox_bool", "i1", "ptr"])
+    push(records,["tj_parallel_tcp_poll_readable", "ptr", "ptr", "ptr"])
+    push(records,["tj_parallel_push", "ptr", "ptr", "ptr"])
+    push(records,["tj_parallel_index", "ptr", "ptr", "ptr"])
+    push(records,["tj_parallel_index_int", "i64", "ptr", "ptr"])
+    push(records,["tj_parallel_index_float", "double", "ptr", "ptr"])
+    push(records,["tj_parallel_index_bool", "i1", "ptr", "ptr"])
+    push(records,["tj_parallel_field", "ptr", "ptr", "ptr"])
+    push(records,["tj_parallel_field_int", "i64", "ptr", "ptr"])
+    push(records,["tj_parallel_field_float", "double", "ptr", "ptr"])
+    push(records,["tj_parallel_field_bool", "i1", "ptr", "ptr"])
+    push(records,["tj_parallel_setindex", "ptr", "ptr", "ptr", "ptr"])
+    push(records,["tj_parallel_setfield", "ptr", "ptr", "ptr", "ptr"])
+    push(records,["tj_parallel_len", "ptr", "ptr"])
+    push(records,["tj_parallel_buffer_freeze", "ptr", "ptr"])
+    push(records,["tj_parallel_buffer_length", "ptr", "ptr"])
+    push(records,["tj_parallel_buffer_reserve_op", "ptr", "ptr", "ptr"])
+    push(records,["tj_parallel_buffer_append", "ptr", "ptr", "ptr"])
+    push(records,["tj_parallel_buffer_extend", "ptr", "ptr", "ptr"])
+    push(records,["tj_parallel_buffer_writeAt", "ptr", "ptr", "ptr", "ptr"])
+    push(records,["tj_parallel_buffer_readAt", "ptr", "ptr", "ptr", "ptr"])
+    push(records,["tj_parallel_buffer_consume", "ptr", "ptr", "ptr"])
+    push(records,["tj_parallel_buffer_clear", "ptr", "ptr"])
+    push(records,["tj_parallel_bytes_hex", "ptr", "ptr"])
+    push(records,["tj_parallel_join_strings", "ptr", "ptr", "ptr"])
+    return records
+
+fn irWriteDeclRecords(out:[]string,records:[][]string):
+    for r in records:
+        let args:[]string=[]string{}
+        var i=2
+        while i<len(r):
+            push(args,r[i])
+            i+=1
+        push(out,"declare "+r[1]+" @"+r[0]+"("+joinStrings(args,", ")+")")
+
+fn irWriteRetainedDecls(out:[]string,index:IRFinalIndex,parallel:bool,compiler:bool,fastText:bool):
+    if parallel:
+        if fastText:
+            irWriteDeclRecords(out,irParallelFastDeclRecords())
+        var enable="tj_parallel_enable"
+        if compiler:
+            enable="tj_compiler_parallel_enable"
+        irWriteDeclRecords(out,[[enable,"void"]])
+        irWriteDeclRecords(out,irParallelDeclRecords())
+    irWriteDeclRecords(out,[["tj_check_array_bounds","void","i64","i64"]])
+    # Preserve the reference declaration order; registration uses the call
+    # symbol index rather than scanning the serialized body.
+    if mapHas(index.symbols,"tj_compiler_format_span_raw"):
+        irWriteDeclRecords(out,[["tj_compiler_format_span_raw","ptr","ptr","i64","i64","ptr","ptr"]])
+    if mapHas(index.symbols,"tj_compiler_ir_format_raw"):
+        irWriteDeclRecords(out,[["tj_compiler_ir_format_raw","ptr","ptr","i64","i64","ptr","ptr"]])
+    if mapHas(index.symbols,"tj_compiler_string_byte_len_raw"):
+        irWriteDeclRecords(out,[["tj_compiler_string_byte_len_raw","i64","ptr"]])
+    if mapHas(index.symbols,"tj_compiler_string_byte_at_raw"):
+        irWriteDeclRecords(out,[["tj_compiler_string_byte_at_raw","i64","ptr","i64"]])
+    if mapHas(index.symbols,"tj_compiler_packed_append_row_raw"):
+        irWriteDeclRecords(out,[["tj_compiler_packed_append_row_raw","i64","ptr","i64","i64","i64","i64","i64","i64","i64"]])
+    if mapHas(index.symbols,"tj_compiler_packed_copy_raw"):
+        irWriteDeclRecords(out,[["tj_compiler_packed_copy_raw","i64","ptr","ptr","i64","i64"]])
+    if mapHas(index.symbols,"tj_compiler_packed_row_field_raw"):
+        irWriteDeclRecords(out,[["tj_compiler_packed_row_field_raw","i64","ptr","i64","i64"]])
+    if mapHas(index.symbols,"tj_compiler_packed_operand_raw"):
+        irWriteDeclRecords(out,[["tj_compiler_packed_operand_raw","i64","ptr","ptr","i64","i64","i64"]])
+    if mapHas(index.symbols,"tj_compiler_packed_set_raw"):
+        irWriteDeclRecords(out,[["tj_compiler_packed_set_raw","ptr","ptr","i64","i64"]])
+    if mapHas(index.symbols,"tj_compiler_packed_push_raw"):
+        irWriteDeclRecords(out,[["tj_compiler_packed_push_raw","ptr","ptr","i64"]])
+    if mapHas(index.symbols,"tj_compiler_packed_get_raw_i64"):
+        irWriteDeclRecords(out,[["tj_compiler_packed_get_raw_i64","i64","ptr","i64"]])
+
+    if mapHas(index.symbols,"tj_compiler_packed_cfg_raw"):
+        irWriteDeclRecords(out,[["tj_compiler_packed_cfg_raw","i64","ptr","ptr","ptr","ptr","ptr"]])
+    if mapHas(index.symbols,"tj_compiler_packed_def_at_raw"):
+        irWriteDeclRecords(out,[["tj_compiler_packed_def_at_raw","i64","ptr","ptr","ptr","i64","i64","i64"]])
+    if mapHas(index.symbols,"tj_compiler_packed_index_block_raw"):
+        irWriteDeclRecords(out,[["tj_compiler_packed_index_block_raw","i64","ptr","ptr","ptr","i64"]])
+    if mapHas(index.symbols,"tj_compiler_packed_remap_raw"):
+        irWriteDeclRecords(out,[["tj_compiler_packed_remap_raw","i64","ptr","ptr","ptr","i64","i64"]])
+    if mapHas(index.symbols,"tj_compiler_packed_span_get_raw"):
+        irWriteDeclRecords(out,[["tj_compiler_packed_span_get_raw","i64","ptr","i64","i64","i64"]])
+    if mapHas(index.symbols,"tj_compiler_packed_validate_rows_raw"):
+        irWriteDeclRecords(out,[["tj_compiler_packed_validate_rows_raw","i64","ptr","ptr","i64"]])
+    if mapHas(index.symbols,"tj_compiler_packed_fill_raw"):
+        irWriteDeclRecords(out,[["tj_compiler_packed_fill_raw","i64","ptr","i64","i64"]])
+    if mapHas(index.symbols,"tj_monotonic_millis_raw"):
+        irWriteDeclRecords(out,[["tj_monotonic_millis_raw","i64"]])
+    if mapHas(index.symbols,"tj_array_int_fixed"):
+        irWriteDeclRecords(out,[["tj_array_int_fixed","ptr","i32","ptr"]])
+    if mapHas(index.symbols,"tj_array_index_ref_raw"):
+        irWriteDeclRecords(out,[["tj_array_index_ref_raw","ptr","ptr","i64"]])
+    if mapHas(index.symbols,"tj_array_set_ref_raw"):
+        irWriteDeclRecords(out,[["tj_array_set_ref_raw","void","ptr","i64","ptr"]])
+    if mapHas(index.symbols,"tj_array_index_int_raw"):
+        irWriteDeclRecords(out,[["tj_array_index_int_raw","i64","ptr","i64"]])
+    if mapHas(index.symbols,"tj_array_set_int_raw"):
+        irWriteDeclRecords(out,[["tj_array_set_int_raw","void","ptr","i64","i64"]])
+    if mapHas(index.symbols,"tj_array_float_fixed"):
+        irWriteDeclRecords(out,[["tj_array_float_fixed","ptr","i32","ptr"]])
+    if mapHas(index.symbols,"tj_array_index_float_raw"):
+        irWriteDeclRecords(out,[["tj_array_index_float_raw","double","ptr","i64"]])
+    if mapHas(index.symbols,"tj_array_set_float_raw"):
+        irWriteDeclRecords(out,[["tj_array_set_float_raw","void","ptr","i64","double"]])
+    if mapHas(index.symbols,"tj_array_bool_fixed"):
+        irWriteDeclRecords(out,[["tj_array_bool_fixed","ptr","i32","ptr"]])
+    if mapHas(index.symbols,"tj_array_index_bool_raw"):
+        irWriteDeclRecords(out,[["tj_array_index_bool_raw","i1","ptr","i64"]])
+    if mapHas(index.symbols,"tj_array_set_bool_raw"):
+        irWriteDeclRecords(out,[["tj_array_set_bool_raw","void","ptr","i64","i1"]])
+
+    if mapHas(index.symbols,"tj_array_push_int_raw"):
+        irWriteDeclRecords(out,[["tj_array_push_int_raw","ptr","ptr","i64"]])
+    if mapHas(index.symbols,"tj_array_push_float_raw"):
+        irWriteDeclRecords(out,[["tj_array_push_float_raw","ptr","ptr","double"]])
+    if mapHas(index.symbols,"tj_array_push_bool_raw"):
+        irWriteDeclRecords(out,[["tj_array_push_bool_raw","ptr","ptr","i1"]])
+
+fn irFinalTargetBody(plan:SIRDirectPlan,header:string,index:IRFinalIndex,f:IRFinalFunction,out:[]string,parallel:bool,compiler:bool,decode:[]string,scratch:[]string,output:string):
+    let positions=index.positions
+    let targets=index.targets
+    let names=index.names
+    let parallelTargets=index.parallelTargets
+    let policies=index.policies
+    let sites:[]int=[]int{}
+    let edges:map[string]string={}
+    var c=f.callStart
+    while c<f.callStop:
+        if compilerPackedGet(index.checked,c)==0 && irFinalCallEffect(index,c):
+            push(sites,c)
+            edges[index.blocks[compilerPackedGet(index.callBlocks,c)]]="tj.error.cont."+intToString(len(sites))
+        c+=1
+    push(out,header)
+    push(out,"entry:")
+    if parallel && index.names[f.symbol]=="main":
+        var enable="tj_parallel_enable"
+        if compiler:
+            enable="tj_compiler_parallel_enable"
+        push(out,"  call void @"+enable+"()")
+    var site=0
+    c=f.callStart
+    let renderMode=getEnv("TJ_COMPILER_TARGET_FAST_RENDER")
+    let format=renderMode!="0" && renderMode!="1"
+    let direct=format && output!="" && getEnv("TJ_COMPILER_DIRECT_STREAM")!="0"
+    let kinds=plan.targetKinds
+    let starts=plan.targetStarts
+    var fields=plan.targetFields
+    if plan.compactTarget:
+        fields=decode
+    let count=compilerPackedLen(kinds)
+    var offset=0
+    var i=0
+    while i<count:
+        let kind=compilerPackedGet(kinds,i)
+        let next=compilerPackedGet(starts,i+1)
+        var first=offset
+        var last=next
+        if plan.compactTarget:
+            sirTargetDecode(plan,offset,next,fields)
+            first=0
+            last=len(fields)
+        if kind==12:
+            let original=fields[first+2]
+            if c>=f.callStop || compilerPackedGet(positions,c)!=f.start+2+i || names[compilerPackedGet(targets,c)]!=original:
+                throw "retained call metadata mismatch"
+            var target=original
+            var policy=0
+            if parallel:
+                let id=compilerPackedGet(parallelTargets,c)
+                if id>0:
+                    policy=compilerPackedGet(policies,id)
+            if policy==3:
+                target="tj_parallel_"+substr(target,3,len(target)-3)
+            if policy==2:
+                push(out,"  call void @tj_rt_lock()")
+            if format:
+                if direct && len(out)>0:
+                    if !compilerIRStream(output,out,1):
+                        throw "cannot stream pending SSA lines"
+                    compilerArrayTruncate(out,0)
+                let line=sirTargetFormatSpanTo(kind,fields,first,last,target,edges,scratch,direct)
+                if line!="":
+                    push(out,line)
+            else:
+                push(out,"  "+sirTargetTextSpan(kind,fields,first,last,target,edges,scratch))
+            if policy==2:
+                push(out,"  call void @tj_rt_unlock()")
+            if site<len(sites) && sites[site]==c:
+                site+=1
+                let label="tj.error.cont."+intToString(site)
+                let flag="%tj.error.flag."+intToString(site)
+                push(out,"  "+flag+" = call i1 @tj_has_error()")
+                push(out,"  br i1 "+flag+", label %tj.error.propagate, label %"+label)
+                push(out,label+":")
+            c+=1
+        elif kind==2:
+            push(out,fields[first]+":")
+        else:
+            if format:
+                if direct && len(out)>0:
+                    if !compilerIRStream(output,out,1):
+                        throw "cannot stream pending SSA lines"
+                    compilerArrayTruncate(out,0)
+                let line=sirTargetFormatSpanTo(kind,fields,first,last,"",edges,scratch,direct)
+                if line!="":
+                    push(out,line)
+            else:
+                push(out,"  "+sirTargetTextSpan(kind,fields,first,last,"",edges,scratch))
+        offset=next
+        i+=1
+    if c!=f.callStop || site!=len(sites):
+        throw "retained instruction coverage mismatch"
+    if len(sites)>0:
+        let ret=f.resultLLVM
+        let main=index.names[f.symbol]=="main"
+        push(out,"tj.error.propagate:")
+        if main:
+            if parallel:
+                push(out,"  call void @tj_rt_lock()")
+            push(out,"  call void @tj_report_error()")
+            if parallel:
+                push(out,"  call void @tj_rt_unlock()")
+        if plan.cleanupKind!=0:
+            push(out,"  "+sirTargetCleanup(plan.cleanupKind))
+        var value="0"
+        if ret=="ptr":
+            value="null"
+        elif ret=="double":
+            value="0.0"
+        elif main:
+            value="1"
+        if ret=="void":
+            push(out,"  ret void")
+        else:
+            push(out,"  ret "+ret+" "+value)
+    push(out,"}")
+
+# Closed-module noncapture fixed point, derived from retained typed facts.
+# Missing parameter dependencies fail closed. This is qualification metadata,
+# not a claim that arbitrary heap objects may be stack allocated.
+# Transform only candidates proven noncapturing across the entire module.
+# Preserve all safepoints and exception edges. A dedicated mirror root for a
+# verified pointer-free stack scalar is unnecessary even across safepoints.
+fn irPromoteRetainedBoxes(plan:SIRDirectPlan,offsets:map[string]int,states:[]int,counts:map[string]int)->int:
+    let eligible:map[string]bool={}
+    let order:[]string=[]string{}
+    for candidate in plan.boxes:
+        var safe=len(candidate.dependencies)>0
+        for dep in candidate.dependencies:
+            if !mapHas(offsets,dep.target) || dep.parameter<0 || dep.parameter>=counts[dep.target]:
+                safe=false
+            elif states[offsets[dep.target]+dep.parameter]!=1:
+                safe=false
+        if safe:
+            let name="%sir.v"+intToString(candidate.id)
+            eligible[name]=true
+            push(order,name)
+    if len(order)==0:
+        return 0
+    let old=sirDirectPlan(false)
+    old.targetKinds=plan.targetKinds
+    old.targetStarts=plan.targetStarts
+    old.targetFields=plan.targetFields
+    old.targetIDs=plan.targetIDs
+    old.targetPool=plan.targetPool
+    old.compactTarget=plan.compactTarget
+    # Only eliminate ordinary GC mirror stores, never addressable root slots.
+    # A unique physical slot has no other GEP alias; the root frame starts
+    # null and all clears remain intact. Keep every safepoint and cleanup.
+    let mirrorSlots:map[string]string={}
+    let slotCounts:map[string]int={}
+    let scanFields:[]string=[]string{}
+    var scan=0
+    if getEnv("TJ_COMPILER_STACK_ROOT_ELISION")=="1":
+        while scan<compilerPackedLen(old.targetKinds):
+            if compilerPackedGet(old.targetKinds,scan)==6:
+                sirTargetDecode(old,compilerPackedGet(old.targetStarts,scan),compilerPackedGet(old.targetStarts,scan+1),scanFields)
+                if len(scanFields)==6 && scanFields[2]=="ptr" && scanFields[3]=="%sir.gc.roots" && scanFields[4]=="i64":
+                    let slot=scanFields[5]
+                    slotCounts[slot]=mapGet(slotCounts,slot,0)+1
+                    if scanFields[0].startswith("%sir.root."):
+                        mirrorSlots[scanFields[0]]=slot
+            scan+=1
+    let oldCalls=plan.calls
+    let oldPhis=plan.phis
+    plan.targetKinds=bytearray()
+    plan.targetStarts=bytearray(4)
+    plan.targetFields=[]string{}
+    plan.targetIDs=bytearray()
+    plan.targetPool=[]string{""}
+    plan.targetIntern={}
+    plan.calls=sirNewCallSites()
+    plan.phis=[]SIRPhiSite{}
+    for name in order:
+        sirTargetEmit(plan,17,[name])
+    let count=len(order)
+    var pos=0
+    var ci=0
+    var promoted=0
+    var rootsElided=0
+    let fields:[]string=[]string{}
+    while pos<compilerPackedLen(old.targetKinds):
+        let kind=compilerPackedGet(old.targetKinds,pos)
+        sirTargetDecode(old,compilerPackedGet(old.targetStarts,pos),compilerPackedGet(old.targetStarts,pos+1),fields)
+        if kind==12:
+            if ci>=len(oldCalls.targets) || compilerPackedGet(oldCalls.words,ci*3)!=pos:
+                throw "retained stack box call index mismatch"
+            var target=fields[2]
+            if len(fields)==5 && fields[1]=="ptr" && mapHas(eligible,fields[0]) && (target=="tj_int" || target=="tj_float" || target=="tj_bool"):
+                target="tj_scalar_stack_"+substr(target,3,len(target)-3)
+                sirTargetEmit(plan,12,["","void",target,"ptr",fields[0],fields[3],fields[4]])
+                promoted+=1
+            else:
+                sirTargetEmit(plan,kind,fields)
+            sirAppendCallSite(plan.calls,pos+count,compilerPackedGet(oldCalls.words,ci*3+1),target,compilerPackedGet(oldCalls.words,ci*3+2)!=0)
+            ci+=1
+        elif kind==5 && len(fields)==3 && fields[0]=="ptr" && mapHas(eligible,fields[1]) && mapHas(mirrorSlots,fields[2]) && slotCounts[mirrorSlots[fields[2]]]==1:
+            sirTargetEmit(plan,1,["; verified stack scalar: redundant GC mirror omitted"])
+            rootsElided+=1
+        else:
+            sirTargetEmit(plan,kind,fields)
+        pos+=1
+    if promoted!=count || ci!=len(oldCalls.targets):
+        throw "retained stack box definition mismatch"
+    for phi in oldPhis:
+        push(plan.phis,SIRPhiSite{position:phi.position+count,result:phi.result,llvmType:phi.llvmType,values:phi.values,predecessors:phi.predecessors})
+    plan.targetIntern={}
+    if rootsElided>0 && getEnv("TJ_COMPILER_FINAL_TRACE")=="1":
+        printError("TJ retained stack root stores elided="+intToString(rootsElided))
+    return promoted
+
+fn irRetainedBorrowSummary(draft:IRModuleDraft)->int:
+    let offsets:map[string]int={}
+    let counts:map[string]int={}
+    let states:[]int=[]int{}
+    let reverse:[][]int=[][]int{}
+    let queue:[]int=[]int{}
+    for name in draft.directOrder:
+        offsets[name]=len(states)
+        counts[name]=len(draft.directPlans[name].borrow)
+        for fact in draft.directPlans[name].borrow:
+            var state=0
+            if fact.safe:
+                state=1
+            else:
+                push(queue,len(states))
+            push(states,state)
+            push(reverse,[]int{})
+    for name in draft.directOrder:
+        let facts=draft.directPlans[name].borrow
+        var p=0
+        while p<len(facts):
+            let caller=offsets[name]+p
+            if states[caller]==1:
+                for dep in facts[p].dependencies:
+                    if !mapHas(offsets,dep.target) || dep.parameter<0 || dep.parameter>=len(draft.directPlans[dep.target].borrow):
+                        if states[caller]==1:
+                            states[caller]=0
+                            push(queue,caller)
+                    else:
+                        push(reverse[offsets[dep.target]+dep.parameter],caller)
+            p+=1
+    var head=0
+    while head<len(queue):
+        for caller in reverse[queue[head]]:
+            if states[caller]==1:
+                states[caller]=0
+                push(queue,caller)
+        head+=1
+    var safe=0
+    for state in states:
+        safe+=state
+    if getEnv("TJ_COMPILER_FINAL_TRACE")=="1":
+        printError("TJ retained borrow summaries parameters="+intToString(len(states))+" noncapture="+intToString(safe))
+    if draft.options.escape && draft.options.stack && getEnv("TJ_COMPILER_RETAINED_STACK_BOXES")!="0":
+        var promoted=0
+        for name in draft.directOrder:
+            promoted+=irPromoteRetainedBoxes(draft.directPlans[name],offsets,states,counts)
+        if getEnv("TJ_COMPILER_FINAL_TRACE")=="1":
+            printError("TJ retained stack boxes promoted="+intToString(promoted))
+    return safe
+
+fn irFinalizeModuleRecords(draft:IRModuleDraft,output:string)->string:
+    compilerArenaPhase(5)
+    let profile=getEnv("TJ_COMPILER_FINAL_TRACE")=="1"
+    let started=monotonicMillis()
+    let fastSetting=getEnv("TJ_COMPILER_FAST_WRITER")
+    let fastText=fastSetting=="1" || (draft.compiler && fastSetting!="0")
+    if len(draft.chunks)!=2+len(draft.directOrder) || len(draft.directPlans)!=len(draft.directOrder):
+        return "ERROR: direct module record coverage mismatch"
+    if draft.retainedModule && draft.globals!="":
+        return "ERROR: retained module has unstructured global declarations"
+    let index=irEmptyFinalIndex()
+    var cursor=0
+    var ordinal=0
+    var retained=0
+    var retainedFunctions=0
+    if !draft.retainedModule || draft.chunks[0]!="" || draft.chunks[1]!="":
+        return "ERROR: retained backend required: nonretained module declarations"
+    irRetainedBorrowSummary(draft)
+    for name in draft.directOrder:
+        let plan=draft.directPlans[name]
+        if plan.chunk!=ordinal+2 || plan.headerSymbol=="":
+            return "ERROR: invalid direct module record"
+        if !plan.retain || draft.chunks[plan.chunk]!="" || !sirTargetVerify(plan):
+            return "ERROR: retained backend required: invalid or nonretained body "+name
+        let instructionCount=compilerPackedLen(plan.targetKinds)
+        if plan.retain:
+            if plan.headerSymbol!=name || len(plan.headerTypes)!=len(plan.headerNames):
+                return "ERROR: invalid retained function signature "+name
+            retained+=instructionCount
+            retainedFunctions+=1
+        let symbol=irFinalSymbol(index,name)
+        compilerPackedSet(index.definitions,symbol,len(index.functions)+1)
+        let first=compilerPackedLen(index.positions)
+        let base=len(index.blocks)
+        var b=0
+        while b<plan.blockCount:
+            if len(plan.blockNames)>0:
+                push(index.blocks,plan.blockNames[b])
+            else:
+                push(index.blocks,sirBlockLabel(b))
+            b+=1
+        let calls=plan.calls
+        let callCount=len(calls.targets)
+        if compilerPackedLen(calls.words)!=callCount*3:
+            return "ERROR: invalid packed call record coverage"
+        var ci=0
+        while ci<callCount:
+            let target=calls.targets[ci]
+            let position=compilerPackedGet(calls.words,ci*3)
+            let block=compilerPackedGet(calls.words,ci*3+1)
+            let checked=compilerPackedGet(calls.words,ci*3+2)
+            if position>=instructionCount || block>=plan.blockCount || checked>1:
+                return "ERROR: invalid packed call record"
+            let id=irFinalSymbol(index,target)
+            var pt=0
+            if draft.parallel && target.startswith("tj_"):
+                pt=id
+            irFinalAddCall(index,cursor+2+position,id,base+block,pt,draft.parallel,fastText,draft.compiler && fastText,checked!=0)
+            ci+=1
+        if !plan.retain:
+            for phi in plan.phis:
+                index.directPhis[cursor+2+phi.position]=phi
+        let stop=cursor+2+instructionCount
+        push(index.functions,IRFinalFunction{symbol:symbol,start:cursor,stop:stop,callStart:first,callStop:compilerPackedLen(index.positions),cleanup:plan.cleanup,resultLLVM:plan.resultLLVM,direct:true})
+        index.directFunctions+=1
+        index.directCalls+=callCount
+        cursor=stop+1
+        ordinal+=1
+    if profile:
+        printError("TJ retained target functions="+intToString(retainedFunctions)+" instructions="+intToString(retained))
+        printError("TJ finalization direct module records="+intToString(len(draft.directOrder))+" calls="+intToString(index.directCalls)+" text_imports=0 legacy_escape=0")
+        printError("TJ finalization index ms="+intToString(monotonicMillis()-started)+" calls="+intToString(index.directCalls)+" functions="+intToString(index.directFunctions)+" direct_functions="+intToString(index.directFunctions)+" direct_calls="+intToString(index.directCalls))
+    let effectsStarted=monotonicMillis()
+    irFinalEffects(index)
+    if profile:
+        printError("TJ finalization effects ms="+intToString(monotonicMillis()-effectsStarted))
+    compilerArenaPhase(6)
+    let renderStarted=monotonicMillis()
+    let out=["; TJ self-hosted LLVM IR","source_filename = \"tj\""]
+    irWriteRetainedDecls(out,index,draft.parallel,draft.compiler,fastText)
+    irWriteDeclRecords(out,irCoreDeclRecords())
+    let builtins:[][]string=[][]string{}
+    for record in builtinLLVMDeclarationRecords():
+        let name=record[0]
+        if name!="tj_compiler_ir_stream" && name!="tj_compiler_ir_format" && name!="tj_compiler_packed_append_row" && name!="tj_compiler_packed_copy" && name!="tj_compiler_packed_row_field" && name!="tj_compiler_packed_operand" || mapHas(index.symbols,name):
+            push(builtins,record)
+    irWriteDeclRecords(out,builtins)
+    if profile:
+        printError("TJ retained module declarations=structured headers="+intToString(retainedFunctions)+" globals=0")
+    # A reusable function-local line buffer bounds the number of live
+    # textual line objects; retain one string per rendered function instead.
+    let chunks:[]string=[]string{}
+    if output!="":
+        if !compilerIRStream(output,out,0) || !compilerIRStream(output,out,1):
+            return "ERROR: cannot begin IR stream"
+    else:
+        push(chunks,joinStrings(out,"\n"))
+    compilerArrayTruncate(out,0)
+    ordinal=0
+    let decode:[]string=[]string{}
+    let scratch:[]string=[]string{}
+    # Final indexing/effects are complete. Retire each entire plan, rather than
+    # allocating six empty buffers and retaining its other metadata until exit.
+    let retired=sirDirectPlan(false)
+    for name in draft.directOrder:
+        let plan=draft.directPlans[name]
+        let f=index.functions[ordinal]
+        irFinalTargetBody(plan,irRetainedHeaderText(plan),index,f,out,draft.parallel,draft.compiler,decode,scratch,output)
+        compilerArrayTruncate(decode,0)
+        compilerArrayTruncate(scratch,0)
+        if output!="":
+            if !compilerIRStream(output,out,1):
+                return "ERROR: cannot write IR stream"
+        else:
+            push(chunks,joinStrings(out,"\n"))
+        compilerArrayTruncate(out,0)
+        draft.directPlans[name]=retired
+        ordinal+=1
+    if output!="":
+        if !compilerIRStream(output,out,2):
+            return "ERROR: cannot commit IR stream"
+    else:
+        push(chunks,"")
+    if profile:
+        printError("TJ finalization indexed rendering ms="+intToString(monotonicMillis()-renderStarted))
+    var result=""
+    if output=="":
+        result=joinStrings(chunks,"\n")
+    compilerArenaPhase(7)
+    if getEnv("TJ_COMPILER_PHASE_TRACE")=="1":
+        printError("TJ compiler phase: IR finalization ms="+intToString(monotonicMillis()-started))
+    return result
+
+fn irRegisterStructuredInterfaces(ast:ASTStore,g:IRGen,registry:SIRRegistry):
+    for cl in g.classes:
+        if compilerPackedGet(ast.kinds,cl)!=kindInterface():
+            continue
+        let name=ast.texts[cl]
+        let oi=sirObjectIndex(registry,"object."+name)
+        if oi<0:
+            continue
+        let edges=compilerPackedGet(ast.children,cl)
+        var mi=0
+        while mi<astEdgeLen(ast,edges):
+            let m=astEdgeGet(ast,edges,mi)
+            let params:[]string=[]string{}
+            var pi=1
+            while pi<len(ast.parameters[m]):
+                push(params,sirSourceTypeID(ast,ast.parameters[m][pi].type,registry))
+                pi+=1
+            push(registry.objects[oi].methods,sirMakeMethod(registry,ast.texts[m],name+"_"+ast.texts[m],params,sirSourceTypeID(ast,compilerPackedGet(ast.typeRefs,m),registry)))
+            mi+=1
+        for concrete in g.classes:
+            if featureImplements(ast,g.classes,ast.texts[concrete],name):
+                let ci=sirObjectIndex(registry,"object."+ast.texts[concrete])
+                if ci>=0:
+                    push(registry.objects[ci].upcasts,"object."+name)
+
+# Dispatch uses typed runtime tests, verified narrowing, and rooted arguments.
+fn irRetainedInterface(ast:ASTStore,g:IRGen,contract:int,registry:SIRRegistry)->bool:
+    let name=ast.texts[contract]
+    let typ="object."+name
+    let edges=compilerPackedGet(ast.children,contract)
+    var mi=0
+    while mi<astEdgeLen(ast,edges):
+        let m=astEdgeGet(ast,edges,mi)
+        let sig=sirMethodSignature(registry,typ,ast.texts[m])
+        if sig.symbol=="" || !sirValueType(sirSignatureResult(sig.signature)):
+            return false
+        let params:[]string=[typ]
+        for t in sirSignatureParams(sig.signature):
+            push(params,t)
+        let f=sirNew(sig.symbol,params,sirSignatureResult(sig.signature),registry)
+        let types:[]string=[]string{}
+        let names:[]string=[]string{}
+        var pi=0
+        while pi<len(params):
+            if sirManagedType(params[pi]):
+                sirEmitCode(f,0,"void",sirOpRoot(),"",[pi])
+                push(types,"ptr")
+            else:
+                push(types,params[pi])
+            push(names,"%arg"+intToString(pi))
+            pi+=1
+        var b=0
+        for concrete in g.classes:
+            let cname=ast.texts[concrete]
+            if !featureImplements(ast,g.classes,cname,name):
+                continue
+            let ct="object."+cname
+            let target=sirMethodSignature(registry,ct,ast.texts[m])
+            if target.symbol=="" || sirSignatureResult(target.signature)!=sirSignatureResult(sig.signature):
+                return false
+            let literal=sirRead(f,b,"string",sirOpStringNew(),cname,[]int{})
+            let matched=sirRead(f,b,"box.i1",sirOpRuntimeCall(),"isType",[0,literal])
+            let cond=sirEmitCode(f,b,"i1",sirOpUnbox(),"",[matched])
+            let yes=sirAddBlock(f)
+            let no=sirAddBlock(f)
+            sirCond(f,b,cond,yes,no)
+            let obj=sirRead(f,yes,ct,sirOpTypeCast(),"",[0,literal])
+            let args:[]int=[obj]
+            pi=1
+            while pi<len(params):
+                push(args,pi)
+                pi+=1
+            let v=sirRead(f,yes,sirSignatureResult(sig.signature),sirOpMethodCall(),ast.texts[m],args)
+            f.blocks[yes].end=SIRTerminator{kind:"ret",value:v,targets:[]int{}}
+            b=no
+        let msg=sirRead(f,b,"string",sirOpStringNew(),"invalid receiver for interface "+name+"."+ast.texts[m],[]int{})
+        let err=sirRead(f,b,"unit",sirOpErrorRaise(),"",[msg])
+        f.blocks[b].end=SIRTerminator{kind:"raise",value:err,targets:[]int{}}
+        if !sirSplitExceptionEdges(f) || !sirVerifyFast(f).ok:
+            if getEnv("TJ_COMPILER_TYPED_COVERAGE")=="1":
+                printError("TJ interface verifier: "+sirVerifyFast(f).message)
+            return false
+        let plan=sirDirectPlan(true)
+        irRetainTarget(plan)
+        let failure=sirLowerDirect(sirPrepareEmission(f,getEnv("TJ_COMPILER_COLUMNAR_IR")=="1"),plan)
+        if failure!="":
+            return false
+        let symbol="tj_method_"+sig.symbol
+        irRetainedHeader(plan,symbol,types,names)
+        push(g.out,"")
+        irRegisterDirect(g,symbol,plan,len(g.out)-1)
+        mi+=1
+    return true
+
+# Executable module statements are lowered in one lexical scope, after main.
+fn irRetainedModuleEntry(ast:ASTStore,g:IRGen,registry:SIRRegistry,edges:int,name:string)->bool:
+    let f=sirNew(name,[]string{},"unit",registry)
+    let bindings=sirNewBindings()
+    var b=0
+    if irHasFunction(g,"__tj_local_global_boot"):
+        sirRead(f,b,"unit",sirOpCall(),"__tj_local_global_boot",[]int{})
+    if irHasFunction(g,"main"):
+        let si=sirRegistryFind(registry,"main")-1
+        if si<0 || sirSignatureResult(sirRegistryEntry(registry,si))!="unit" || sirVectorLen(sirRegistryEntry(registry,si).paramIDs)!=0:
+            return false
+        sirRead(f,b,"unit",sirOpCall(),"main",[]int{})
+    var i=0
+    while i<astEdgeLen(ast,edges) && b>=0:
+        let k=compilerPackedGet(ast.kinds,astEdgeGet(ast,edges,i))
+        if k!=kindFunction() && k!=kindStruct() && k!=kindImport() && k!=kindInterface() && k!=kindClass():
+            let tail=sirStatements(ast,f,bindings,edges,i,i+1,b,0,-1,-1)
+            if tail==-2:
+                return false
+            b=tail
+        i+=1
+    if b>=0:
+        let v=sirRead(f,b,"unit",sirOpNull(),"",[]int{})
+        f.blocks[b].end=SIRTerminator{kind:"ret",value:v,targets:[]int{}}
+    if !sirSplitExceptionEdges(f):
+        return false
+    let verified=sirVerifyFast(f)
+    if !verified.ok && !(verified.message=="unreachable block" && sirPruneUnreachable(f)):
+        return false
+    let plan=sirDirectPlan(true)
+    irRetainTarget(plan)
+    let failure=sirLowerDirect(sirPrepareEmission(f,getEnv("TJ_COMPILER_COLUMNAR_IR")=="1"),plan)
+    if failure!="":
+        return false
+    let symbol="tj_fn_"+name
+    irRetainedHeader(plan,symbol,[]string{},[]string{})
+    push(g.out,"")
+    irRegisterDirect(g,symbol,plan,len(g.out)-1)
+    return true

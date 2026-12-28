@@ -1,0 +1,14 @@
+fn sum(n: int) -> int:
+    var i: int = 0
+    var total: int = 0
+    while i + 1 <= n:
+        total += i
+        i += 1
+    return total
+fn retain(n: int) -> []int:
+    return [n, n + 1]
+fn main():
+    let a = retain(40)
+    let b = a
+    b[0] = 41
+    println(sum(1000), a[0], a[1])

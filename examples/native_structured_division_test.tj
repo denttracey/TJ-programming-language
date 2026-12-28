@@ -1,0 +1,83 @@
+# Integer division uses the same defined semantics in scalar and boxed native paths.
+fn quotient(a: int, b: int) -> int:
+    return a / b
+fn remainder(a: int, b: int) -> int:
+    return a % b
+fn compoundQuotient(a: int, b: int) -> int:
+    var v = a
+    v /= b
+    return v
+fn compoundRemainder(a: int, b: int) -> int:
+    var v = a
+    v %= b
+    return v
+fn compoundMultiply(a: int, b: int) -> int:
+    var v = a
+    v *= b
+    return v
+fn floatQuotient(a: float64, b: float64) -> float64:
+    return a / b
+fn boxedQuotient(a: int, b: int) -> int:
+    return a / b
+fn boxedRemainder(a: int, b: int) -> int:
+    return a % b
+fn main():
+    let min = -9223372036854775807 - 1
+    if quotient(-17, 5) != -3 || remainder(-17, 5) != -2:
+        throw "signed division changed"
+    if quotient(min, -1) != min || remainder(min, -1) != 0:
+        throw "division overflow changed"
+    if compoundQuotient(min, -1) != min || compoundRemainder(min, -1) != 0:
+        throw "compound overflow changed"
+    if boxedQuotient(min, -1) != min || boxedRemainder(min, -1) != 0:
+        throw "boxed division changed"
+    try:
+        println(quotient(17, 0))
+        throw "zero divisor did not throw"
+    catch err:
+        if toString(err) != "division by zero":
+            throw err
+    try:
+        println(remainder(17, 0))
+        throw "zero divisor did not throw"
+    catch err:
+        if toString(err) != "division by zero":
+            throw err
+    try:
+        println(compoundQuotient(17, 0))
+        throw "zero divisor did not throw"
+    catch err:
+        if toString(err) != "division by zero":
+            throw err
+    try:
+        println(compoundRemainder(17, 0))
+        throw "zero divisor did not throw"
+    catch err:
+        if toString(err) != "division by zero":
+            throw err
+    try:
+        println(boxedQuotient(17, 0))
+        throw "zero divisor did not throw"
+    catch err:
+        if toString(err) != "division by zero":
+            throw err
+    try:
+        println(boxedRemainder(17, 0))
+        throw "zero divisor did not throw"
+    catch err:
+        if toString(err) != "division by zero":
+            throw err
+    try:
+        println(17 / 0)
+        throw "constant zero divisor did not throw"
+    catch err:
+        if toString(err) != "division by zero":
+            throw err
+    if compoundMultiply(-7, 3) != -21:
+        throw "compound multiplication changed"
+    if floatQuotient(7.5, 2.5) != 3.0:
+        throw "float division changed"
+    let nan = floatQuotient(0.0, 0.0)
+    if nan == nan:
+        throw "float NaN changed"
+    println("Native division: PASS")

@@ -1,0 +1,47 @@
+import "lib/sqlite"
+import "lib/sqlite_wal"
+import "lib/redis"
+
+fn main():
+    let store=wal::create(arg(0))
+    let none=[]sqlite::Value{}
+    try:
+        let start=monotonicMillis()
+        let seed=wal::begin(store)
+        wal::execute(seed,"CREATE TABLE bench (id INTEGER PRIMARY KEY, value TEXT)",none)
+        var i=1
+        while i<=500:
+            wal::execute(seed,"INSERT INTO bench VALUES (?, 'aaaa')",[sqlite::integerValue(i)])
+            i+=1
+        wal::commitTransaction(store,seed)
+        println("sqlite_seed_ms="+toString(monotonicMillis()-start))
+        let updateStart=monotonicMillis()
+        let tx=wal::begin(store)
+        wal::execute(tx,"UPDATE bench SET value = 'bbbb' WHERE id = 250",none)
+        wal::prepare(store,sqlite::TreeState{tables:tx.session.tables,indexes:tx.indexes})
+        println("sqlite_update_wal_bytes="+toString(dbFileSize(store.log)))
+        wal::checkpoint(store)
+        println("sqlite_update_ms="+toString(monotonicMillis()-updateStart))
+        println("sqlite_database_bytes="+toString(dbFileSize(store.main)))
+        let queryStart=monotonicMillis()
+        let snap=store.state
+        i=0
+        while i<100:
+            let rows=wal::querySnapshot(snap,"SELECT id FROM bench WHERE id >= 490 ORDER BY id DESC LIMIT 5",none)
+            if len(rows)!=5:
+                throw "Benchmark query mismatch"
+            i+=1
+        println("sqlite_100_queries_ms="+toString(monotonicMillis()-queryStart))
+    finally:
+        wal::close(store)
+    let db=redis::new()
+    let key="bench".encode()
+    let set=["SET".encode(),key,"value".encode()]
+    let get=["GET".encode(),key]
+    let redisStart=monotonicMillis()
+    var j=0
+    while j<10000:
+        redis::execute(db,set)
+        redis::execute(db,get)
+        j+=1
+    println("redis_20000_commands_ms="+toString(monotonicMillis()-redisStart))

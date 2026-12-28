@@ -1,0 +1,536 @@
+# Strict, bounded HTTP/1.0 and HTTP/1.1 request framing, bounded framing and connection readers.
+import "lib/tcp"
+namespace http
+
+struct Header:
+    name: string
+    value: string
+
+struct Request:
+    method: string
+    path: string
+    query: string
+    version: string
+    headers: []http::Header
+    trailers: []http::Header
+    body: bytes
+    params: map[string]string
+    principal: string
+
+struct Head:
+    request: http::Request
+    length: int
+    chunked: bool
+
+struct Response:
+    status: int
+    contentType: string
+    body: bytes
+    headers: []http::Header
+
+struct ClientResponse:
+    status: int
+    body: bytes
+
+private fn token(text: string) -> bool:
+    let data = text.encode()
+    if len(data)==0:
+        return false
+    for c in data:
+        if !((c>=48 && c<=57) || (c>=65 && c<=90) || (c>=97 && c<=122)):
+            if c!=33 && c!=35 && c!=36 && c!=37 && c!=38 && c!=39 && c!=42 && c!=43 && c!=45 && c!=46 && c!=94 && c!=95 && c!=96 && c!=124 && c!=126:
+                return false
+    return true
+
+private fn ascii(data: bytes):
+    for c in data:
+        if (c<32 && c!=9 && c!=10 && c!=13) || c>126:
+            throw "invalid HTTP header byte"
+
+private fn contentLength(text: string) -> int:
+    let data = text.encode()
+    if len(data)==0:
+        throw "empty HTTP Content-Length"
+    var n = 0
+    for c in data:
+        if c<48 || c>57 || n>104857:
+            throw "invalid HTTP Content-Length"
+        n=n*10+c-48
+        if n>1048576:
+            throw "HTTP body too large"
+    return n
+
+private fn emptyParams() -> map[string]string:
+    let out: map[string]string = {}
+    return out
+
+fn parseHead(data: bytes) -> http::Head:
+    if len(data)>16384:
+        throw "HTTP headers too large"
+    http::ascii(data)
+    let lines = split(data.decode(),"\r\n")
+    if len(lines)<1 || len(lines)>65:
+        throw "invalid HTTP header count"
+    let parts = split(lines[0]," ")
+    if len(parts)!=3 || !http::token(parts[0]) || (parts[2]!="HTTP/1.0" && parts[2]!="HTTP/1.1"):
+        throw "invalid HTTP request line"
+    let target = parts[1]
+    if !target.startswith("/") || target.startswith("//") || target.find("#")>=0 || target.find("\\")>=0:
+        throw "invalid HTTP origin target"
+    for c in target.encode():
+        if c<=32 || c>126:
+            throw "invalid HTTP target"
+    var path = target
+    var query = ""
+    let q = target.find("?")
+    if q>=0:
+        path=substr(target,0,q)
+        query=substr(target,q+1,len(target)-q-1)
+    let headers: []http::Header = []http::Header{}
+    var length = 0
+    var host = false
+    var chunked = false
+    var hasLength = false
+    var i = 1
+    while i<len(lines):
+        let line = lines[i]
+        let colon = line.find(":")
+        if colon<1:
+            throw "invalid HTTP header line"
+        let rawName = substr(line,0,colon)
+        if !http::token(rawName):
+            throw "invalid HTTP header name"
+        let name = rawName.lower()
+        let rawValue = substr(line,colon+1,len(line)-colon-1)
+        for c in rawValue.encode():
+            if c<32 && c!=9:
+                throw "invalid HTTP header value"
+        let val = rawValue.strip()
+        for old in headers:
+            if old.name==name:
+                throw "duplicate HTTP header"
+        if name=="expect":
+            throw "unsupported HTTP framing"
+        if name=="transfer-encoding":
+            if val.lower()!="chunked" || parts[2]!="HTTP/1.1":
+                throw "unsupported HTTP transfer coding"
+            chunked=true
+        if name=="content-length":
+            hasLength=true
+            length=http::contentLength(val)
+        if name=="host":
+            if len(val)==0 || val.find(" ")>=0 || val.find("\t")>=0 || val.find(",")>=0:
+                throw "invalid HTTP Host"
+            host=true
+        push(headers,http::Header{name:name,value:val})
+        i+=1
+    if chunked && hasLength:
+        throw "conflicting HTTP framing"
+    for h in headers:
+        if h.name=="trailer":
+            if !chunked:
+                throw "Trailer requires chunked framing"
+            let seen: map[string]bool = {}
+            for item in split(h.value.lower(),","):
+                let name = item.strip()
+                if !http::trailerAllowed(name) || mapHas(seen,name):
+                    throw "invalid declared HTTP trailer"
+                seen[name]=true
+    if parts[2]=="HTTP/1.1" && !host:
+        throw "HTTP Host required"
+    return http::Head{request:http::Request{method:parts[0],path:path,query:query,version:parts[2],headers:headers,trailers:[]http::Header{},body:bytesFromHex(""),params:http::emptyParams(),principal:""},length:length,chunked:chunked}
+
+fn parse(data: bytes) -> http::Request:
+    let at = data.find("\r\n\r\n".encode())
+    if at<0 || at>16384:
+        throw "incomplete HTTP headers"
+    let head = http::parseHead(bytesSlice(data,0,at))
+    let start = at+4
+    if head.chunked:
+        let reader = http::Reader{pending:bytesSlice(data,start,len(data)-start),eof:true,scratch:bytearray()}
+        head.request.body=http::readChunks(tcp::Stream{fd:-1,tlsHandle:0},reader,0,head.request)
+        if len(reader.pending)!=0:
+            throw "HTTP trailing bytes"
+        return head.request
+    if len(data)-start!=head.length:
+        throw "HTTP body length mismatch"
+    head.request.body=bytesSlice(data,start,head.length)
+    return head.request
+
+# Pending bytes belong to exactly one connection and are retained across requests.
+struct Reader:
+    pending: bytes
+    eof: bool
+    scratch: bytearray
+
+fn reader() -> http::Reader:
+    return http::Reader{pending:bytesFromHex(""),eof:false,scratch:bytearray()}
+
+private fn fill(stream: tcp::Stream, reader: http::Reader, until: int) -> bool:
+    if reader.eof:
+        return false
+    let buffer = reader.scratch
+    buffer.clear()
+    let n = tcp::readInto(stream,buffer,4096,until)
+    if n<0:
+        reader.eof=true
+        return false
+    let incoming = buffer.freeze()
+    if len(reader.pending)==0:
+        reader.pending=incoming
+    else:
+        reader.pending=reader.pending.concat(incoming)
+    return true
+
+private fn take(reader: http::Reader, count: int) -> bytes:
+    if count==len(reader.pending):
+        let out = reader.pending
+        reader.pending=bytesFromHex("")
+        return out
+    let out = bytesSlice(reader.pending,0,count)
+    reader.pending=bytesSlice(reader.pending,count,len(reader.pending)-count)
+    return out
+
+private fn exact(stream: tcp::Stream, reader: http::Reader, count: int, until: int) -> bytes:
+    if len(reader.pending)>=count:
+        return http::take(reader,count)
+    let buffer = bytearray()
+    buffer.extend(http::take(reader,len(reader.pending)))
+    while len(buffer)<count:
+        if reader.eof:
+            throw "HTTP premature EOF"
+        var n = count-len(buffer)
+        if n>65536:
+            n=65536
+        if tcp::readInto(stream,buffer,n,until)<0:
+            reader.eof=true
+            throw "HTTP premature EOF"
+    return buffer.freeze()
+
+private fn line(stream: tcp::Stream, reader: http::Reader, until: int) -> bytes:
+    var at = reader.pending.find("\r\n".encode())
+    while at<0:
+        if len(reader.pending)>1024 || !http::fill(stream,reader,until):
+            throw "invalid HTTP chunk line"
+        at=reader.pending.find("\r\n".encode())
+    if at>1024:
+        throw "HTTP chunk line too long"
+    let out = http::take(reader,at)
+    http::take(reader,2)
+    return out
+
+private fn chunkSize(data: bytes) -> int:
+    if len(data)<1 || len(data)>8:
+        throw "invalid HTTP chunk size"
+    var n = 0
+    for c in data:
+        var digit = -1
+        if c>=48 && c<=57:
+            digit=c-48
+        elif c>=65 && c<=70:
+            digit=c-55
+        elif c>=97 && c<=102:
+            digit=c-87
+        if digit<0 || n>65536:
+            throw "invalid HTTP chunk size"
+        n=n*16+digit
+        if n>1048576:
+            throw "HTTP chunk too large"
+    return n
+
+# Strict chunk extension grammar: token names and token/quoted values.
+# No semantic interpretation of extensions; reject controls and invalid quoting.
+private fn chunkToken(c: int) -> bool:
+    return (c>=48 && c<=57) || (c>=65 && c<=90) || (c>=97 && c<=122) || c==33 || c==35 || c==36 || c==37 || c==38 || c==39 || c==42 || c==43 || c==45 || c==46 || c==94 || c==95 || c==96 || c==124 || c==126
+
+private fn chunkSpace(data: bytes, pos: int) -> int:
+    var i = pos
+    while i<len(data) && (data[i]==32 || data[i]==9):
+        i+=1
+    return i
+
+private fn chunkLine(data: bytes) -> int:
+    var end = 0
+    while end<len(data) && data[end]!=59 && data[end]!=32 && data[end]!=9:
+        end+=1
+    let size = http::chunkSize(bytesSlice(data,0,end))
+    var i = end
+    var count = 0
+    while i<len(data):
+        i=http::chunkSpace(data,i)
+        if i>=len(data) || data[i]!=59 || count>=32:
+            throw "invalid HTTP chunk extension"
+        i=http::chunkSpace(data,i+1)
+        let start = i
+        while i<len(data) && http::chunkToken(data[i]):
+            i+=1
+        if start==i:
+            throw "invalid HTTP chunk extension name"
+        let next = http::chunkSpace(data,i)
+        if next<len(data) && data[next]==61:
+            i=http::chunkSpace(data,next+1)
+            if i>=len(data):
+                throw "missing HTTP chunk extension value"
+            if data[i]==34:
+                i+=1
+                var closed = false
+                while i<len(data):
+                    let c = data[i]
+                    i+=1
+                    if c==34:
+                        closed=true
+                        break
+                    if c==92:
+                        if i>=len(data) || data[i]<32 || data[i]>126:
+                            throw "invalid HTTP chunk escape"
+                        i+=1
+                    elif c<32 || c>126:
+                        throw "invalid HTTP chunk quote"
+                if !closed:
+                    throw "unterminated HTTP chunk extension"
+            else:
+                let valueStart = i
+                while i<len(data) && http::chunkToken(data[i]):
+                    i+=1
+                if i==valueStart:
+                    throw "invalid HTTP chunk extension value"
+        count+=1
+    return size
+
+# Explicit allowlist of non-framing trailers. Keep separate from headers so
+# applications cannot accidentally override authentication or routing fields.
+private fn trailerAllowed(name: string) -> bool:
+    return http::token(name) && (name=="digest" || name=="content-digest" || name=="repr-digest" || name.startswith("x-checksum-"))
+
+private fn readTrailers(stream: tcp::Stream, reader: http::Reader, until: int, request: http::Request):
+    var total = 0
+    while true:
+        let line = http::line(stream,reader,until)
+        total+=len(line)+2
+        if total>8192 || len(request.trailers)>16:
+            throw "HTTP trailer limit"
+        if len(line)==0:
+            return
+        http::ascii(line)
+        let text = line.decode()
+        let colon = text.find(":")
+        if colon<1:
+            throw "invalid HTTP trailer"
+        let name = substr(text,0,colon).lower()
+        if !http::trailerAllowed(name):
+            throw "forbidden HTTP trailer"
+        # Require declaration in Trailer header, and no same-name initial field.
+        var declared = false
+        for item in split(http::header(request,"trailer").lower(),","):
+            if item.strip()==name:
+                declared=true
+        if !declared:
+            throw "undeclared HTTP trailer"
+        for h in request.headers:
+            if h.name==name:
+                throw "duplicate HTTP trailer"
+        for h in request.trailers:
+            if h.name==name:
+                throw "duplicate HTTP trailer"
+        let value = substr(text,colon+1,len(text)-colon-1).strip()
+        for c in value.encode():
+            if c<32 || c>126:
+                throw "invalid HTTP trailer value"
+        push(request.trailers,http::Header{name:name,value:value})
+
+fn trailer(request: http::Request, name: string) -> string:
+    for h in request.trailers:
+        if h.name==name.lower():
+            return h.value
+    return ""
+
+private fn readChunks(stream: tcp::Stream, reader: http::Reader, until: int, request: http::Request) -> bytes:
+    let out = bytearray()
+    var chunks = 0
+    while chunks<4096:
+        let n = http::chunkLine(http::line(stream,reader,until))
+        if n==0:
+            http::readTrailers(stream,reader,until,request)
+            return out.freeze()
+        if len(out)+n>1048576:
+            throw "HTTP body too large"
+        out.extend(http::exact(stream,reader,n,until))
+        if http::exact(stream,reader,2,until)!="\r\n".encode():
+            throw "invalid HTTP chunk terminator"
+        chunks+=1
+    throw "HTTP chunk count limit"
+
+fn readNext(stream: tcp::Stream, reader: http::Reader, timeoutMs: int) -> http::Request:
+    let until = tcp::deadline(timeoutMs)
+    var at = reader.pending.find("\r\n\r\n".encode())
+    while at<0:
+        if len(reader.pending)>=16388:
+            throw "HTTP headers too large"
+        if !http::fill(stream,reader,until):
+            throw "HTTP premature EOF"
+        at=reader.pending.find("\r\n\r\n".encode())
+    if at>16384:
+        throw "HTTP headers too large"
+    let head = http::parseHead(http::take(reader,at))
+    http::take(reader,4)
+    if head.chunked:
+        head.request.body=http::readChunks(stream,reader,until,head.request)
+    else:
+        head.request.body=http::exact(stream,reader,head.length,until)
+    return head.request
+
+fn readRequest(stream: tcp::Stream, timeoutMs: int) -> http::Request:
+    let reader = http::reader()
+    let req = http::readNext(stream,reader,timeoutMs)
+    if len(reader.pending)!=0:
+        throw "HTTP trailing bytes or pipelined request"
+    return req
+
+fn keepAlive(request: http::Request) -> bool:
+    var keep = request.version=="HTTP/1.1"
+    for option in split(http::header(request,"connection").lower(),","):
+        if option.strip()=="close":
+            return false
+        if option.strip()=="keep-alive":
+            keep=true
+    return keep
+
+fn header(request: http::Request, name: string) -> string:
+    let lower = name.lower()
+    for h in request.headers:
+        if h.name==lower:
+            return h.value
+    return ""
+
+fn response(status: int, contentType: string, body: bytes) -> http::Response:
+    return http::Response{status:status,contentType:contentType,body:body,headers:[]http::Header{}}
+
+fn text(status: int, body: string) -> http::Response:
+    return http::response(status,"text/plain; charset=utf-8",body.encode())
+
+private fn reason(status: int) -> string:
+    if status==200:
+        return "OK"
+    if status==201:
+        return "Created"
+    if status==204:
+        return "No Content"
+    if status==401:
+        return "Unauthorized"
+    if status==403:
+        return "Forbidden"
+    if status==426:
+        return "Upgrade Required"
+    if status==429:
+        return "Too Many Requests"
+    if status==503:
+        return "Service Unavailable"
+    if status==400:
+        return "Bad Request"
+    if status==404:
+        return "Not Found"
+    if status==405:
+        return "Method Not Allowed"
+    if status==408:
+        return "Request Timeout"
+    if status==413:
+        return "Payload Too Large"
+    if status==500:
+        return "Internal Server Error"
+    throw "unsupported HTTP response status"
+
+fn encodeConnection(response: http::Response, headOnly: bool, keep: bool) -> bytes:
+    if response.status==204 && len(response.body)!=0:
+        throw "HTTP 204 cannot have a body"
+    if len(response.body)>1048576 || len(response.contentType)==0 || len(response.contentType)>256:
+        throw "invalid HTTP response size"
+    for c in response.contentType.encode():
+        if c<32 || c>126:
+            throw "invalid HTTP response Content-Type"
+    var connection = "close"
+    if keep:
+        connection="keep-alive"
+    var headers = "HTTP/1.1 "+toString(response.status)+" "+http::reason(response.status)+"\r\nContent-Type: "+response.contentType+"\r\n"
+    if response.status!=204:
+        headers+="Content-Length: "+toString(len(response.body))+"\r\n"
+    headers+="Connection: "+connection+"\r\n"
+    if len(response.headers)>32:
+        throw "too many response headers"
+    for h in response.headers:
+        let name = h.name.lower()
+        if !http::token(h.name) || name=="content-length" || name=="transfer-encoding" || name=="connection" || name=="content-type":
+            throw "invalid response header"
+        for c in h.value.encode():
+            if c<32 || c>126:
+                throw "invalid response header value"
+        headers+=h.name+": "+h.value+"\r\n"
+        if len(headers)>16382:
+            throw "response header limit"
+    headers+="\r\n"
+    if headOnly:
+        return headers.encode()
+    return headers.encode().concat(response.body)
+
+fn encode(response: http::Response, headOnly: bool) -> bytes:
+    return http::encodeConnection(response,headOnly,false)
+
+fn setHeader(response: http::Response, name: string, value: string):
+    push(response.headers,http::Header{name:name,value:value})
+
+# Binary response body and native exception channel; no status|hex parsing.
+fn getWithAgent(url: string, agent: string) -> http::ClientResponse:
+    let raw = httpsGetRaw(url,agent)
+    return http::ClientResponse{status:asInt(raw[0]),body:asBytes(raw[1])}
+
+fn get(url: string) -> http::ClientResponse:
+    return http::getWithAgent(url,"")
+
+fn getResult(url: string) -> Result[http::ClientResponse,string]:
+    try:
+        return Result[http::ClientResponse,string].Ok(http::get(url))
+    catch error:
+        return Result[http::ClientResponse,string].Err(toString(error))
+
+# Read bytes already buffered by HTTP before using the underlying socket.
+fn readRaw(stream: tcp::Stream, reader: http::Reader, count: int, until: int) -> bytes:
+    if count<0 || count>1048576:
+        throw "invalid raw read size"
+    return http::exact(stream,reader,count,until)
+
+fn emptyRequest() -> http::Request:
+    return http::Request{method:"",path:"",query:"",version:"",headers:[]http::Header{},trailers:[]http::Header{},body:bytesFromHex(""),params:http::emptyParams(),principal:""}
+
+fn hasConnectionToken(request: http::Request, token: string) -> bool:
+    for item in split(http::header(request,"connection").lower(),","):
+        if item.strip()==token.lower():
+            return true
+    return false
+
+private fn chunkHex(n: int) -> string:
+    let digits = "0123456789abcdef"
+    if n==0:
+        return "0"
+    var value = n
+    var out = ""
+    while value>0:
+        out=substr(digits,value%16,1)+out
+        value=value/16
+    return out
+
+fn chunkedHead(contentType: string) -> bytes:
+    if len(contentType)==0 || len(contentType)>256:
+        throw "invalid chunked response type"
+    for c in contentType.encode():
+        if c<32 || c>126:
+            throw "invalid chunked response type"
+    return ("HTTP/1.1 200 OK\r\nContent-Type: "+contentType+"\r\nTransfer-Encoding: chunked\r\nCache-Control: no-cache\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n").encode()
+
+fn writeChunk(stream: tcp::Stream, data: bytes, until: int):
+    if len(data)<1 || len(data)>1048576:
+        throw "invalid HTTP response chunk"
+    tcp::sendAll(stream,(http::chunkHex(len(data))+"\r\n").encode(),until)
+    tcp::sendAll(stream,data,until)
+    tcp::sendAll(stream,"\r\n".encode(),until)
+
+fn finishChunks(stream: tcp::Stream, until: int):
+    tcp::sendAll(stream,"0\r\n\r\n".encode(),until)

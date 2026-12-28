@@ -1,0 +1,404 @@
+# RFC 1951. Decode stored, fixed and dynamic blocks. The encoder emits
+# fixed trees with bounded LZ77 match selection, or stored blocks if smaller.
+namespace deflate
+
+import "lib/binary"
+import "lib/archive_io"
+
+struct Tree:
+    count: []int
+    first: []int
+    start: []int
+    symbols: []int
+    maxWidth: int
+    prefix: []int
+    msb: bool
+
+fn tree(widths: []int, widthLimit: int) -> deflate::Tree:
+    return deflate::treeForOrder(widths, widthLimit, false)
+
+fn treeForOrder(widths: []int, widthLimit: int, msb: bool) -> deflate::Tree:
+    let counts = binary::zeros(widthLimit + 1)
+    var widest = 0
+    for width in widths:
+        if width < 0 || width > widthLimit:
+            throw "invalid Huffman width"
+        if width != 0:
+            counts[width] += 1
+            if width > widest:
+                widest = width
+    let first = binary::zeros(widthLimit + 1)
+    let start = binary::zeros(widthLimit + 1)
+    var space = 1
+    var i = 1
+    while i <= widest:
+        space = space * 2 - counts[i]
+        if space < 0:
+            throw "oversubscribed Huffman tree"
+        first[i] = (first[i - 1] + counts[i - 1]) * 2
+        start[i] = start[i - 1] + counts[i - 1]
+        i += 1
+    let symbols = []int{}
+    var width = 1
+    while width <= widest:
+        var sym = 0
+        while sym < len(widths):
+            if widths[sym] == width:
+                push(symbols, sym)
+            sym += 1
+        width += 1
+    # Map every eight-bit prefix for the short codes. Longer codes still use
+    # the same canonical table and slow path.
+    let prefix = binary::zeros(256)
+    let powers = binary::powers()
+    width = 1
+    while width <= widest && width <= 8:
+        var i = 0
+        while i < counts[width]:
+            let code = first[width] + i
+            let entry = symbols[start[width] + i] * 16 + width
+            var at = code * powers[8 - width]
+            var step = 1
+            if !msb:
+                at = deflate::reverseCode(code, width)
+                step = powers[width]
+            var j = 0
+            while j < powers[8 - width]:
+                prefix[at] = entry
+                at += step
+                j += 1
+            i += 1
+        width += 1
+    return deflate::Tree{count: counts, first: first, start: start, symbols: symbols, maxWidth: widest, prefix: prefix, msb: msb}
+
+fn symbol(input: binary::BitReader, tree: deflate::Tree) -> int:
+    if tree.msb == input.msb:
+        var extra = -1
+        if input.bits < 8 && input.pos < input.end:
+            if input.file:
+                extra = archiveio::octet(input.stream, input.pos)
+            else:
+                extra = input.source[input.pos]
+        var key = input.word
+        if tree.msb:
+            key *= input.powers[8 - input.bits]
+            if extra >= 0:
+                key += extra / input.powers[input.bits]
+        elif extra >= 0:
+            key = (key + extra * input.powers[input.bits]) % 256
+        let entry = tree.prefix[key]
+        let width = entry % 16
+        if width > 0 && (width <= input.bits || extra >= 0):
+            # Peeking across the byte boundary does not consume it. Keep
+            # pos at the next unread byte for gzip and bzip2 trailers.
+            if width <= input.bits:
+                input.bits -= width
+                if tree.msb:
+                    input.word %= input.powers[input.bits]
+                else:
+                    input.word /= input.powers[width]
+            else:
+                let consumed = width - input.bits
+                input.bits = 8 - consumed
+                input.pos += 1
+                if tree.msb:
+                    input.word = extra % input.powers[input.bits]
+                else:
+                    input.word = extra / input.powers[consumed]
+            return entry / 16
+    var code = 0
+    var width = 1
+    while width <= tree.maxWidth:
+        code = code * 2 + binary::readBits(input, 1)
+        let relative = code - tree.first[width]
+        if relative >= 0 && relative < tree.count[width]:
+            return tree.symbols[tree.start[width] + relative]
+        width += 1
+    throw "invalid Huffman code"
+    return 0
+
+struct Trees:
+    literal: deflate::Tree
+    distance: deflate::Tree
+
+private fn fixedTrees() -> deflate::Trees:
+    let literal = binary::zeros(288)
+    let distance = binary::zeros(32)
+    var i = 0
+    while i < 288:
+        if i < 144:
+            literal[i] = 8
+        elif i < 256:
+            literal[i] = 9
+        elif i < 280:
+            literal[i] = 7
+        else:
+            literal[i] = 8
+        if i < 32:
+            distance[i] = 5
+        i += 1
+    return deflate::Trees{literal: deflate::tree(literal, 15), distance: deflate::tree(distance, 15)}
+
+private fn dynamicTrees(input: binary::BitReader) -> deflate::Trees:
+    let nLiteral = 257 + binary::readBits(input, 5)
+    let nDistance = 1 + binary::readBits(input, 5)
+    let nCode = 4 + binary::readBits(input, 4)
+    if nLiteral > 286:
+        throw "invalid DEFLATE literal tree size"
+    let order = []int{16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15}
+    let codes = binary::zeros(19)
+    var i = 0
+    while i < nCode:
+        codes[order[i]] = binary::readBits(input, 3)
+        i += 1
+    let codeTree = deflate::tree(codes, 7)
+    let lengths = []int{}
+    while len(lengths) < nLiteral + nDistance:
+        let op = deflate::symbol(input, codeTree)
+        var width = op
+        var count = 1
+        if op == 16:
+            if len(lengths) == 0:
+                throw "DEFLATE repeat has no predecessor"
+            width = lengths[len(lengths) - 1]
+            count = 3 + binary::readBits(input, 2)
+        elif op == 17:
+            width = 0
+            count = 3 + binary::readBits(input, 3)
+        elif op == 18:
+            width = 0
+            count = 11 + binary::readBits(input, 7)
+        if count > nLiteral + nDistance - len(lengths):
+            throw "DEFLATE repeat exceeds tree sizes"
+        while count > 0:
+            push(lengths, width)
+            count -= 1
+    if lengths[256] == 0:
+        throw "DEFLATE tree has no end symbol"
+    let literals = []int{}
+    let distances = []int{}
+    i = 0
+    while i < len(lengths):
+        if i < nLiteral:
+            push(literals, lengths[i])
+        else:
+            push(distances, lengths[i])
+        i += 1
+    return deflate::Trees{literal: deflate::tree(literals, 15), distance: deflate::tree(distances, 15)}
+
+struct Matches:
+    length: []int
+    lengthBits: []int
+    distance: []int
+    distanceBits: []int
+
+private fn matches() -> deflate::Matches:
+    let length = []int{3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258}
+    let lengthBits = []int{0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0}
+    let distance = []int{1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577}
+    let distanceBits = []int{0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13}
+    return deflate::Matches{length: length, lengthBits: lengthBits, distance: distance, distanceBits: distanceBits}
+
+private struct Output:
+    window: bytearray
+    total: int
+    limit: int
+    crc: int
+    file: bool
+    destination: archiveio::Writer
+
+private fn flush(out: deflate::Output):
+    if out.file && len(out.window) >= 65536:
+        let data = out.window.freeze()
+        let written = len(data) - 32768
+        let chunk = data.slice(0, written)
+        out.crc = archiveCRC32(chunk, 0, written, out.crc)
+        archiveio::write(out.destination, chunk)
+        out.window = bytearray()
+        out.window.extend(data.slice(written, 32768))
+    
+private fn decodeBlock(input: binary::BitReader, out: deflate::Output, trees: deflate::Trees, table: deflate::Matches):
+    while true:
+        let sym = deflate::symbol(input, trees.literal)
+        if sym == 256:
+            return
+        if sym < 256:
+            if out.total == out.limit:
+                throw "DEFLATE output limit"
+            out.window.append(sym)
+            out.total += 1
+        else:
+            let lengthCode = sym - 257
+            if lengthCode >= len(table.length):
+                throw "invalid DEFLATE length symbol"
+            let n = table.length[lengthCode] + binary::readBits(input, table.lengthBits[lengthCode])
+            let dist = deflate::symbol(input, trees.distance)
+            if dist >= len(table.distance):
+                throw "invalid DEFLATE distance symbol"
+            let back = table.distance[dist] + binary::readBits(input, table.distanceBits[dist])
+            if back > len(out.window) || n > out.limit - out.total:
+                throw "DEFLATE match exceeds output bounds"
+            archiveCopyMatch(out.window, back, n)
+            out.total += n
+        if out.file:
+            deflate::flush(out)
+
+private fn inflate(input: binary::BitReader, out: deflate::Output):
+    let fixed = deflate::fixedTrees()
+    let table = deflate::matches()
+    var final = false
+    while !final:
+        final = binary::readBits(input, 1) == 1
+        let kind = binary::readBits(input, 2)
+        if kind == 0:
+            binary::align(input)
+            let n = binary::readBits(input, 16)
+            if binary::readBits(input, 16) != 65535 - n || n > input.end - input.pos || n > out.limit - out.total:
+                throw "invalid DEFLATE stored block size"
+            if input.file:
+                out.window.extend(archiveio::read(input.stream, input.pos, n))
+            else:
+                out.window.extend(input.source.slice(input.pos, n))
+            out.total += n
+            input.pos += n
+            deflate::flush(out)
+        elif kind == 1:
+            deflate::decodeBlock(input, out, fixed, table)
+        elif kind == 2:
+            deflate::decodeBlock(input, out, deflate::dynamicTrees(input), table)
+        else:
+            throw "reserved DEFLATE block type"
+
+struct Decoded:
+    data: bytes
+    next: int
+
+fn decodeAt(source: bytes, offset: int, end: int, limit: int) -> deflate::Decoded:
+    if limit < 0 || limit > 67108864:
+        throw "invalid DEFLATE output limit"
+    let input = binary::reader(source, offset, end, false)
+    let out = deflate::Output{window: bytearray(), total: 0, limit: limit, crc: 0, file: false, destination: archiveio::writer(-1, -1, -1)}
+    deflate::inflate(input, out)
+    return deflate::Decoded{data: out.window.freeze(), next: input.pos}
+
+struct StreamResult:
+    next: int
+    size: int
+    crc: int
+
+fn decodeFile(source: archiveio::Reader, offset: int, end: int, limit: int, destination: archiveio::Writer) -> deflate::StreamResult:
+    let input = binary::fileReader(source, offset, end, false)
+    let out = deflate::Output{window: bytearray(), total: 0, limit: limit, crc: 0, file: true, destination: destination}
+    deflate::inflate(input, out)
+    let data = out.window.freeze()
+    archiveio::write(destination, data)
+    return deflate::StreamResult{next: input.pos, size: out.total, crc: archiveCRC32(data, 0, len(data), out.crc)}
+
+fn decompress(data: bytes, limit: int) -> bytes:
+    let result = deflate::decodeAt(data, 0, len(data), limit)
+    if result.next != len(data):
+        throw "trailing DEFLATE bytes"
+    return result.data
+
+private fn reverseCode(code: int, width: int) -> int:
+    var reversed = 0
+    var value = code
+    var i = 0
+    while i < width:
+        reversed = reversed * 2 + value % 2
+        value /= 2
+        i += 1
+    return reversed
+
+private fn writeCode(output: binary::BitWriter, code: int, width: int):
+    binary::writeBits(output, deflate::reverseCode(code, width), width)
+
+private fn fixedSymbol(output: binary::BitWriter, sym: int):
+    if sym < 144:
+        deflate::writeCode(output, 48 + sym, 8)
+    elif sym < 256:
+        deflate::writeCode(output, 400 + sym - 144, 9)
+    elif sym < 280:
+        deflate::writeCode(output, sym - 256, 7)
+    else:
+        deflate::writeCode(output, 192 + sym - 280, 8)
+
+private fn matchCode(bases: []int, value: int) -> int:
+    var i = 0
+    while i + 1 < len(bases) && bases[i + 1] <= value:
+        i += 1
+    return i
+
+fn encodeBlock(output: binary::BitWriter, data: bytes, final: bool, effort: int):
+    var header = 2
+    if final:
+        header += 1
+    binary::writeBits(output, header, 3)
+    let table = deflate::matches()
+    var maxSlots = 8192
+    if effort <= 1:
+        maxSlots = 512
+    var slots = 16
+    while slots < maxSlots && slots < 2 * len(data):
+        slots *= 2
+    let recent = binary::zeros(slots)
+    var at = 0
+    while at < len(data):
+        var count = 0
+        var distance = 0
+        if at + 2 < len(data):
+            let hash = (data[at] * 251 + data[at + 1] * 31 + data[at + 2]) % len(recent)
+            let previous = recent[hash] - 1
+            recent[hash] = at + 1
+            distance = at - previous
+            if previous >= 0 && distance <= 32768:
+                var limit = len(data) - at
+                if limit > 258:
+                    limit = 258
+                count = archiveMatchLength(data, previous, at, limit)
+        if count < 3:
+            deflate::fixedSymbol(output, data[at])
+            at += 1
+        else:
+            let lengthCode = deflate::matchCode(table.length, count)
+            deflate::fixedSymbol(output, 257 + lengthCode)
+            binary::writeBits(output, count - table.length[lengthCode], table.lengthBits[lengthCode])
+            let distanceCode = deflate::matchCode(table.distance, distance)
+            deflate::writeCode(output, distanceCode, 5)
+            binary::writeBits(output, distance - table.distance[distanceCode], table.distanceBits[distanceCode])
+            at += count
+    deflate::fixedSymbol(output, 256)
+
+private fn encodeFixed(data: bytes) -> bytes:
+    let output = binary::writer(false)
+    deflate::encodeBlock(output, data, true, 2)
+    binary::finish(output)
+    return output.out.freeze()
+
+fn compress(data: bytes) -> bytes:
+    if len(data) > 16777216:
+        throw "DEFLATE input limit"
+    let fixed = deflate::encodeFixed(data)
+    let blocks = (len(data) + 65534) / 65535
+    if len(fixed) <= len(data) + 5 * blocks || len(data) == 0:
+        return fixed
+    return deflate::store(data)
+
+fn store(data: bytes) -> bytes:
+    let out = bytearray()
+    var at = 0
+    while at < len(data) || at == 0:
+        var count = len(data) - at
+        if count > 65535:
+            count = 65535
+        if at + count == len(data):
+            out.append(1)
+        else:
+            out.append(0)
+        binary::putLittle(out, count, 2)
+        binary::putLittle(out, 65535 - count, 2)
+        out.extend(data.slice(at, count))
+        at += count
+        if at == len(data):
+            break
+    return out.freeze()

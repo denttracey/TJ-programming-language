@@ -1,0 +1,39 @@
+# Explicit yields may migrate a started fiber. A logical mutex belongs to
+# the mutator, not a pthread. Keep live objects on the stack across yields.
+struct MigrationWork:
+    mutex: int
+    id: int
+
+fn migrating(work: MigrationWork) -> int:
+    let payload = []string{"migration", intToString(work.id)}
+    var i = 0
+    while i < 64:
+        mutexLock(work.mutex)
+        let scratch = []string{"held", intToString(i)}
+        taskYield()
+        if payload[0] != "migration" || payload[1] != intToString(work.id) || scratch[1] != intToString(i):
+            throw "migrated GC roots lost"
+        mutexUnlock(work.mutex)
+        taskYield()
+        i += 1
+    return work.id
+
+fn taskAt(items: []int, index: int) -> int:
+    return items[index]
+
+fn main():
+    let mutex = mutexCreate()
+    let tasks = []int{}
+    var i = 0
+    while i < 32:
+        push(tasks, spawn(migrating, MigrationWork{mutex: mutex, id: i}))
+        i += 1
+    var sum = 0
+    i = 0
+    while i < 32:
+        sum += join(taskAt(tasks, i))
+        i += 1
+    if sum != 496:
+        throw "migration checksum mismatch"
+    mutexDestroy(mutex)
+    println("Migrating tasks, mutex ownership and live roots: PASS checksum=496")

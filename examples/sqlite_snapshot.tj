@@ -1,0 +1,17 @@
+import "lib/sqlite"
+
+# Replaces the specified private file with a small SQLite database snapshot.
+fn main():
+    let path=arg(0)
+    if path=="":
+        throw "Pass a private output path"
+    let rows=[]sqlite::Row{}
+    push(rows,sqlite::Row{rowid:1,values:[sqlite::integerValue(1),sqlite::textValue("Ada")]})
+    push(rows,sqlite::Row{rowid:2,values:[sqlite::integerValue(2),sqlite::textValue("Grace")]})
+    let tables=[sqlite::SnapshotTable{name:"people",sql:"CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT)",rows:rows}]
+    let typed=[]sqlite::Row{}
+    push(typed,sqlite::Row{rowid:parseInt("-9223372036854775808"),values:[sqlite::nullValue(),sqlite::integerValue(parseInt("-9223372036854775808")),sqlite::blobValue(bytesFromHex("00ff")),sqlite::Value{kind:"real",integer:0,data:bytesFromHex("bff4000000000000")}]})
+    push(typed,sqlite::Row{rowid:parseInt("9223372036854775807"),values:[sqlite::textValue("é"),sqlite::integerValue(parseInt("9223372036854775807")),sqlite::blobValue(bytesFromHex("")),sqlite::nullValue()]})
+    push(tables,sqlite::SnapshotTable{name:"typed",sql:"CREATE TABLE typed (value BLOB, n INTEGER, raw BLOB, r REAL)",rows:typed})
+    sqlite::saveSnapshot(path,tables)
+    println("SQLite snapshot saved")

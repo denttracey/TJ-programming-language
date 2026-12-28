@@ -1,0 +1,201 @@
+# Bounded retained-geometry helpers implemented in TJ, independent of OS toolkit.
+import "lib/gui"
+import "lib/math"
+namespace geometry
+
+struct Point:
+    x: float64
+    y: float64
+
+struct Transform:
+    a: float64
+    b: float64
+    c: float64
+    d: float64
+    tx: float64
+    ty: float64
+
+struct Clip:
+    x: int
+    y: int
+    width: int
+    height: int
+
+struct Segment:
+    start: geometry::Point
+    end: geometry::Point
+
+fn point(x: float64,y: float64) -> geometry::Point:
+    return geometry::Point{x:x,y:y}
+
+fn identity() -> geometry::Transform:
+    return geometry::Transform{a:1.0,b:0.0,c:0.0,d:1.0,tx:0.0,ty:0.0}
+
+fn transform(t: geometry::Transform,p: geometry::Point) -> geometry::Point:
+    return geometry::point(t.a*p.x+t.c*p.y+t.tx,t.b*p.x+t.d*p.y+t.ty)
+
+# Compose first and then second, in that order.
+fn compose(first: geometry::Transform,second: geometry::Transform) -> geometry::Transform:
+    return geometry::Transform{a:second.a*first.a+second.c*first.b,b:second.b*first.a+second.d*first.b,c:second.a*first.c+second.c*first.d,d:second.b*first.c+second.d*first.d,tx:second.a*first.tx+second.c*first.ty+second.tx,ty:second.b*first.tx+second.d*first.ty+second.ty}
+
+fn translate(x: float64,y: float64) -> geometry::Transform:
+    return geometry::Transform{a:1.0,b:0.0,c:0.0,d:1.0,tx:x,ty:y}
+
+fn scaling(x: float64,y: float64) -> geometry::Transform:
+    return geometry::Transform{a:x,b:0.0,c:0.0,d:y,tx:0.0,ty:0.0}
+
+fn rotation(radians: float64) -> geometry::Transform:
+    let c=math::cos(radians)
+    let s=math::sin(radians)
+    return geometry::Transform{a:c,b:s,c:-s,d:c,tx:0.0,ty:0.0}
+
+private fn valid(p: geometry::Point) -> bool:
+    return math::isfinite(p.x) && math::isfinite(p.y) && math::fabs(p.x)<=1000000.0 && math::fabs(p.y)<=1000000.0
+
+private fn validClip(r: geometry::Clip) -> bool:
+    return r.x>=0 && r.y>=0 && r.width>0 && r.height>0 && r.x<=4096 && r.y<=4096 && r.width<=4096-r.x && r.height<=4096-r.y
+
+# Liang-Barsky line clipping. Finite bounded coordinates keep differences and
+# products in range. The closed rectangle includes its far edges.
+fn clipLine(r: geometry::Clip,p: geometry::Point,q: geometry::Point) -> Option[geometry::Segment]:
+    if !geometry::validClip(r) || !geometry::valid(p) || !geometry::valid(q):
+        throw "invalid GUI path geometry"
+    let dx=q.x-p.x
+    let dy=q.y-p.y
+    let slopes=[]float64{-dx,dx,-dy,dy}
+    let distances=[]float64{p.x-r.x,r.x+r.width-p.x,p.y-r.y,r.y+r.height-p.y}
+    var low=0.0
+    var high=1.0
+    var i=0
+    while i<4:
+        let edge=slopes[i]
+        let distance=distances[i]
+        if edge==0.0:
+            if distance<0.0:
+                return Option[geometry::Segment].None
+        else:
+            let ratio=distance/edge
+            if edge<0.0:
+                low=math::max(low,ratio)
+            else:
+                high=math::min(high,ratio)
+            if low>high:
+                return Option[geometry::Segment].None
+        i+=1
+    # Clamp rounding noise at the clip boundary before integer conversion.
+    return Option[geometry::Segment].Some(geometry::Segment{start:geometry::point(math::clamp(p.x+dx*low,r.x,r.x+r.width),math::clamp(p.y+dy*low,r.y,r.y+r.height)),end:geometry::point(math::clamp(p.x+dx*high,r.x,r.x+r.width),math::clamp(p.y+dy*high,r.y,r.y+r.height))})
+
+# Returns geometry first, so invalid transformed points never partially draw.
+# Backend capacity exhaustion can still leave a prefix of the path displayed.
+fn path(points: []geometry::Point,t: geometry::Transform,r: geometry::Clip,closed: bool) -> []geometry::Segment:
+    if len(points)<2 || len(points)>64 || !geometry::validClip(r):
+        throw "GUI path bounds"
+    let transformed=[]geometry::Point{}
+    for point in points:
+        let p=geometry::transform(t,point)
+        if !geometry::valid(p):
+            throw "GUI transformed point bounds"
+        push(transformed,p)
+    let segments=[]geometry::Segment{}
+    var count=len(points)-1
+    if closed:
+        count+=1
+    var i=0
+    while i<count:
+        match geometry::clipLine(r,transformed[i],transformed[(i+1)%len(points)]):
+            Option[geometry::Segment].Some(segment):
+                push(segments,segment)
+            None:
+                let clipped=true
+        i+=1
+    return segments
+
+fn stroke(canvas: gui::Canvas,segments: []geometry::Segment,rgb: int) -> bool:
+    if len(segments)>64 || rgb<0 || rgb>16777215:
+        return false
+    for s in segments:
+        if !geometry::valid(s.start) || !geometry::valid(s.end) || s.start.x<0.0 || s.start.x>4096.0 || s.start.y<0.0 || s.start.y>4096.0 || s.end.x<0.0 || s.end.x>4096.0 || s.end.y<0.0 || s.end.y>4096.0:
+            return false
+    for s in segments:
+        if !gui::line(canvas,math::round(s.start.x),math::round(s.start.y),math::round(s.end.x),math::round(s.end.y),rgb):
+            return false
+    return true
+
+# Bounded fixed tessellation of a cubic Bezier, not a full vector renderer.
+fn cubic(p0: geometry::Point,p1: geometry::Point,p2: geometry::Point,p3: geometry::Point,steps: int) -> []geometry::Point:
+    if steps<1 || steps>63 || !geometry::valid(p0) || !geometry::valid(p1) || !geometry::valid(p2) || !geometry::valid(p3):
+        throw "GUI cubic bounds"
+    let result=[]geometry::Point{}
+    var i=0
+    while i<=steps:
+        let t=i*1.0/steps
+        let u=1.0-t
+        push(result,geometry::point(u*u*u*p0.x+3.0*u*u*t*p1.x+3.0*u*t*t*p2.x+t*t*t*p3.x,u*u*u*p0.y+3.0*u*u*t*p1.y+3.0*u*t*t*p2.y+t*t*t*p3.y))
+        i+=1
+    return result
+
+# Exact integer layout allocation. Distribute extra width by cumulative
+# weight, avoiding gaps from independent rounding. No minimum violation.
+fn rowWidths(total: int,gap: int,minimums: []int,weights: []int) -> []int:
+    if total<12 || total>4096 || gap<0 || gap>4096 || len(minimums)<1 || len(minimums)>128 || len(minimums)!=len(weights):
+        throw "GUI responsive row bounds"
+    var room=total-gap*(len(minimums)-1)
+    var weight=0
+    var i=0
+    while i<len(minimums):
+        if minimums[i]<12 || minimums[i]>4096 || weights[i]<1 || weights[i]>1000:
+            throw "GUI responsive row constraints"
+        room-=minimums[i]
+        weight+=weights[i]
+        i+=1
+    if room<0:
+        return []int{}
+    let result=[]int{}
+    var assigned=0
+    var prefix=0
+    i=0
+    while i<len(minimums):
+        prefix+=weights[i]
+        let extra=room*prefix/weight
+        push(result,minimums[i]+extra-assigned)
+        assigned=extra
+        i+=1
+    return result
+
+struct ResponsiveRow:
+    window: gui::Window
+    widgets: []gui::Widget
+    minimums: []int
+    weights: []int
+    margin: int
+    y: int
+    height: int
+    gap: int
+    lastWidth: int
+
+fn responsiveRow(window: gui::Window,widgets: []gui::Widget,minimums: []int,weights: []int,margin: int,y: int,height: int,gap: int) -> geometry::ResponsiveRow:
+    if len(widgets)!=len(minimums) || margin<0 || margin>2048 || y<0 || y>4096 || height<12 || height>4096:
+        throw "GUI responsive row bounds"
+    geometry::rowWidths(4096,gap,minimums,weights)
+    return geometry::ResponsiveRow{window:window,widgets:widgets,minimums:minimums,weights:weights,margin:margin,y:y,height:height,gap:gap,lastWidth:-1}
+
+# Call from the application's event loop. On undersize, leave the previous
+# valid geometry unchanged and return false instead of violating constraints.
+fn refresh(row: geometry::ResponsiveRow) -> bool:
+    let width,height=gui::windowSize(row.window)
+    if row.lastWidth==width:
+        return true
+    if width-2*row.margin<12 || width>4096:
+        return false
+    let sizes=geometry::rowWidths(width-2*row.margin,row.gap,row.minimums,row.weights)
+    if len(sizes)==0:
+        return false
+    var x=row.margin
+    var i=0
+    while i<len(sizes):
+        if !gui::place(row.widgets[i],x,row.y,sizes[i],row.height):
+            return false
+        x+=sizes[i]+row.gap
+        i+=1
+    row.lastWidth=width
+    return true

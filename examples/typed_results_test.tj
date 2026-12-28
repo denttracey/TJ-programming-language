@@ -1,0 +1,76 @@
+import "lib/torrent"
+
+enum Outcome:
+    Good(values: []int)
+    Bad(message: string)
+    Empty
+
+fn classify(value: Outcome) -> int:
+    match value:
+        Outcome.Good(values):
+            var sum = 0
+            for number in values:
+                sum += number
+            return sum
+        Bad(message):
+            return len(message)
+        Empty:
+            return 0
+
+fn fail():
+    try:
+        throw Outcome.Bad("failure")
+    finally:
+        println("cleanup")
+
+fn arithmetic(a: int, b: int) -> int:
+    return a + b
+
+fn checkParse(text: string):
+    try:
+        parseInt(text)
+        println("UNREACHABLE")
+        exit(1)
+    catch err: string:
+        println("parse rejected")
+
+fn badTorrent(data: bytes):
+    match torrentFromBytes(data):
+        Result[Torrent, TorrentError].Ok(torrent):
+            println("UNREACHABLE torrent")
+            exit(1)
+        Err(error):
+            println(torrentDescribeError(error))
+
+fn main():
+    println(classify(Outcome.Good([]int{2, 3, 4})))
+    println(classify(Outcome.Empty))
+    try:
+        fail()
+        exit(2)
+    catch err: Outcome:
+        println(classify(err))
+    let boxed: any = Outcome.Good([]int{40, 2})
+    match asType(boxed, "Outcome"):
+        Outcome.Good(values):
+            println(values[0] + values[1])
+        Bad(message):
+            exit(3)
+        Empty:
+            exit(4)
+    let max = parseInt("9223372036854775807")
+    let min = parseInt("-9223372036854775808")
+    println(max)
+    println(min)
+    println(arithmetic(max, 1))
+    println(min - 1)
+    println(max > max - 1)
+    checkParse("9223372036854775808")
+    checkParse("-9223372036854775809")
+    checkParse("x")
+    checkParse("1\0")
+    checkParse(" 1")
+    badTorrent("d4:infod6:lengthi9223372036854775808e4:name1:x12:piece lengthi1e6:pieces20:abcdefghijklmnopqrstee".encode())
+    badTorrent("d4:infod6:length1:14:name1:x12:piece lengthi1e6:pieces20:abcdefghijklmnopqrstee".encode())
+    badTorrent("d4:infod5:filesld6:lengthi9223372036854775807e4:pathl1:aeed6:lengthi1e4:pathl1:beee4:name1:x12:piece lengthi1e6:pieces20:abcdefghijklmnopqrstee".encode())
+    println("typed results: PASS")

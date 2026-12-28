@@ -1,0 +1,51 @@
+fn number(text: string) -> Result[int, string]:
+    try:
+        return Result[int, string].Ok(toInt(text))
+    catch err:
+        return Result[int, string].Err("bad number")
+
+fn readCounter(values: map[string]any, key: string) -> int:
+    return mapInt(values, key) + 1
+
+fn main():
+    let optional: int? = Option[int].Some(42)
+    match optional:
+        Option[int].Some(n):
+            println(n)
+        None:
+            println("unexpected absent")
+    let absent: string? = Option[string].None
+    match absent:
+        Option[string].Some(s):
+            println(s)
+        None:
+            println("absent")
+    let nested: Result[int, string]? = Option[Result[int, string]].Some(number("123"))
+    match nested:
+        Option[Result[int, string]].Some(result):
+            match result:
+                Result[int, string].Ok(n):
+                    println(n)
+                Err(e):
+                    println(e)
+        None:
+            println("unexpected absent")
+    match number("9223372036854775808"):
+        Result[int, string].Ok(n):
+            println(n)
+        Err(e):
+            println(e)
+    let values: map[string]any = {"good": 7, "decimal": "-2", "bad": "oops", "over": "9223372036854775808", "float": 1.5, "bool": true}
+    println(readCounter(values, "good"))
+    println(readCounter(values, "decimal"))
+    for key in []string{"bad", "over", "float", "bool", "missing"}:
+        try:
+            var n: int = 9
+            n += readCounter(values, key)
+            println("unexpected", n)
+        catch err:
+            println("conversion rejected")
+        finally:
+            println("cleanup")
+    println(mapGet(values, "missing", 5))
+    println("generic results: PASS")

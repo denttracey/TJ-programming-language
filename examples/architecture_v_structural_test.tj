@@ -1,0 +1,62 @@
+struct Cell[T]:
+    value:T
+struct Pair[A,B]:
+    first:A
+    second:B
+fn identity[T](v:T)->T:
+    return v
+fn wrap[T](T:T)->Cell[T]:
+    return Cell[T]{value:identity[T](T)}
+fn flip[A,B](a:A,b:B)->Pair[B,A]:
+    return Pair[B,A]{first:b,second:a}
+enum State:
+    Done(value:int)
+    Pending
+fn status[T](v:T,s:State)->T:
+    match s:
+        Done(n):
+            if n==42:
+                return v
+        Pending:
+            println("pending")
+    return v
+fn guarded[T](v:T)->T:
+    try:
+        throw "x"
+    catch e:
+        return v
+    return v
+struct Container[T]:
+    cell:Cell[T]
+enum Choice[T]:
+    Good(value:T)
+    Empty
+fn choose[T](c:Choice[T],fallback:T)->T:
+    match c:
+        Choice[T].Good(v):
+            return v
+        Choice[T].Empty:
+            return fallback
+    return fallback
+fn shadow(n:int)->int:
+    var v:int=n
+    if n>0:
+        let v:int=n+2
+        if v>2:
+            return v
+    return v
+fn empty()->[]int:
+    return []int{}
+fn main():
+    let c=wrap[int](42)
+    let p=flip[int,string](7,"ok")
+    let holder=Container[int]{cell:c}
+    println(holder.cell.value,p.first,p.second,status[string]("yes",State.Done(42)),guarded[int](9))
+    println(choose[int](Choice[int].Good(12),0),choose[string](Choice[string].Empty(),"fallback"))
+    let opt=identity[Option[int]](Option[int].Some(5))
+    match opt:
+        Some(v):
+            println(v)
+        None:
+            println(0)
+    println(shadow(40),shadow(-1),len(empty()))

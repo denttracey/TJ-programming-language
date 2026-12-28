@@ -1,0 +1,4 @@
+fn main():
+    let names = []string{"Ada", "Grace", "Linus"}
+    for name in names:
+        println(name.upper())

@@ -1,0 +1,55 @@
+import "lib/web"
+import "lib/http"
+import "lib/tcp"
+struct Work:
+    listener: tcp::Listener
+    router: web::Router
+    stop: int
+fn handler(request: http::Request) -> http::Response:
+    return http::text(200,"ready")
+fn server(work: Work) -> int:
+    try:
+        web::serveUntil(work.listener,work.router,work.stop,2,1000,1)
+        return 1
+    catch err:
+        if taskCancelled():
+            return 2
+        throw err
+fn main():
+    let routes = web::router()
+    web::add(routes,"GET","/",fnref[http::Request,http::Response](handler))
+    let listener = tcp::listenLocal(0)
+    let stop = atomicInt(0)
+    try:
+        let task = spawn(server,Work{listener:listener,router:routes,stop:stop})
+        let stream = tcp::connect("127.0.0.1",listener.port,1000)
+        try:
+            tcp::sendAll(stream,"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".encode(),tcp::deadline(1000))
+            let buf = bytearray()
+            while tcp::readInto(stream,buf,4096,tcp::deadline(1000))>=0:
+                taskYield()
+            if !buf.freeze().endswith("ready".encode()):
+                throw "server response missing"
+        finally:
+            tcp::close(stream)
+        atomicStore(stop,1)
+        if join(task)!=1:
+            throw "server drain failed"
+        atomicStore(stop,0)
+        let other = spawn(server,Work{listener:listener,router:routes,stop:stop})
+        let stalled = tcp::connect("127.0.0.1",listener.port,1000)
+        try:
+            tcp::sendAll(stalled,"GET / HTTP/1.1\r\nHost:".encode(),tcp::deadline(1000))
+            let until = monotonicMillis()+100
+            while monotonicMillis()<until:
+                taskYield()
+            if !taskCancel(other) || join(other)!=2:
+                throw "server cancellation failed"
+            if tcp::readInto(stalled,bytearray(),4096,tcp::deadline(1000))>=0:
+                throw "cancelled client not closed"
+        finally:
+            tcp::close(stalled)
+    finally:
+        tcp::closeListener(listener)
+        atomicDestroy(stop)
+    println("server lifecycle PASS")

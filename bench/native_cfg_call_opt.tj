@@ -1,0 +1,26 @@
+fn choose(n: int, flag: bool) -> int:
+    if flag:
+        return n * 3
+    else:
+        return n + 7
+
+fn chooseIndex(flag: bool) -> int:
+    if flag:
+        return 0
+    else:
+        return 1
+
+fn privateCFGArray(n: int) -> int:
+    let a = []int{n, n + 1}
+    return a[chooseIndex(true)]
+
+fn probe(n: int, flag: bool) -> int:
+    return choose(n, true) + choose(n + 1, true) + choose(n, false) + choose(n, flag) + privateCFGArray(n)
+
+fn main():
+    var checksum = 0
+    var i = 0
+    while i < 100000:
+        checksum += probe(i % 251, i % 2 == 0)
+        i += 1
+    println(checksum)

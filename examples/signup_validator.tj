@@ -1,0 +1,187 @@
+# Signup validator translated from signup (1).py.
+# It preserves the original ten email checks, five-digit student ID check,
+# nonblank-name check, retry loop, and username suggestion.
+
+fn trim(value: string) -> string:
+    var start = 0
+    var finish = len(value)
+    while start < finish && isSpace(charAt(value, start)):
+        start += 1
+    while finish > start && isSpace(charAt(value, finish - 1)):
+        finish -= 1
+    return substr(value, start, finish - start)
+
+fn countChar(value: string, target: string) -> int:
+    var total = 0
+    var i = 0
+    while i < len(value):
+        if charAt(value, i) == target:
+            total += 1
+        i += 1
+    return total
+
+fn indexOf(value: string, target: string) -> int:
+    var i = 0
+    while i < len(value):
+        if charAt(value, i) == target:
+            return i
+        i += 1
+    return -1
+
+fn hasText(value: string, target: string) -> bool:
+    return indexOf(value, target) >= 0
+
+fn validLocalCharacters(value: string) -> bool:
+    if value == "":
+        return false
+    var i = 0
+    while i < len(value):
+        let c = charAt(value, i)
+        if !isLetter(c) && !isDigit(c) && c != "." && c != "_" && c != "-":
+            return false
+        i += 1
+    return true
+
+fn validDomainCharacters(value: string) -> bool:
+    if value == "":
+        return false
+    var i = 0
+    while i < len(value):
+        let c = charAt(value, i)
+        if !isLetter(c) && !isDigit(c) && c != "." && c != "-":
+            return false
+        i += 1
+    return true
+
+fn emailValidation(email: string, emailConfirm: string) -> []int:
+    var test1 = 0
+    if countChar(email, "@") == 1:
+        if charAt(email, 0) != "@" && charAt(email, len(email) - 1) != "@":
+            test1 = 1
+
+    var test2 = 1
+    if email == "" || hasText(email, " "):
+        test2 = 0
+
+    var test3 = 1
+    if email == "" || hasText(email, ".."):
+        test3 = 0
+
+    var domain = ""
+    var local = ""
+    if test1 == 1:
+        let atPosition = indexOf(email, "@")
+        domain = substr(email, atPosition, len(email) - atPosition)
+        local = substr(email, 0, atPosition)
+
+    var test4 = 0
+    if test1 == 1 && test3 == 1 && hasText(domain, "."):
+        test4 = 1
+
+    var test5 = 0
+    if test4 == 1:
+        let domainName = substr(domain, 1, len(domain) - 1)
+        if charAt(domainName, 0) != "." && charAt(domainName, len(domainName) - 1) != ".":
+            test5 = 1
+
+    var test6 = 0
+    if test1 == 1 && test3 == 1 && validLocalCharacters(local):
+        test6 = 1
+
+    var test7 = 0
+    if test1 == 1 && test3 == 1:
+        let domainName = substr(domain, 1, len(domain) - 1)
+        if validDomainCharacters(domainName):
+            test7 = 1
+
+    var test8 = 1
+    if test1 == 1:
+        if domain == "@test.com" || domain == "@fake.com" || domain == "@example.com":
+            test8 = 0
+
+    var test9 = 0
+    if test4 == 1:
+        let domainName = substr(domain, 1, len(domain) - 1)
+        let dotPosition = indexOf(domainName, ".")
+        let topLevel = substr(domainName, dotPosition + 1, len(domainName) - dotPosition - 1)
+        if len(topLevel) >= 2 && len(topLevel) <= 6:
+            test9 = 1
+
+    var test10 = 0
+    if toLower(email) == toLower(emailConfirm):
+        test10 = 1
+
+    return [test1, test2, test3, test4, test5, test6, test7, test8, test9, test10]
+
+fn studentValidation(studentId: string) -> int:
+    if len(studentId) != 5:
+        return 0
+    var i = 0
+    while i < len(studentId):
+        if !isDigit(charAt(studentId, i)):
+            return 0
+        i += 1
+    return 1
+
+fn nameValidation(firstName: string, lastName: string) -> int:
+    if firstName == "" || lastName == "":
+        return 0
+    return 1
+
+fn printResult(label: string, passed: int):
+    if passed == 1:
+        println(label + "PASS")
+    else:
+        println(label + "FAIL")
+
+fn validator() -> bool:
+    let firstName = trim(input("Enter your first name: "))
+    let lastName = trim(input("Enter your last name: "))
+    let email = trim(input("Enter your email: "))
+    let emailConfirm = trim(input("Reenter your email: "))
+    let studentId = trim(input("Enter your student id number: "))
+
+    let nameTest = nameValidation(firstName, lastName)
+    let studentTest = studentValidation(studentId)
+    let checks = emailValidation(email, emailConfirm)
+
+    println("")
+    println("Account Signup Validation Report")
+    println("")
+    printResult("Name provided: ", nameTest)
+    printResult("Email contains exactly one @: ", checks[0])
+    printResult("Email has no spaces: ", checks[1])
+    printResult("Email has no consecutive dots: ", checks[2])
+    printResult("Domain contains a dot: ", checks[3])
+    printResult("Domain does not start or end with dot: ", checks[4])
+    printResult("Local part has valid characters: ", checks[5])
+    printResult("Domain part has valid characters: ", checks[6])
+    printResult("Domain is not banned: ", checks[7])
+    printResult("Top-level domain length is 2-6 characters: ", checks[8])
+    printResult("Confirm email matches: ", checks[9])
+    printResult("Student ID is exactly 5 digits: ", studentTest)
+
+    var allPassed = nameTest == 1 && studentTest == 1
+    var i = 0
+    while i < len(checks):
+        if checks[i] != 1:
+            allPassed = false
+        i += 1
+
+    if allPassed:
+        println("")
+        println("Account created successfully!")
+        println("")
+        let firstLower = toLower(firstName)
+        let lastLower = toLower(lastName)
+        println("User name suggestion: " + substr(firstLower, 0, 1) + lastLower + substr(studentId, 3, 2))
+        return true
+
+    println("")
+    println("Signup failed. Please try again.")
+    return false
+
+fn main():
+    var created = false
+    while !created:
+        created = validator()

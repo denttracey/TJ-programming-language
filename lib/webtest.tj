@@ -1,0 +1,12 @@
+# In-process dispatch test helpers. No network, no external runtime.
+import "lib/http"
+import "lib/web"
+namespace webtest
+
+fn dispatch(router: web::Router, raw: bytes) -> http::Response:
+    return web::dispatch(router,http::parse(raw))
+
+fn expect(router: web::Router, raw: bytes, status: int, body: bytes):
+    let response = webtest::dispatch(router,raw)
+    if response.status!=status || response.body!=body:
+        throw "web test response mismatch"

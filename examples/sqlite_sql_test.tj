@@ -1,0 +1,61 @@
+import "lib/sqlite"
+import "lib/sqlite_wal"
+
+fn output(rows:[]sqlite::Row):
+    for row in rows:
+        var text="row"
+        for value in row.values:
+            text+="|"+value.kind+":"
+            if value.kind=="integer":
+                text+=toString(value.integer)
+            else:
+                text+=value.data.hex()
+        println(text)
+
+fn main():
+    let mode=arg(0)
+    let path=arg(1)
+    let params=[]sqlite::Value{}
+    if mode=="file":
+        output(sqlite::query(sqlite::open(path),arg(2),params))
+        return
+    if mode=="create":
+        wal::createShared(path)
+    let tx=wal::beginShared(path)
+    var i=2
+    while i<len(args()):
+        let sql=arg(i)
+        if sql.startswith("@query "):
+            let raw=sql.encode()
+            output(wal::query(tx.tx,bytesSlice(raw,7,len(raw)-7).decode(),params))
+        elif sql.startswith("@query-bind "):
+            let raw=sql.encode()
+            output(wal::query(tx.tx,bytesSlice(raw,12,len(raw)-12).decode(),[sqlite::integerValue(1),sqlite::integerValue(3)]))
+        elif sql=="@commit-reject":
+            var rejected=false
+            try:
+                wal::commitShared(tx)
+            catch err:string:
+                if err.find("FOREIGN KEY")<0:
+                    throw err
+                rejected=true
+            if !rejected:
+                throw "Invalid commit unexpectedly succeeded"
+            println("rejected commit")
+        elif sql.startswith("@reject "):
+            let raw=sql.encode()
+            var rejected=false
+            try:
+                wal::execute(tx.tx,bytesSlice(raw,8,len(raw)-8).decode(),params)
+            catch err:
+                rejected=true
+            if !rejected:
+                throw "Invalid SQL unexpectedly succeeded"
+            println("rejected")
+        elif sql.startswith("@bind "):
+            let raw=sql.encode()
+            wal::execute(tx.tx,bytesSlice(raw,6,len(raw)-6).decode(),[sqlite::integerValue(25),sqlite::textValue("bound")])
+        else:
+            wal::execute(tx.tx,sql,params)
+        i+=1
+    wal::commitShared(tx)

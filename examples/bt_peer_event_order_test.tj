@@ -1,0 +1,35 @@
+import "lib/bt_async"
+import "lib/bt_download"
+
+fn main():
+    let port = toInt(arg(0))
+    let infoHash = "0123456789012345678901234567890123456789"
+    let peerId = "2d544a303030312d313233343536373839303132"
+    let connected = btPeerConnect("127.0.0.1", port, infoHash, peerId)
+    if connected.ok != true:
+        println("peer event ordering connect: FAIL")
+        exit(1)
+    var peer = btPeerSessionCreate(connected)
+    if !btPeerSendInterested(peer):
+        println("peer event ordering interested: FAIL")
+        btPeerSessionClose(peer)
+        exit(1)
+    peer.amInterested = true
+    let blockHex = "61626364"
+    let torrent = torrentFromLayout("fixture", 4, 4, bytes.fromhex(sha1Hex(blockHex)), []TorrentFile{}, bytes.fromhex("0000000000000000000000000000000000000000"))
+    var engine = btDownloadCreate(torrent, "/tmp/tj-peer-event-order.bin")
+    peer = btPeerSessionStep(peer, 2000)
+    var drained = 0
+    while drained < 16:
+        peer = btPeerEventQueuePop(peer)
+        if peer.queueReady != true:
+            break
+        if peer.connected == true && peer.choked == false:
+            engine = btDownloadSchedulePeer(engine, peer, 0, 1)
+        drained += 1
+    if engine.requestsSent != 1 || peer.choked != true:
+        println("peer event ordering scheduling: FAIL sent=" + toString(engine.requestsSent) + " choked=" + toString(peer.choked))
+        btPeerSessionClose(peer)
+        exit(1)
+    btPeerSessionClose(peer)
+    println("BitTorrent ordered unchoke scheduling: PASS")

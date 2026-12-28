@@ -1,0 +1,7 @@
+import "lib/bittorrent"
+fn main():
+    let h = btHandshake("0123456789012345678901234567890123456789", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    println(len(h))
+    println(btInterested())
+    println(btRequest(1, 0, 16384))
+    println(btSha1("616263"))

@@ -1,0 +1,1006 @@
+import "lib/sqlite"
+import "lib/sqlite_wal"
+import "lib/sqlite_rollback"
+
+struct Connection:
+    path: string
+    state: sqlite::TreeState
+    pages: []bytes
+    loaded: bool
+    pageSize: int
+    capacity: int
+    transaction: wal::Transaction
+    store: rollback::Store
+    detached: wal::Detached
+    mode: string
+    readOnly: bool
+    outerSavepoint: bool
+    attached: map[string]int
+    attachmentOrder: []string
+    inTransaction: bool
+
+struct Backup:
+    pages: []bytes
+    identity: bytes
+    remaining: int
+    total: int
+    path: string
+    main: int
+    walDestination: wal::BackupDestination
+
+struct Connections:
+    backups: map[int]Backup
+    items: map[int]Connection
+    nextAttachment: int
+
+fn sqliteBridgeConnections()->Connections:
+    return Connections{backups:{},items:{},nextAttachment:-1}
+
+fn number(data:bytes,at:int,width:int)->int:
+    var n=0
+    var i=at
+    if width==8 && data[i]>=128:
+        n=-1
+    while i<at+width:
+        n=n*256+data[i]
+        i+=1
+    return n
+
+fn put(out:bytearray,n:int,width:int):
+    let octets=[]int{}
+    var x=n
+    while len(octets)<width:
+        var low=x%256
+        if low<0:
+            low+=256
+        push(octets,low)
+        # Divide before adjusting for a negative remainder to avoid overflow.
+        x/=256
+        if n<0 && low!=0:
+            x-=1
+    var i=width-1
+    while i>=0:
+        out.append(octets[i])
+        i-=1
+
+fn field(out:bytearray,data:bytes):
+    if len(data)>67108864-len(out)-4:
+        throw "SQLite C API result too large"
+    put(out,len(data),4)
+    out.extend(data)
+
+fn resultHeader(out:bytearray,conn:Connection):
+    if conn.inTransaction:
+        out.append(0)
+    else:
+        out.append(1)
+
+fn writeReply(conn:Connection,changes:int)->bytes:
+    let out=bytearray()
+    resultHeader(out,conn)
+    put(out,changes,4)
+    put(out,0,4)
+    put(out,0,4)
+    return out.freeze()
+
+fn rowReply(conn:Connection,result:sqlite::QueryResult)->bytes:
+    let out=bytearray()
+    resultHeader(out,conn)
+    put(out,0,4)
+    put(out,len(result.columns),4)
+    put(out,len(result.rows),4)
+    for col in result.columns:
+        field(out,col.name.encode())
+    for row in result.rows:
+        for v in row.values:
+            if v.kind=="integer":
+                out.append(1)
+                put(out,v.integer,8)
+            elif v.kind=="real":
+                out.append(2)
+                out.extend(v.data)
+            elif v.kind=="text":
+                out.append(3)
+                field(out,v.data)
+            elif v.kind=="blob":
+                out.append(4)
+                field(out,v.data)
+            else:
+                out.append(5)
+            if len(out)>67108864:
+                throw "SQLite C API result too large"
+    return out.freeze()
+
+fn emptyState()->sqlite::TreeState:
+    return sqlite::TreeState{tables:[]sqlite::SnapshotTable{},indexes:[]sqlite::IndexSpec{}}
+
+fn emptyStore()->rollback::Store:
+    return rollback::Store{path:"",main:-1,journal:-1,state:emptyState(),identity:bytesFromHex(""),revision:0,pending:false,failed:false}
+
+fn checkPath(connections:Connections,path:string):
+    for key in mapKeys(connections.items):
+        let conn=connections.items[key]
+        if conn.path==path && conn.store.main>=0:
+            throw "SQLite database is busy"
+    for id in mapKeys(connections.backups):
+        if path!="" && connections.backups[id].path==path:
+            throw "SQLite backup destination is busy"
+
+fn snapshotMode(path:string)->string:
+    let fd=dbFileOpenRead(path,false)
+    if fd<0:
+        throw "Cannot open SQLite database"
+    try:
+        let header=dbFileRead(fd,0,100)
+        if len(header)==100 && bytesSlice(header,0,16).hex()=="53514c69746520666f726d6174203300" && header[18]==2 && header[19]==2:
+            return "wal"
+        return "delete"
+    finally:
+        dbFileClose(fd)
+
+fn openReadOnlyPager(path:string)->sqlite::Database:
+    return openLockedPager(path,false)
+
+fn openLockedPager(path:string,raw:bool)->sqlite::Database:
+    let fd=dbFileOpenRead(path,true)
+    if fd== -2:
+        throw "SQLite main-file read lock is busy"
+    if fd<0:
+        throw "Cannot open SQLite database"
+    try:
+        if fileExists(path+"-journal"):
+            throw "SQLite read-only database requires journal recovery"
+        if raw:
+            return sqlite::openBackupPager(fd)
+        return sqlite::openRollbackPager(fd)
+    catch err:
+        dbFileClose(fd)
+        throw err
+
+fn diskSnapshot(conn:Connection)->sqlite::TreeState:
+    if conn.mode=="wal":
+        if conn.readOnly:
+            return wal::sharedSnapshotReadOnly(conn.path)
+        return wal::sharedSnapshot(conn.path)
+    let db=openReadOnlyPager(conn.path)
+    try:
+        return sqlite::loadTreeState(db)
+    finally:
+        dbFileClose(db.handle)
+
+fn newConnection(connections:Connections,id:int,name:string,create:bool,readOnly:bool)->bytes:
+    let state=emptyState()
+    let tx=wal::beginWorkspace(state,bytesFromHex(""),0)
+    let conn=Connection{path:name,state:state,pages:[]bytes{},loaded:true,pageSize:4096,capacity:0,transaction:tx,store:emptyStore(),detached:wal::Detached{baseline:state,tx:tx,path:name},mode:"memory",readOnly:readOnly,outerSavepoint:false,attached:{},attachmentOrder:[]string{},inTransaction:false}
+    if name!="":
+        checkPath(connections,name)
+        if fileExists(name):
+            if !readOnly && fileExists(name+"-journal"):
+                rollback::recover(name)
+            conn.mode=snapshotMode(name)
+            if conn.mode=="wal":
+                if !sqliteHostEvent(3):
+                    throw "SQLite custom VFS WAL is unsupported"
+                wal::sharedHeader(name,readOnly)
+            else:
+                let pager=openLockedPager(name,true)
+                dbFileClose(pager.handle)
+        elif create && !readOnly:
+            let store=rollback::create(name)
+            rollback::close(store)
+            conn.mode="delete"
+        else:
+            throw "SQLite database does not exist"
+    connections.items[id]=conn
+    return writeReply(conn,-1)
+
+fn closeConnection(connections:Connections,id:int,conn:Connection)->bytes:
+    rollback::close(conn.store)
+    let children:map[int]bool={}
+    for name in conn.attachmentOrder:
+        let child=conn.attached[name]
+        rollback::close(connections.items[child].store)
+        children[child]=true
+    let remaining:map[int]Connection={}
+    for key in mapKeys(connections.items):
+        if key!=id && !mapHas(children,key):
+            remaining[key]=connections.items[key]
+    connections.items=remaining
+    conn.inTransaction=false
+    return writeReply(conn,-1)
+
+fn attachmentPath(path:string)->string:
+    if path=="" || path==":memory:":
+        return ""
+    let raw=path.encode()
+    var slash=-1
+    var i=0
+    for ch in raw:
+        if ch==0:
+            throw "Invalid SQLite attached filename"
+        if ch==47:
+            slash=i
+        i+=1
+    var parent="."
+    if slash>=0:
+        var end=slash
+        if end==0:
+            end=1
+        parent=bytesSlice(raw,0,end).decode()
+    let directory=canonicalPath(parent)
+    let name=bytesSlice(raw,slash+1,len(raw)-slash-1).decode()
+    if !directory.startswith("/") || name=="" || name=="." || name=="..":
+        throw "Invalid SQLite attached filename"
+    if directory=="/":
+        return directory+name
+    return directory+"/"+name
+
+fn attachCommand(connections:Connections,conn:Connection,command:sqlite::AttachmentCommand,describe:bool)->bytes:
+    if describe:
+        return writeReply(conn,-1)
+    if conn.inTransaction:
+        throw "SQLite attachment changes require autocommit"
+    let name=command.name
+    if name=="main" || name=="temp" || name.find(".")>=0:
+        throw "Reserved or unsupported SQLite database name"
+    if command.operation=="attach":
+        if mapHas(conn.attached,name) || len(conn.attachmentOrder)>=15:
+            throw "SQLite database already attached or attachment limit exceeded"
+        let path=attachmentPath(command.filename)
+        if path!="":
+            if path==conn.path:
+                throw "SQLite cannot attach the same file twice"
+            for key in conn.attachmentOrder:
+                if path==connections.items[conn.attached[key]].path:
+                    throw "SQLite cannot attach the same file twice"
+        let id=connections.nextAttachment
+        newConnection(connections,id,path,!conn.readOnly,conn.readOnly)
+        connections.nextAttachment-=1
+        conn.attached[name]=id
+        push(conn.attachmentOrder,name)
+    else:
+        if !mapHas(conn.attached,name):
+            throw "Unknown SQLite database schema"
+        let id=conn.attached[name]
+        closeConnection(connections,id,connections.items[id])
+        let remaining:map[string]int={}
+        let order=[]string{}
+        for key in conn.attachmentOrder:
+            if key!=name:
+                push(order,key)
+                remaining[key]=conn.attached[key]
+        conn.attached=remaining
+        conn.attachmentOrder=order
+    return writeReply(conn,-1)
+
+fn refreshMode(connections:Connections,conn:Connection):
+    if conn.path!="" && !conn.inTransaction:
+        checkPath(connections,conn.path)
+        if !conn.readOnly && fileExists(conn.path+"-journal"):
+            rollback::recover(conn.path)
+        conn.mode=snapshotMode(conn.path)
+
+fn memoryState(conn:Connection)->sqlite::TreeState:
+    if !conn.loaded:
+        conn.state=sqlite::loadTreeState(sqlite::openImagePager(conn.pages))
+        conn.loaded=true
+    return conn.state
+
+fn memoryImage(conn:Connection)->[]bytes:
+    if conn.inTransaction && !sqlite::sameTreeState(memoryState(conn),transactionState(conn.transaction)):
+        return sqlite::rebuildImage(transactionState(conn.transaction),conn.pages,conn.pageSize)
+    if len(conn.pages)>0:
+        return conn.pages
+    return sqlite::rebuildImage(conn.state,[]bytes{},conn.pageSize)
+
+fn memoryCandidate(conn:Connection,state:sqlite::TreeState)->[]bytes:
+    if len(conn.pages)==0 && conn.capacity==0:
+        return []bytes{}
+    let pages=sqlite::rebuildImage(state,conn.pages,conn.pageSize)
+    if conn.capacity>0 && len(pages)>conn.capacity/conn.pageSize:
+        throw "SQLite memory database is full"
+    return pages
+
+fn adoptMemory(conn:Connection,pages:[]bytes,header:bytes):
+    if conn.capacity>0 && len(pages)>conn.capacity/len(header):
+        throw "SQLite memory database is full"
+    let replacement=[header]
+    var i=1
+    while i<len(pages):
+        push(replacement,pages[i])
+        i+=1
+    conn.pages=replacement
+    conn.pageSize=len(header)
+    conn.loaded=false
+    conn.state=emptyState()
+
+fn captureImage(connections:Connections,conn:Connection)->[]bytes:
+    refreshMode(connections,conn)
+    if conn.mode=="memory":
+        return memoryImage(conn)
+    if conn.store.main>=0:
+        return sqlite::rebuildImage(transactionState(conn.transaction),sqlite::pagerImage(sqlite::openBackupPager(conn.store.main)),sqlite::headerPageSize(dbFileRead(conn.store.main,0,100)))
+    if conn.mode=="wal":
+        return wal::sharedImage(conn.path,conn.readOnly)
+    let db=openLockedPager(conn.path,true)
+    try:
+        return sqlite::pagerImage(db)
+    finally:
+        dbFileClose(db.handle)
+
+fn serializeImage(connections:Connections,conn:Connection)->bytes:
+    let image=captureImage(connections,conn)
+    if len(image)>67108864/len(image[0]):
+        throw "SQLite serialized image too large"
+    let out=bytearray()
+    for page in image:
+        out.extend(page)
+    return out.freeze()
+
+fn deserializeImage(conn:Connection,data:bytes,capacity:int,readOnly:bool)->bytes:
+    if conn.inTransaction || len(conn.attachmentOrder)>0:
+        throw "SQLite database is busy"
+    if conn.mode!="memory":
+        throw "SQLite deserialize requires a main memory connection"
+    let pages=sqlite::imagePages(data)
+    if capacity>0 && len(data)>capacity:
+        throw "SQLite memory database is full"
+    # Validate before replacing any state on the target connection.
+    conn.capacity=capacity
+    adoptMemory(conn,pages,pages[0])
+    conn.readOnly=readOnly
+    return writeReply(conn,-1)
+
+fn beginTransaction(connections:Connections,conn:Connection):
+    if conn.inTransaction:
+        throw "SQLite transaction already active"
+    refreshMode(connections,conn)
+    if conn.readOnly && conn.path!="":
+        conn.transaction=wal::beginWorkspace(diskSnapshot(conn),bytesFromHex(""),0)
+    elif conn.mode=="wal":
+        conn.detached=wal::beginShared(conn.path)
+        conn.transaction=conn.detached.tx
+    elif conn.mode=="delete":
+        conn.store=rollback::open(conn.path)
+        conn.transaction=rollback::begin(conn.store)
+    else:
+        conn.transaction=wal::beginWorkspace(memoryState(conn),bytesFromHex(""),0)
+    conn.inTransaction=true
+
+fn transactionState(tx:wal::Transaction)->sqlite::TreeState:
+    return sqlite::TreeState{tables:tx.session.tables,indexes:tx.indexes}
+
+fn commitCallback(conn:Connection):
+    if sqliteHostEvent(1):
+        return
+    if conn.inTransaction:
+        rollback::close(conn.store)
+        conn.inTransaction=false
+        conn.outerSavepoint=false
+    sqliteHostEvent(2)
+    throw "SQLite commit hook rejected the transaction constraint"
+
+fn finishTransaction(conn:Connection,commit:bool):
+    if !conn.inTransaction:
+        throw "SQLite no active transaction"
+    if commit && !conn.readOnly:
+        let state=transactionState(conn.transaction)
+        sqlite::validateReferences(state.tables,state.indexes,true)
+        if conn.mode=="wal":
+            if !sqlite::sameTreeState(conn.detached.baseline,state):
+                commitCallback(conn)
+                wal::commitShared(conn.detached)
+        elif conn.mode=="delete":
+            if !sqlite::sameTreeState(conn.store.state,state):
+                commitCallback(conn)
+                try:
+                    rollback::commit(conn.store,conn.transaction)
+                catch err:
+                    rollback::close(conn.store)
+                    conn.inTransaction=false
+                    conn.outerSavepoint=false
+                    throw err
+        else:
+            if !sqlite::sameTreeState(conn.state,state):
+                let image=memoryCandidate(conn,state)
+                commitCallback(conn)
+                conn.pages=image
+                conn.state=state
+    elif !commit:
+        sqliteHostEvent(2)
+    rollback::close(conn.store)
+    conn.inTransaction=false
+    conn.outerSavepoint=false
+
+fn stateOf(conn:Connection)->sqlite::TreeState:
+    if conn.inTransaction:
+        return transactionState(conn.transaction)
+    if conn.mode=="memory":
+        return memoryState(conn)
+    return diskSnapshot(conn)
+
+fn beginChild(connections:Connections,owner:Connection,child:Connection):
+    if owner.inTransaction && !child.inTransaction:
+        beginTransaction(connections,child)
+        for point in owner.transaction.savepoints:
+            wal::execute(child.transaction,"SAVEPOINT "+sqlite::quoteId(point.name),[]sqlite::Value{})
+
+fn baseline(conn:Connection)->sqlite::TreeState:
+    if conn.mode=="wal":
+        return conn.detached.baseline
+    if conn.mode=="delete":
+        return conn.store.state
+    return conn.state
+
+fn endLocalTransaction(conn:Connection):
+    rollback::close(conn.store)
+    conn.inTransaction=false
+    conn.outerSavepoint=false
+
+fn finishConnection(connections:Connections,conn:Connection,commit:bool):
+    if !conn.inTransaction:
+        throw "SQLite no active transaction"
+    if len(conn.attachmentOrder)==0:
+        finishTransaction(conn,commit)
+        return
+    let active=[conn]
+    for name in conn.attachmentOrder:
+        let child=connections.items[conn.attached[name]]
+        if child.inTransaction:
+            push(active,child)
+    if !commit:
+        for item in active:
+            endLocalTransaction(item)
+        sqliteHostEvent(2)
+        return
+    let dirty=[]Connection{}
+    for item in active:
+        let next=transactionState(item.transaction)
+        if !item.readOnly && !sqlite::sameTreeState(baseline(item),next):
+            sqlite::validateReferences(next.tables,next.indexes,true)
+            push(dirty,item)
+    if len(dirty)==1:
+        try:
+            finishTransaction(dirty[0],true)
+        catch err:
+            if !dirty[0].inTransaction:
+                for item in active:
+                    endLocalTransaction(item)
+            throw err
+    elif len(dirty)>1:
+        let members=[]rollback::Participant{}
+        for item in dirty:
+            if item.mode!="delete" || conn.path=="":
+                throw "Atomic attached writes require file-backed SQLite DELETE mode"
+            push(members,rollback::Participant{store:item.store,tx:item.transaction})
+        if !sqliteHostEvent(1):
+            for item in active:
+                endLocalTransaction(item)
+            sqliteHostEvent(2)
+            throw "SQLite commit hook rejected the transaction constraint"
+        try:
+            rollback::commitGroup(conn.path,members)
+        finally:
+            for item in active:
+                endLocalTransaction(item)
+    for item in active:
+        endLocalTransaction(item)
+
+fn attachedQuery(connections:Connections,conn:Connection,sql:string,params:[]sqlite::Value,describe:bool)->bytes:
+    let databases=[]sqlite::AttachedState{}
+    refreshMode(connections,conn)
+    for name in conn.attachmentOrder:
+        let child=connections.items[conn.attached[name]]
+        refreshMode(connections,child)
+        if !describe:
+            beginChild(connections,conn,child)
+        let state=stateOf(child)
+        push(databases,sqlite::AttachedState{name:name,tables:state.tables})
+    let state=stateOf(conn)
+    let session=sqlite::Session{tables:state.tables,backup:[]sqlite::SnapshotTable{},transaction:false}
+    return rowReply(conn,sqlite::queryAttached(session,databases,sql,params,describe))
+
+fn applyConnectionSavepoint(connections:Connections,conn:Connection,statement:sqlite::Cursor,sql:string,params:[]sqlite::Value)->bytes:
+    let point=sqlite::savepointCommand(statement,params)
+    if !conn.inTransaction:
+        if point.op!="savepoint":
+            throw "SQLite savepoint not found"
+        beginTransaction(connections,conn)
+        conn.outerSavepoint=true
+    let before=conn.transaction.savepoints
+    let childBefore:map[string][]wal::Savepoint={}
+    wal::execute(conn.transaction,sql,params)
+    for name in conn.attachmentOrder:
+        let child=connections.items[conn.attached[name]]
+        if child.inTransaction:
+            childBefore[name]=child.transaction.savepoints
+            wal::execute(child.transaction,sql,params)
+    if conn.outerSavepoint && len(conn.transaction.savepoints)==0:
+        try:
+            finishConnection(connections,conn,true)
+        catch err:
+            if conn.inTransaction:
+                conn.transaction.savepoints=before
+                for name in mapKeys(childBefore):
+                    connections.items[conn.attached[name]].transaction.savepoints=childBefore[name]
+            throw err
+    return writeReply(conn,-1)
+
+fn selectState(conn:Connection,state:sqlite::TreeState,sql:string,params:[]sqlite::Value)->bytes:
+    let session=sqlite::Session{tables:state.tables,backup:[]sqlite::SnapshotTable{},transaction:false}
+    return rowReply(conn,sqlite::querySessionResult(session,sql,params))
+
+fn changeCount(sql:string,count:int)->int:
+    let tokens=sqlite::parseStatement(sql).tokens
+    if len(tokens)>0 && tokens[0].kind=="word":
+        let word=tokens[0].text.lower()
+        if word=="insert" || word=="update" || word=="delete":
+            return count
+    return -1
+
+fn runFileStatement(conn:Connection,command:string,sql:string,params:[]sqlite::Value)->bytes:
+    if conn.mode=="wal":
+        if command=="query":
+            return selectState(conn,diskSnapshot(conn),sql,params)
+        let detached=wal::beginShared(conn.path)
+        let changes=wal::execute(detached.tx,sql,params)
+        if !sqlite::sameTreeState(detached.baseline,transactionState(detached.tx)):
+            commitCallback(conn)
+            wal::commitShared(detached)
+        return writeReply(conn,changeCount(sql,changes))
+    if conn.readOnly:
+        let db=openReadOnlyPager(conn.path)
+        try:
+            return rowReply(conn,sqlite::queryPagerResult(db,sql,params))
+        finally:
+            dbFileClose(db.handle)
+    let store=rollback::open(conn.path)
+    try:
+        if command=="query":
+            return rowReply(conn,sqlite::queryPagerResult(sqlite::openRollbackPager(store.main),sql,params))
+        let tx=rollback::begin(store)
+        let changes=wal::execute(tx,sql,params)
+        if !sqlite::sameTreeState(store.state,transactionState(tx)):
+            commitCallback(conn)
+            rollback::commit(store,tx)
+        return writeReply(conn,changeCount(sql,changes))
+    finally:
+        rollback::close(store)
+
+fn headerBytes(connections:Connections,conn:Connection)->bytes:
+    if conn.mode=="wal":
+        checkPath(connections,conn.path)
+        return wal::sharedHeader(conn.path,conn.readOnly)
+    if conn.store.main>=0:
+        return dbFileRead(conn.store.main,0,100)
+    if conn.mode=="delete":
+        checkPath(connections,conn.path)
+        let db=openReadOnlyPager(conn.path)
+        try:
+            return dbFileRead(db.handle,0,100)
+        finally:
+            dbFileClose(db.handle)
+    return bytesSlice(memoryImage(conn)[0],0,100)
+
+fn pragmaRows(conn:Connection,names:[]string,rows:[]sqlite::Row)->bytes:
+    let columns=[]sqlite::Column{}
+    for name in names:
+        push(columns,sqlite::Column{origin:"",tokenizer:1,name:name,affinity:"",rowidAlias:false,withoutRowid:false,notNull:false,defaultValue:sqlite::nullValue()})
+    return rowReply(conn,sqlite::QueryResult{columns:columns,rows:rows})
+
+fn pragmaResult(conn:Connection,names:[]string,values:[]sqlite::Value,describe:bool)->bytes:
+    let rows=[]sqlite::Row{}
+    if !describe:
+        push(rows,sqlite::Row{rowid:0,values:values})
+    return pragmaRows(conn,names,rows)
+
+fn databaseList(connections:Connections,conn:Connection,describe:bool)->bytes:
+    let rows=[]sqlite::Row{}
+    if !describe:
+        push(rows,sqlite::Row{rowid:0,values:[sqlite::integerValue(0),sqlite::textValue("main"),sqlite::textValue(conn.path)]})
+        var number=2
+        for name in conn.attachmentOrder:
+            let item=connections.items[conn.attached[name]]
+            push(rows,sqlite::Row{rowid:number,values:[sqlite::integerValue(number),sqlite::textValue(name),sqlite::textValue(item.path)]})
+            number+=1
+    return pragmaRows(conn,["seq","name","file"],rows)
+
+fn journalPragma(connections:Connections,conn:Connection,pragma:sqlite::Pragma,describe:bool)->bytes:
+    if describe:
+        return pragmaResult(conn,["journal_mode"],[]sqlite::Value{},true)
+    var mode=conn.mode
+    if mode=="memory":
+        return pragmaResult(conn,["journal_mode"],[sqlite::textValue("memory")],false)
+    if !conn.inTransaction:
+        checkPath(connections,conn.path)
+        if !conn.readOnly && fileExists(conn.path+"-journal"):
+            rollback::recover(conn.path)
+        mode=snapshotMode(conn.path)
+        conn.mode=mode
+    if pragma.supplied:
+        if pragma.value.kind!="text":
+            throw "Unsupported SQLite journal mode"
+        let next=pragma.value.data.decode().lower()
+        if next!=mode:
+            if conn.inTransaction:
+                throw "Cannot change SQLite journal mode during a transaction"
+            if conn.readOnly:
+                throw "SQLite attempt to write a read-only database"
+            if next=="wal":
+                if !sqliteHostEvent(3):
+                    throw "SQLite custom VFS WAL is unsupported"
+                rollback::enterWal(conn.path)
+            elif next=="delete":
+                rollback::leaveWal(conn.path)
+            else:
+                throw "Unsupported SQLite journal mode"
+            conn.mode=next
+    return pragmaResult(conn,["journal_mode"],[sqlite::textValue(conn.mode)],false)
+
+fn executePragma(connections:Connections,conn:Connection,pragma:sqlite::Pragma,describe:bool)->bytes:
+    let name=pragma.name
+    if name=="database_list" && !pragma.supplied && pragma.schema=="main":
+        return databaseList(connections,conn,describe)
+    if pragma.schema!="main":
+        if !mapHas(conn.attached,pragma.schema):
+            throw "Unknown SQLite database schema"
+        if conn.inTransaction && pragma.supplied:
+            throw "Cannot change attached SQLite PRAGMA during a transaction"
+        let child=connections.items[conn.attached[pragma.schema]]
+        let local=sqlite::Pragma{schema:"main",name:name,value:pragma.value,supplied:pragma.supplied}
+        let result=executePragma(connections,child,local,describe)
+        let bytes=bytearray()
+        var autocommit=1
+        if conn.inTransaction:
+            autocommit=0
+        bytes.append(autocommit)
+        bytes.extend(bytesSlice(result,1,len(result)-1))
+        return bytes.freeze()
+    if name=="journal_mode":
+        return journalPragma(connections,conn,pragma,describe)
+    let fields=sqlite::schemaPragmaNames(name)
+    if len(fields)>0:
+        if !pragma.supplied || pragma.value.kind!="text":
+            throw "SQLite schema PRAGMA requires a table or index name"
+        var rows=[]sqlite::Row{}
+        if !describe:
+            refreshMode(connections,conn)
+            let target=pragma.value.data.decode()
+            if conn.mode=="delete" && !conn.inTransaction:
+                let db=openReadOnlyPager(conn.path)
+                try:
+                    rows=sqlite::schemaPragmaPager(db,name,target)
+                finally:
+                    dbFileClose(db.handle)
+            else:
+                rows=sqlite::schemaPragmaRows(stateOf(conn),name,target)
+        return pragmaRows(conn,fields,rows)
+    let offsets:map[string]int={"page_count":28,"freelist_count":36,"schema_version":40,"encoding":56,"user_version":60,"application_id":68,"page_size":16}
+    if !mapHas(offsets,name):
+        throw "Unsupported SQLite PRAGMA"
+    let offset=offsets[name]
+    if pragma.supplied:
+        if (offset!=60 && offset!=68) || pragma.value.kind!="integer":
+            throw "Unsupported SQLite PRAGMA assignment"
+        if !describe:
+            if conn.readOnly:
+                throw "SQLite attempt to write a read-only database"
+            if conn.mode!="delete" || conn.inTransaction:
+                throw "SQLite header assignments require autocommit DELETE mode"
+            checkPath(connections,conn.path)
+            rollback::setHeaderInt(conn.path,offset,pragma.value.integer)
+        return writeReply(conn,-1)
+    if describe:
+        return pragmaResult(conn,[name],[]sqlite::Value{},true)
+    let h=headerBytes(connections,conn)
+    var value=sqlite::integerValue(number(h,offset,4))
+    if name=="encoding":
+        value=sqlite::textValue(["UTF-8","UTF-16le","UTF-16be"][sqlite::headerEncoding(h)-1])
+    elif name=="page_size":
+        value=sqlite::integerValue(sqlite::headerPageSize(h))
+    elif (offset==40 || offset==60 || offset==68) && value.integer>=2147483648:
+        value=sqlite::integerValue(value.integer-4294967296)
+    return pragmaResult(conn,[name],[value],false)
+
+fn executeSql(connections:Connections,conn:Connection,sql:string,params:[]sqlite::Value)->bytes:
+    let statement=sqlite::parseStatement(sql)
+    let attachment=sqlite::attachmentCommand(statement,params)
+    if attachment.operation!="":
+        return attachCommand(connections,conn,attachment,false)
+    let pragma=sqlite::pragmaCommand(statement,params)
+    if pragma.name!="":
+        return executePragma(connections,conn,pragma,false)
+    let command=sqlite::connectionCommand(statement,params)
+    if command=="begin":
+        beginTransaction(connections,conn)
+        return writeReply(conn,-1)
+    if command=="commit" || command=="rollback":
+        finishConnection(connections,conn,command=="commit")
+        return writeReply(conn,-1)
+    if command=="savepoint":
+        return applyConnectionSavepoint(connections,conn,statement,sql,params)
+    if command=="query" && len(conn.attachmentOrder)>0:
+        return attachedQuery(connections,conn,sql,params,false)
+    if command=="write":
+        let route=sqlite::routeWrite(statement,sql)
+        if route.schema!="" && route.schema!="main":
+            if !mapHas(conn.attached,route.schema):
+                throw "Unknown SQLite database schema"
+            let child=connections.items[conn.attached[route.schema]]
+            if child.readOnly:
+                throw "SQLite attempt to write a read-only database"
+            refreshMode(connections,child)
+            if conn.inTransaction:
+                beginChild(connections,conn,child)
+                return writeReply(conn,changeCount(route.sql,wal::execute(child.transaction,route.sql,params)))
+            if child.mode=="memory":
+                let tx=wal::beginWorkspace(memoryState(child),bytesFromHex(""),0)
+                let count=wal::execute(tx,route.sql,params)
+                let state=transactionState(tx)
+                sqlite::validateReferences(state.tables,state.indexes,true)
+                if !sqlite::sameTreeState(child.state,state):
+                    let image=memoryCandidate(child,state)
+                    commitCallback(conn)
+                    child.pages=image
+                    child.state=state
+                return writeReply(conn,changeCount(route.sql,count))
+            return runFileStatement(child,command,route.sql,params)
+        if route.schema=="main":
+            return executeSql(connections,conn,route.sql,params)
+    if command=="write" && conn.readOnly:
+        throw "SQLite attempt to write a read-only database"
+    if conn.inTransaction:
+        if command=="query":
+            return rowReply(conn,sqlite::querySessionResult(conn.transaction.session,sql,params))
+        return writeReply(conn,changeCount(sql,wal::execute(conn.transaction,sql,params)))
+    if conn.mode!="memory":
+        refreshMode(connections,conn)
+        return runFileStatement(conn,command,sql,params)
+    if command=="query":
+        return selectState(conn,memoryState(conn),sql,params)
+    let tx=wal::beginWorkspace(memoryState(conn),bytesFromHex(""),0)
+    let changes=wal::execute(tx,sql,params)
+    let next=transactionState(tx)
+    sqlite::validateReferences(next.tables,next.indexes,true)
+    if !sqlite::sameTreeState(conn.state,next):
+        let image=memoryCandidate(conn,next)
+        commitCallback(conn)
+        conn.pages=image
+        conn.state=next
+    return writeReply(conn,changeCount(sql,changes))
+
+fn prepareWrite(connections:Connections,conn:Connection,statement:sqlite::Cursor,sql:string,params:[]sqlite::Value):
+    let route=sqlite::routeWrite(statement,sql)
+    var target=conn
+    if route.schema!="" && route.schema!="main":
+        if !mapHas(conn.attached,route.schema):
+            throw "Unknown SQLite database schema"
+        target=connections.items[conn.attached[route.schema]]
+    if target.inTransaction:
+        sqlite::describeWrite(transactionState(target.transaction),route.sql,params)
+        return
+    refreshMode(connections,target)
+    if target.mode=="delete":
+        let db=openReadOnlyPager(target.path)
+        try:
+            sqlite::describeWritePager(db,route.sql,params)
+        finally:
+            dbFileClose(db.handle)
+    else:
+        sqlite::describeWrite(stateOf(target),route.sql,params)
+
+fn describeSql(connections:Connections,conn:Connection,sql:string,params:[]sqlite::Value)->bytes:
+    let statement=sqlite::parseStatement(sql)
+    let attachment=sqlite::attachmentCommand(statement,params)
+    if attachment.operation!="":
+        return attachCommand(connections,conn,attachment,true)
+    let pragma=sqlite::pragmaCommand(statement,params)
+    if pragma.name!="":
+        return executePragma(connections,conn,pragma,true)
+    let command=sqlite::connectionCommand(statement,params)
+    if command!="query":
+        if command=="write":
+            prepareWrite(connections,conn,statement,sql,params)
+        return writeReply(conn,-1)
+    if len(conn.attachmentOrder)>0:
+        return attachedQuery(connections,conn,sql,params,true)
+    if conn.inTransaction:
+        return rowReply(conn,sqlite::describeSession(conn.transaction.session,sql,params))
+    var state=conn.state
+    refreshMode(connections,conn)
+    if conn.mode=="delete":
+        # A prepared SELECT only needs a temporary read lock and the catalog.
+        let db=openReadOnlyPager(conn.path)
+        try:
+            return rowReply(conn,sqlite::describePager(db,sql,params))
+        finally:
+            dbFileClose(db.handle)
+    if conn.mode=="wal":
+        state=diskSnapshot(conn)
+    elif conn.mode=="memory":
+        state=memoryState(conn)
+    let session=sqlite::Session{tables:state.tables,backup:[]sqlite::SnapshotTable{},transaction:false}
+    return rowReply(conn,sqlite::describeSession(session,sql,params))
+
+fn releaseBackupDestination(backup:Backup):
+    if backup.walDestination.main>=0:
+        wal::closeBackupDestination(backup.walDestination)
+        backup.walDestination=wal::BackupDestination{main:-1,shm:-1}
+    elif backup.main>=0:
+        dbFileClose(backup.main)
+        backup.main= -1
+    backup.path=""
+
+fn clearBackup(connections:Connections,id:int):
+    if mapHas(connections.backups,id):
+        releaseBackupDestination(connections.backups[id])
+    let remaining:map[int]Backup={}
+    for key in mapKeys(connections.backups):
+        if key!=id:
+            remaining[key]=connections.backups[key]
+    connections.backups=remaining
+
+fn sameBackupImage(left:[]bytes,right:[]bytes)->bool:
+    if len(left)!=len(right):
+        return false
+    var i=0
+    while i<len(left):
+        if left[i]!=right[i]:
+            return false
+        i+=1
+    return true
+
+struct BackupImage:
+    identity: bytes
+    pages: []bytes
+
+fn readBackupImage(connections:Connections,source:Connection,previous:bytes)->BackupImage:
+    refreshMode(connections,source)
+    if source.mode=="wal":
+        let snapshot=wal::sharedBackupImage(source.path,source.readOnly,previous)
+        return BackupImage{identity:snapshot.identity,pages:snapshot.pages}
+    if source.mode=="memory":
+        return BackupImage{identity:bytesFromHex(""),pages:memoryImage(source)}
+    let owns=source.store.main<0
+    var handle=source.store.main
+    if owns:
+        handle=openLockedPager(source.path,true).handle
+    try:
+        let db=sqlite::openBackupPager(handle)
+        let identity=bytesSlice(sqlite::readPagerPage(db,1),0,100)
+        var pages=[]bytes{}
+        if identity!=previous:
+            pages=sqlite::pagerImage(db)
+        return BackupImage{identity:identity,pages:pages}
+    finally:
+        if owns:
+            dbFileClose(handle)
+
+fn openBackupDestination(connections:Connections,destination:Connection)->Backup:
+    refreshMode(connections,destination)
+    let backup=Backup{pages:[]bytes{},identity:bytesFromHex(""),remaining:0,total:0,path:destination.path,main:-1,walDestination:wal::BackupDestination{main:-1,shm:-1}}
+    if destination.mode!="memory":
+        for id in mapKeys(connections.items):
+            let peer=connections.items[id]
+            if peer.path==destination.path && peer.inTransaction:
+                throw "SQLite backup destination is busy in a transaction"
+    if destination.mode=="wal":
+        backup.walDestination=wal::openBackupDestination(destination.path)
+    elif destination.mode=="delete":
+        backup.main=rollback::openBackupDestination(destination.path)
+    return backup
+
+fn sourceWriteTransaction(source:Connection)->bool:
+    if !source.inTransaction || source.readOnly:
+        return false
+    let updated=transactionState(source.transaction)
+    if source.mode=="memory":
+        return !sqlite::sameTreeState(source.state,updated)
+    if source.mode=="delete":
+        return !sqlite::sameTreeState(source.store.state,updated)
+    return !sqlite::sameTreeState(source.detached.baseline,updated)
+
+fn backupStep(connections:Connections,id:int,sourceId:int,count:int)->bytes:
+    let destination=connections.items[id]
+    let source=connections.items[sourceId]
+    if destination.readOnly:
+        throw "SQLite attempt to write a read-only database"
+    if destination.inTransaction:
+        throw "SQLite backup destination is busy in a transaction"
+    if sourceWriteTransaction(source):
+        throw "SQLite backup source is locked in a transaction"
+    if destination.path!="" && destination.path==source.path:
+        throw "SQLite backup requires separate databases"
+    if !mapHas(connections.backups,id):
+        connections.backups[id]=openBackupDestination(connections,destination)
+    let backup=connections.backups[id]
+    let snapshot=readBackupImage(connections,source,backup.identity)
+    backup.identity=snapshot.identity
+    let image=snapshot.pages
+    if len(image)>0 && !sameBackupImage(backup.pages,image):
+        var copied=0
+        if source.mode=="memory" && len(backup.pages)>0 && len(image[0])==len(backup.pages[0]):
+            # A private in-memory database can only change through its source
+            # handle. Keep its copy position with the refreshed page image.
+            copied=backup.total-backup.remaining
+            if copied>len(image):
+                copied=len(image)
+        backup.pages=image
+        backup.total=len(image)
+        backup.remaining=len(image)-copied
+    var remaining=0
+    if count>=0 && count<backup.remaining:
+        remaining=backup.remaining-count
+    elif destination.mode=="wal":
+        wal::finishBackupDestination(destination.path,backup.pages,backup.walDestination)
+    elif destination.mode=="delete":
+        rollback::restoreBackupDestination(destination.path,backup.pages,backup.main)
+    else:
+        let first=backup.pages[0]
+        let old=memoryImage(destination)
+        if (len(destination.pages)>0 || len(destination.state.tables)>0) && len(old[0])!=len(first):
+            throw "SQLite read-only memory backup page size mismatch"
+        adoptMemory(destination,backup.pages,sqlite::backupHeader(old[0],first,len(backup.pages),1))
+    if remaining==0:
+        releaseBackupDestination(backup)
+    backup.remaining=remaining
+    let out=bytearray()
+    put(out,backup.total,4)
+    put(out,remaining,4)
+    return out.freeze()
+
+fn sqliteBridgeCall(connections:Connections,data:bytes)->bytes:
+    let id=number(data,0,4)
+    let op=data[4]
+    if op==1 || op==2 || op==5:
+        return newConnection(connections,id,bytesSlice(data,5,len(data)-5).decode(),op==2,op==5)
+    let conn=connections.items[id]
+    if op==3:
+        return closeConnection(connections,id,conn)
+    if op==7:
+        let raw=number(data,9,4)
+        var count=raw
+        if raw>=2147483648:
+            count=raw-4294967296
+        return backupStep(connections,id,number(data,5,4),count)
+    if op==8:
+        clearBackup(connections,id)
+        return writeReply(conn,-1)
+    if op==9:
+        return serializeImage(connections,conn)
+    if op==10:
+        return deserializeImage(conn,bytesSlice(data,14,len(data)-14),number(data,6,8),data[5]!=0)
+    let length=number(data,5,4)
+    let sql=bytesSlice(data,9,length).decode()
+    let parameters=[]sqlite::Value{}
+    var at=9+length
+    while at<len(data):
+        let kind=data[at]
+        at+=1
+        if kind==1:
+            push(parameters,sqlite::integerValue(number(data,at,8)))
+            at+=8
+        elif kind==2:
+            push(parameters,sqlite::Value{kind:"real",integer:0,data:bytesSlice(data,at,8)})
+            at+=8
+        elif kind==3 || kind==4:
+            let size=number(data,at,4)
+            at+=4
+            var tag="text"
+            if kind==4:
+                tag="blob"
+            push(parameters,sqlite::Value{kind:tag,integer:0,data:bytesSlice(data,at,size)})
+            at+=size
+        else:
+            push(parameters,sqlite::nullValue())
+    if op==6:
+        let result=describeSql(connections,conn,sql,parameters)
+        if sqlite::statementReadOnly(sqlite::parseStatement(sql),parameters):
+            return result.concat(bytesFromHex("01"))
+        return result.concat(bytesFromHex("00"))
+    return executeSql(connections,conn,sql,parameters)
+
+fn main():
+    # The native C object calls sqliteBridgeCall with the binary request.
+    if len(args())>1:
+        print(sqliteBridgeCall(sqliteBridgeConnections(),args()[1].encode()).hex())

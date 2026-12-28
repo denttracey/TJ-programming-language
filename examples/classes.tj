@@ -1,0 +1,22 @@
+# Classes use struct-compatible object storage with constructors and methods.
+class Animal:
+    name: string
+    protected age: int
+    fn init(self, name: string):
+        self.name = name
+        self.age = 0
+    fn speak(self) -> string:
+        return self.name
+
+class Dog extends Animal:
+    fn setAge(self, age: int) -> int:
+        self.age = age
+        return self.age
+    fn speak(self) -> string:
+        return self.name + " says woof"
+
+fn main():
+    let dog = Dog("Rex")
+    println(dog.speak())
+    println(dog.setAge(4))
+    println(dog.name)

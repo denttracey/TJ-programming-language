@@ -1,0 +1,104 @@
+import "../selfhost/ir/model"
+fn checkDiamond(missing: bool) -> bool:
+    let f = sirNew("diamond", ["i1"], "i64", sirEmptyRegistry())
+    let first = sirEmit(f, 0, "string", "string.new", "first", []int{})
+    sirEmit(f, 0, "void", "root", "", [first])
+    let a = sirAddBlock(f)
+    let b = sirAddBlock(f)
+    let j = sirAddBlock(f)
+    f.blocks[0].end = SIRTerminator{kind: "cond", value: 0, targets: [a, b]}
+    sirEmit(f, a, "void", "root.clear", "", [first])
+    if !missing:
+        sirEmit(f, b, "void", "root.clear", "", [first])
+    f.blocks[a].end = SIRTerminator{kind: "br", value: -1, targets: [j]}
+    f.blocks[b].end = SIRTerminator{kind: "br", value: -1, targets: [j]}
+    let second = sirEmit(f, j, "string", "string.new", "second", []int{})
+    sirEmit(f, j, "void", "root", "", [second])
+    sirEmit(f, j, "void", "root.clear", "", [second])
+    let result = sirEmit(f, j, "i64", "const", "1", []int{})
+    f.blocks[j].end = SIRTerminator{kind: "ret", value: result, targets: []int{}}
+    var expectedUses=3
+    if missing:
+        expectedUses=2
+    let verified=sirVerify(f)
+    if !verified.ok || mapGet(verified.uses,intToString(first),0)!=expectedUses || mapGet(verified.uses,intToString(result),0)!=1:
+        return false
+    if getEnv("TJ_COMPILER_R25_GRAPH")=="1":
+        let view=sirNativeGraphView(f)
+        let locations=bytearray(f.nextID*8)
+        let uses=bytearray(f.nextID*4)
+        let clears=bytearray(f.nextID*4)
+        if !view.ok || compilerPackedGraphScan(f.typeArena.records,f.typeArena.words,view.handles,view.offsets,view.successors,locations,uses,1,view.ends,clears)!=0:
+            return false
+        if compilerPackedGet(uses,first)!=expectedUses:
+            return false
+    if sirVerifyPhysicalRootLayout(f,SIRRootLayout{slots:[]int{},count:0}) || sirVerifyPhysicalRootLayout(f,SIRRootLayout{slots:[0],count:1}) || sirVerifyPhysicalRootLayout(f,SIRRootLayout{slots:[0,0],count:2}):
+        return false
+    if sirVerifyPhysicalRootLayout(f,SIRRootLayout{slots:[0,0],count:1}) == missing:
+        return false
+    let layout = sirRootSlotLayout(f, 2)
+    if missing:
+        return layout.count == 2 && layout.slots[0] != layout.slots[1]
+    return layout.count == 1 && layout.slots[0] == layout.slots[1]
+# More than one 64-bit word of simultaneous roots. All roots must interfere.
+fn checkWide() -> bool:
+    let f = sirNew("wide", ["i1"], "i64", sirEmptyRegistry())
+    let values: []int = []int{}
+    var i = 0
+    while i < 70:
+        let value = sirEmit(f, 0, "string", "string.new", "value", []int{})
+        sirEmit(f, 0, "void", "root", "", [value])
+        push(values, value)
+        i += 1
+    let a = sirAddBlock(f)
+    let b = sirAddBlock(f)
+    let j = sirAddBlock(f)
+    f.blocks[0].end = SIRTerminator{kind: "cond", value: 0, targets: [a,b]}
+    i = 0
+    while i < 70:
+        sirEmit(f, a, "void", "root.clear", "", [values[i]])
+        sirEmit(f, b, "void", "root.clear", "", [values[i]])
+        i += 1
+    f.blocks[a].end = SIRTerminator{kind: "br", value: -1, targets: [j]}
+    f.blocks[b].end = SIRTerminator{kind: "br", value: -1, targets: [j]}
+    let value = sirEmit(f,j,"string","string.new","after",[]int{})
+    sirEmit(f,j,"void","root","",[value])
+    sirEmit(f,j,"void","root.clear","",[value])
+    let result = sirEmit(f,j,"i64","const","1",[]int{})
+    f.blocks[j].end = SIRTerminator{kind:"ret",value:result,targets:[]int{}}
+    if !sirVerify(f).ok:
+        return false
+    let bad = []int{}
+    var q = 0
+    while q<71:
+        push(bad,0)
+        q+=1
+    if sirVerifyPhysicalRootLayout(f,SIRRootLayout{slots:bad,count:1}):
+        return false
+    let layout = sirRootSlotLayout(f,71)
+    if !sirVerifyPhysicalRootLayout(f,layout):
+        return false
+    if layout.count != 70 || len(layout.slots) != 71:
+        return false
+    let seen: map[int]bool = {}
+    i = 0
+    while i < 70:
+        if mapHas(seen,layout.slots[i]):
+            return false
+        seen[layout.slots[i]] = true
+        i += 1
+    return mapHas(seen,layout.slots[70])
+
+# A terminator use after a root clear is live, even without another instruction.
+fn checkLiveReturn()->bool:
+    let f=sirNew("live_return",[],"string",sirEmptyRegistry())
+    let v=sirEmit(f,0,"string","string.new","value",[]int{})
+    sirEmit(f,0,"void","root","",[v])
+    sirEmit(f,0,"void","root.clear","",[v])
+    f.blocks[0].end=SIRTerminator{kind:"ret",value:v,targets:[]int{}}
+    return !sirVerify(f).ok
+
+fn main():
+    if !checkDiamond(false) || !checkDiamond(true) || !checkWide() || !checkLiveReturn():
+        throw "CFG root interference"
+    println("CFG root interference: PASS")

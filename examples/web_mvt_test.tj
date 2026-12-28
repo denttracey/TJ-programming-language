@@ -1,0 +1,72 @@
+import "lib/web_mvt"
+import "lib/web"
+import "lib/webtest"
+import "lib/web_features"
+import "lib/http"
+import "lib/json"
+
+# Model repository. Replace with a database-backed implementation as needed.
+fn products()->json::Document:
+    return json::parse("{\"title\":\"Shop & Co\",\"show\":true,\"products\":[{\"name\":\"<script>\"},{\"name\":\"Tea\"}]}".encode())
+
+fn productView(request:http::Request)->webmvt::Page:
+    return webmvt::Page{status:200,template:"products",layout:"base",model:products()}
+
+fn main():
+    let engine=webmvt::templates()
+    webmvt::addFile(engine,"base","examples/web_assets/mvt/layout.html")
+    webmvt::addFile(engine,"nav","examples/web_assets/mvt/nav.html")
+    webmvt::addFile(engine,"products","examples/web_assets/mvt/products.html")
+    webmvt::add(engine,"row item","<li>{{@index}} {{.}} {{#if @first}}true{{else}}false{{/if}} {{@last}}</li>")
+    webmvt::add(engine,"advanced-layout","<title>{{@section heading}}</title><main>{{@body}}</main>")
+    webmvt::add(engine,"advanced","{{#section heading}}{{title}}{{/section}}{{! comment}}{{#if show}}bad{{else}}{{#unless show}}<ul>{{#each values}}{{> row item @with .}}{{else}}empty{{/each}}</ul>{{/unless}}{{/if}}")
+    webmvt::validate(engine)
+    let router=web::router()
+    webmvt::addView(router,engine,"GET","/products",fnref[http::Request,webmvt::Page](productView))
+    webtest::expect(router,"GET /products HTTP/1.1\r\nHost: localhost\r\n\r\n".encode(),200,"<!doctype html><title>Shop &amp; Co</title><nav>Shop &amp; Co</nav><main><ul><li>&lt;script&gt;: Shop &amp; Co</li><li>Tea: Shop &amp; Co</li></ul></main>".encode())
+    let model=json::parse("{\"title\":\"<menu>\",\"show\":false,\"values\":[\"x&y\",\"Tea\"]}".encode())
+    let advanced=webmvt::render(engine,webmvt::Page{status:201,template:"advanced",layout:"advanced-layout",model:model})
+    if advanced.status!=201 || advanced.body.decode()!="<title>&lt;menu&gt;</title><main><ul><li>0 x&amp;y true false</li><li>1 Tea false true</li></ul></main>":
+        throw "MVT section, else, partial context or iteration metadata"
+    let empty=json::parse("{\"title\":\"Empty\",\"show\":false,\"values\":[]}".encode())
+    if webmvt::render(engine,webmvt::Page{status:200,template:"advanced",layout:"",model:empty}).body.decode()!="<ul>empty</ul>":
+        throw "MVT empty loop"
+    let unsupported=http::parse("PUT /products HTTP/1.1\r\nHost: localhost\r\n\r\n".encode())
+    let method=web::dispatch(router,unsupported)
+    if method.status!=405 || http::encode(method,false).find("Allow: GET, HEAD\r\n".encode())<0:
+        throw "MVT route method advertisement"
+    var caught=false
+    try:
+        webmvt::add(engine,"bad","{{#if show}}{{#each products}}{{/if}}{{/each}}")
+    catch err:string:
+        caught=true
+    if !caught:
+        throw "MVT accepted mismatched block"
+    webmvt::add(engine,"cycle","{{> cycle}}")
+    caught=false
+    try:
+        webmvt::render(engine,webmvt::Page{status:200,template:"cycle",layout:"",model:products()})
+    catch err:string:
+        caught=true
+    if !caught:
+        throw "MVT accepted recursive partial"
+    caught=false
+    try:
+        webmvt::validate(engine)
+    catch err:string:
+        caught=true
+    if !caught:
+        throw "MVT registry accepted recursive partial"
+    let buffer=bytearray()
+    buffer.extend("prefix".encode())
+    caught=false
+    try:
+        webfeatures::appendEscapedHtml(buffer,"<&",8)
+    catch err:string:
+        caught=true
+    if !caught || buffer.freeze().decode()!="prefix":
+        throw "overflow modified escaped output"
+    webfeatures::appendEscapedHtml(buffer,"<&",15)
+    if buffer.freeze().decode()!="prefix&lt;&amp;":
+        throw "exact HTML output limit"
+    println("MVT PASS")

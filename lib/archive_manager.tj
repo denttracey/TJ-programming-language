@@ -1,0 +1,368 @@
+# File-oriented archive actions shared by the desktop example and its fixtures.
+namespace archivemanager
+
+import "lib/archive"
+import "lib/archive_io"
+import "lib/bzip"
+import "lib/deflate"
+import "lib/gzip"
+import "lib/tarfile"
+import "lib/xz"
+import "lib/zipfile"
+
+struct Options:
+    hidden: bool
+    metadata: bool
+    versionControl: bool
+    reproducible: bool
+    level: int
+
+fn defaults() -> archivemanager::Options:
+    return archivemanager::Options{hidden: true, metadata: true, versionControl: true, reproducible: true, level: 2}
+
+struct Progress:
+    cancel: int
+    done: int
+    total: int
+
+fn quiet() -> archivemanager::Progress:
+    return archivemanager::Progress{cancel: -1, done: -1, total: -1}
+
+fn leaf(path: string) -> string:
+    let parts = split(path, "/")
+    return parts[len(parts) - 1]
+
+fn joinPath(folder: string, name: string) -> string:
+    if folder.endswith("/"):
+        return folder + name
+    return folder + "/" + name
+
+struct Source:
+    path: string
+    name: string
+    directory: bool
+    size: int
+    stamp: string
+    metadata: archive::Metadata
+
+private struct Plan:
+    entries: []archivemanager::Source
+    paths: archive::Paths
+    total: int
+
+private fn collect(plan: archivemanager::Plan, source: string, name: string, options: archivemanager::Options, depth: int, cancel: int):
+    archiveio::cancelled(cancel)
+    if depth > 256:
+        throw "Archive directory nesting exceeds 256 levels."
+    let directory = archivePathKind(source) == 2
+    let clean = archive::name(name, directory)
+    archive::addPath(plan.paths, clean, directory)
+    var metadata = archive::normalized(directory)
+    if !options.reproducible:
+        metadata = archive::sourceMetadata(source)
+    if directory:
+        push(plan.entries, archivemanager::Source{path: source, name: clean, directory: true, size: 0, stamp: "", metadata: metadata})
+        for child in archiveDirectoryNames(source):
+            let lower = child.lower()
+            let hidden = child.startswith(".")
+            let metadata = lower == ".ds_store" || lower == "thumbs.db" || lower == "desktop.ini"
+            let versionControl = lower == ".git" || lower == ".svn" || lower == ".hg"
+            if (options.hidden || !hidden) && (options.metadata || !metadata) && (options.versionControl || !versionControl):
+                archivemanager::collect(plan, archivemanager::joinPath(source, child), archivemanager::joinPath(clean, child), options, depth + 1, cancel)
+        return
+    let handle = archiveOpenInput(source)
+    try:
+        let stamp = archiveInputStamp(handle)
+        let size = dbFileSize(handle)
+        if size > 1099511627776 - plan.total:
+            throw "Archive inputs exceed one TiB."
+        plan.total += size
+        push(plan.entries, archivemanager::Source{path: source, name: clean, directory: false, size: size, stamp: stamp, metadata: metadata})
+    finally:
+        dbFileClose(handle)
+
+private struct TarWriter:
+    output: archiveio::Writer
+    suffix: string
+    level: int
+    buffer: bytearray
+
+private fn writeMember(output: archivemanager::TarWriter, data: bytes):
+    archiveio::cancelled(output.output.cancel)
+    if output.suffix == ".tar.gz":
+        archiveio::write(output.output, gzip::member(data, output.level))
+    elif output.suffix == ".tar.bz2":
+        archiveio::write(output.output, bzip::compressLevel(data, output.level))
+    elif output.suffix == ".tar.xz":
+        archiveio::write(output.output, xz::compressLevel(data, output.level))
+    else:
+        archiveio::write(output.output, data)
+
+private fn writeTar(output: archivemanager::TarWriter, data: bytes):
+    if len(output.buffer) == 0 && len(data) == 65536:
+        archivemanager::writeMember(output, data)
+        return
+    var at = 0
+    while at < len(data):
+        var count = 65536 - len(output.buffer)
+        if count > len(data) - at:
+            count = len(data) - at
+        output.buffer.extend(data.slice(at, count))
+        at += count
+        if len(output.buffer) == 65536:
+            archivemanager::writeMember(output, output.buffer.freeze())
+            output.buffer = bytearray()
+
+private fn tarSource(tar: archivemanager::TarWriter, source: archivemanager::Source, progress: archivemanager::Progress):
+    archivemanager::writeTar(tar, tarfile::memberHeader(source.name, source.size, source.directory, source.metadata))
+    if source.directory:
+        return
+    let handle = archiveOpenInput(source.path)
+    try:
+        let input = archiveio::reader(handle, progress.cancel)
+        if input.size != source.size || archiveInputStamp(handle) != source.stamp:
+            throw "Archive input changed: " + source.path
+        var pos = 0
+        while pos < source.size:
+            var count = source.size - pos
+            if count > 65536:
+                count = 65536
+            archivemanager::writeTar(tar, archiveio::read(input, pos, count))
+            pos += count
+            if progress.done >= 0:
+                atomicAdd(progress.done, count)
+        if archiveInputStamp(handle) != source.stamp:
+            throw "Archive input changed: " + source.path
+    finally:
+        dbFileClose(handle)
+    archivemanager::writeTar(tar, bytearray((512 - source.size % 512) % 512).freeze())
+
+fn create(paths: []string, folder: string, name: string, suffix: string, options: archivemanager::Options, progress: archivemanager::Progress) -> string:
+    if len(paths) == 0:
+        throw "Select files or folders to archive."
+    if folder == "" || name.strip() == "" || len(name.encode()) > 200 || name.find("/") >= 0:
+        throw "Enter a file name of up to 200 bytes."
+    archive::name(name, false)
+    if suffix != ".zip" && suffix != ".tar" && suffix != ".tar.gz" && suffix != ".tar.bz2" && suffix != ".tar.xz":
+        throw "Choose an archive format."
+    var filename = name
+    if !filename.lower().endswith(suffix):
+        filename += suffix
+    let plan = archivemanager::Plan{entries: []archivemanager::Source{}, paths: archive::paths(), total: 0}
+    let roots = []string{}
+    let selected: map[string]bool = {}
+    for path in paths:
+        var clean = path
+        while len(clean) > 1 && clean.endswith("/"):
+            clean = substr(clean, 0, len(clean) - 1)
+        if !mapHas(selected, clean):
+            selected[clean] = true
+            push(roots, clean)
+    # Root selections are usually few. Directory children arrive in byte order.
+    var i = 1
+    while i < len(roots):
+        let root = roots[i]
+        var j = i
+        let name = archivemanager::leaf(root)
+        while j > 0 && archivemanager::leaf(roots[j - 1]) > name:
+            roots[j] = roots[j - 1]
+            j -= 1
+        roots[j] = root
+        i += 1
+    for path in roots:
+        archivemanager::collect(plan, path, archivemanager::leaf(path), options, 0, progress.cancel)
+    if progress.total >= 0:
+        atomicStore(progress.total, plan.total)
+
+    let destination = archivemanager::joinPath(folder, filename)
+    let temporary = archivemanager::joinPath(folder, ".tj-archive-" + secureRandom(10).hex())
+    let handle = archiveio::startOutput(temporary)
+    try:
+        let output = archiveio::writer(handle, progress.cancel, -1)
+        if suffix == ".zip":
+            let zip = zipfile::stream(output)
+            for item in plan.entries:
+                zipfile::addFile(zip, item.path, item.name, item.directory, item.size, item.stamp, options.level, progress.done, item.metadata)
+            zipfile::finish(zip)
+        else:
+            let tar = archivemanager::TarWriter{output: output, suffix: suffix, level: options.level, buffer: bytearray()}
+            for item in plan.entries:
+                archivemanager::tarSource(tar, item, progress)
+            archivemanager::writeTar(tar, bytearray(1024).freeze())
+            if len(tar.buffer) > 0:
+                archivemanager::writeMember(tar, tar.buffer.freeze())
+        archiveio::cancelled(progress.cancel)
+        dbFileSync(handle)
+        archiveio::cancelled(progress.cancel)
+        archivePublish(handle, temporary, destination)
+    finally:
+        try:
+            dbFileUnlink(handle, temporary)
+        finally:
+            dbFileClose(handle)
+    return destination
+
+fn suffix(name: string) -> string:
+    let lower = name.lower()
+    for suffix in []string{".tar.bz2", ".tar.gz", ".tar.xz", ".tbz2", ".tbz", ".tgz", ".txz", ".tar", ".zip"}:
+        if lower.endswith(suffix):
+            return suffix
+    throw "Choose a ZIP, TAR, TAR.GZ, TAR.BZ2 or TAR.XZ archive."
+    return ""
+
+struct OpenArchive:
+    original: int
+    temporary: int
+    path: string
+    input: archiveio::Reader
+    members: []archive::Member
+    stamp: string
+
+fn close(open: archivemanager::OpenArchive):
+    try:
+        if open.temporary >= 0:
+            try:
+                dbFileUnlink(open.temporary, open.path)
+            finally:
+                dbFileClose(open.temporary)
+    finally:
+        dbFileClose(open.original)
+
+fn open(path: string, scratch: string, progress: archivemanager::Progress) -> archivemanager::OpenArchive:
+    let format = archivemanager::suffix(path)
+    let handle = archiveOpenInput(path)
+    let opened = archivemanager::OpenArchive{original: handle, temporary: -1, path: "", input: archiveio::emptyReader(), members: []archive::Member{}, stamp: ""}
+    try:
+        let stamp = archiveInputStamp(handle)
+        let input = archiveio::reader(handle, progress.cancel)
+        opened.input = input
+        if format == ".zip":
+            opened.members = zipfile::readDirectory(input)
+        else:
+            if format != ".tar":
+                opened.path = archivemanager::joinPath(scratch, ".tj-unpack-" + secureRandom(10).hex())
+                opened.temporary = archiveio::startOutput(opened.path)
+                let out = archiveio::writer(opened.temporary, progress.cancel, progress.done)
+                if format == ".tar.gz" || format == ".tgz":
+                    gzip::decodeFile(input, out, 1099511627776)
+                elif format == ".tar.bz2" || format == ".tbz2" || format == ".tbz":
+                    bzip::decodeFile(input, out, 1099511627776)
+                else:
+                    xz::decodeFile(input, out, 1099511627776)
+                opened.input = archiveio::reader(opened.temporary, progress.cancel)
+            opened.members = tarfile::readDirectory(opened.input)
+        if stamp != archiveInputStamp(handle):
+            throw "Archive input changed during indexing."
+        opened.stamp = archiveInputStamp(opened.input.handle)
+        if opened.temporary < 0 && opened.stamp != stamp:
+            throw "Archive input changed during indexing."
+        return opened
+    catch error:
+        archivemanager::close(opened)
+        throw error
+    return opened
+
+private fn selected(name: string, selection: []string) -> bool:
+    if len(selection) == 0:
+        return true
+    for path in selection:
+        if name == path || name.startswith(path + "/"):
+            return true
+    return false
+
+private fn copyMember(input: archiveio::Reader, item: archive::Member, path: string, progress: archivemanager::Progress):
+    let handle = archiveio::startOutput(path)
+    try:
+        let out = archiveio::writer(handle, progress.cancel, progress.done)
+        var crc = 0
+        if item.method == 8:
+            let result = deflate::decodeFile(input, item.offset, item.offset + item.packed, item.size, out)
+            if result.next != item.offset + item.packed:
+                throw "Unexpected bytes after ZIP compressed data."
+            crc = result.crc
+        else:
+            crc = archiveio::copy(input, item.offset, item.size, out)
+        if out.offset != item.size || (item.crc >= 0 && item.crc != crc):
+            throw "Archive member size or checksum mismatch: " + item.name
+        dbFileSync(handle)
+    catch error:
+        dbFileUnlink(handle, path)
+        throw error
+    finally:
+        dbFileClose(handle)
+
+private fn cleanup(files: []string, directories: []string):
+    for path in files:
+        let handle = archiveOpenInput(path)
+        try:
+            dbFileUnlink(handle, path)
+        finally:
+            dbFileClose(handle)
+    var remaining = len(directories)
+    while remaining > 0:
+        remaining -= 1
+        archiveRemoveDirectory(directories[remaining])
+
+fn extract(path: string, folder: string, selection: []string, progress: archivemanager::Progress) -> string:
+    if folder == "":
+        throw "Choose a destination folder."
+    let format = archivemanager::suffix(path)
+    let opened = archivemanager::open(path, folder, progress)
+    try:
+        var bytes = 0
+        let members = []archive::Member{}
+        for item in opened.members:
+            if archivemanager::selected(item.name, selection):
+                if item.size > 1099511627776 - bytes:
+                    throw "Selected archive members exceed one TiB."
+                bytes += item.size
+                push(members, item)
+        if len(selection) > 0 && len(members) == 0:
+            throw "No archive member matches the selection."
+        if progress.total >= 0:
+            atomicStore(progress.done, 0)
+            atomicStore(progress.total, bytes)
+        let filename = archivemanager::leaf(path)
+        var stem = substr(filename, 0, len(filename) - len(format))
+        if stem == "" || stem == "." || stem == ".." || len(stem.encode()) > 200:
+            stem = "Archive"
+        let base = archivemanager::joinPath(folder, stem + " extracted")
+        var root = base
+        if !makePrivateDirectory(root):
+            root = base + "-" + secureRandom(5).hex()
+            if !makePrivateDirectory(root):
+                throw "Cannot create a new extraction folder."
+        let files = []string{}
+        let directories = []string{root}
+        let created: map[string]bool = {}
+        try:
+            for item in members:
+                archiveio::cancelled(progress.cancel)
+                let parts = split(item.name, "/")
+                var parent = root
+                var count = len(parts) - 1
+                if item.directory:
+                    count += 1
+                var i = 0
+                while i < count:
+                    parent = archivemanager::joinPath(parent, parts[i])
+                    if !mapHas(created, parent):
+                        if !makePrivateDirectory(parent):
+                            throw "Could not create extraction directory."
+                        push(directories, parent)
+                        created[parent] = true
+                    i += 1
+                if !item.directory:
+                    let output = archivemanager::joinPath(root, item.name)
+                    archivemanager::copyMember(opened.input, item, output, progress)
+                    push(files, output)
+            if opened.stamp != archiveInputStamp(opened.input.handle):
+                throw "Archive input changed during extraction."
+            archiveio::cancelled(progress.cancel)
+        catch error:
+            archivemanager::cleanup(files, directories)
+            throw error
+        return root
+    finally:
+        archivemanager::close(opened)
+    return ""

@@ -1,0 +1,689 @@
+# Resolve source imports relative to the importing file. Modules are parsed
+# once and merged dependency-first so declarations are visible to the checker.
+fn pathDirectory(path: string) -> string:
+    var i = len(path) - 1
+    while i >= 0:
+        if charAt(path, i) == "/":
+            return substr(path, 0, i + 1)
+        i = i - 1
+    return ""
+
+fn baseName(path: string) -> string:
+    var i = len(path) - 1
+    while i >= 0:
+        if charAt(path, i) == "/":
+            return substr(path, i + 1, len(path) - i - 1)
+        i = i - 1
+    return path
+
+fn hasPath(paths: []string, path: string) -> bool:
+    var i = 0
+    while i < len(paths):
+        if paths[i] == path:
+            return true
+        i = i + 1
+    return false
+
+fn moduleCandidate(base: string, module: string) -> string:
+    var target = base + module
+    if len(target) < 3 || substr(target, len(target) - 3, 3) != ".tj":
+        if fileExists(target + ".tj"):
+            return target + ".tj"
+        if fileExists(target + "/mod.tj"):
+            return target + "/mod.tj"
+        if fileExists(target + "/index.tj"):
+            return target + "/index.tj"
+    if fileExists(target):
+        return target
+    return ""
+
+fn resolveModule(importer: string, module: string) -> string:
+    if module.startswith("/"):
+        return moduleCandidate("",module)
+    let relative = moduleCandidate(pathDirectory(importer), module)
+    if relative != "":
+        return relative
+    let searchPath = getEnv("TJ_PATH")
+    if searchPath != "":
+        let roots = split(searchPath, ":")
+        var i = 0
+        while i < len(roots):
+            if roots[i] != "":
+                let candidate = moduleCandidate(roots[i] + "/", module)
+                if candidate != "":
+                    return candidate
+            i = i + 1
+    if module.startswith("lib/") && executablePath().startswith("/"):
+        let installed = moduleCandidate(pathDirectory(executablePath()), module)
+        if installed != "":
+            return installed
+        let shared = moduleCandidate(pathDirectory(executablePath()) + "../lib/tj/", module)
+        if shared != "":
+            return shared
+    return ""
+
+# Import aliases resolve the actual target namespace, not the filename.
+fn declaredModuleNamespace(ts: []Token) -> string:
+    var depth = 0
+    var i = 0
+    while i<len(ts):
+        let t = ts[i]
+        if t.kind=="INDENT":
+            depth += 1
+        elif t.kind=="DEDENT":
+            depth -= 1
+        if depth==0 && t.kind=="IDENT" && t.text=="namespace" && i+2<len(ts) && ts[i+1].kind=="IDENT" && ts[i+2].kind=="NEWLINE":
+            return ts[i+1].text
+        i += 1
+    return ""
+
+fn rewriteImportAliases(ts: []Token, aliases: map[string]string) -> []Token:
+    if len(aliases)==0:
+        return ts
+    let out = []Token{}
+    var depth = 0
+    var i = 0
+    while i<len(ts):
+        let t = ts[i]
+        if t.kind=="INDENT":
+            depth += 1
+        elif t.kind=="DEDENT":
+            depth -= 1
+        if depth==0 && t.kind=="import" && i+4<len(ts) && ts[i+2].kind=="IDENT" && ts[i+2].text=="as":
+            push(out,t)
+            push(out,ts[i+1])
+            i += 4
+            continue
+        if t.kind=="IDENT" && i+3<len(ts) && ts[i+1].kind==":" && ts[i+2].kind==":" && ts[i+3].kind=="IDENT" && mapHas(aliases,t.text):
+            push(out,makeToken(t.kind,aliases[t.text],t.line,t.col))
+        else:
+            push(out,t)
+        i += 1
+    return out
+
+struct ModuleVisibility:
+    owners: map[string]string
+    moduleNS: map[string]string
+    privateNames: map[string]bool
+
+fn registerModulePrivate(ts: []Token, ns: string, vis: ModuleVisibility) -> string:
+    var depth = 0
+    var i = 0
+    while i<len(ts):
+        let t = ts[i]
+        if t.kind=="INDENT":
+            depth += 1
+        elif t.kind=="DEDENT":
+            depth -= 1
+        if depth==0 && (t.kind=="private" || t.kind=="public"):
+            if ns=="" || i+2>=len(ts) || !namespaceDeclKind(ts[i+1].kind) || ts[i+2].kind!="IDENT":
+                return "module visibility requires a named namespace declaration"
+            if t.kind=="private":
+                vis.privateNames[namespaceSymbol(ns,ts[i+2].text)] = true
+        i += 1
+    return ""
+
+# Reject explicit private type names in exported declaration signatures.
+fn checkPublicModuleTypes(ts: []Token,ns: string,vis: ModuleVisibility) -> string:
+    if ns=="":
+        return ""
+    var depth = 0
+    var exported = false
+    var aggregate = false
+    var i = 0
+    while i<len(ts):
+        if ts[i].kind=="INDENT":
+            depth += 1
+            i += 1
+            continue
+        if ts[i].kind=="DEDENT":
+            depth -= 1
+            i += 1
+            continue
+        let start = i
+        while i<len(ts) && ts[i].kind!="NEWLINE" && ts[i].kind!="EOF":
+            i += 1
+        let stop = i
+        i += 1
+        if start==stop:
+            continue
+        var j = start
+        let hidden = ts[j].kind=="private" || ts[j].kind=="protected"
+        if hidden || ts[j].kind=="public":
+            j += 1
+        if j>=stop:
+            continue
+        if depth==0:
+            exported = !hidden && namespaceDeclKind(ts[j].kind)
+            aggregate = exported && ts[j].kind!="fn" && ts[j].kind!="var"
+        if !exported || (depth!=0 && !(depth==1 && aggregate && !hidden)):
+            continue
+        var end=stop
+        if depth==0 && ts[j].kind=="var":
+            if j+2>=end || ts[j+2].kind!=":":
+                return "public module global requires explicit type"
+            var k=j+3
+            while k<end:
+                if ts[k].kind=="=":
+                    end=k
+                    break
+                k+=1
+        while j+3<end:
+            if ts[j].kind=="IDENT" && ts[j+1].kind==":" && ts[j+2].kind==":" && ts[j+3].kind=="IDENT" && mapHas(vis.privateNames,namespaceSymbol(ts[j].text,ts[j+3].text)):
+                return "public declaration exposes private module type "+ts[j].text+"::"+ts[j+3].text
+            j += 1
+    return ""
+
+fn checkModuleVisibility(ts: []Token, ns: string, visible: map[string]bool, vis: ModuleVisibility) -> string:
+    var i = 0
+    while i+3<len(ts):
+        let t = ts[i]
+        if t.kind=="IDENT" && ts[i+1].kind==":" && ts[i+2].kind==":" && ts[i+3].kind=="IDENT":
+            if !mapHas(visible,t.text):
+                return "namespace "+t.text+" is not directly imported"
+            if t.text!=ns && mapHas(vis.privateNames,namespaceSymbol(t.text,ts[i+3].text)):
+                return "private module symbol "+t.text+"::"+ts[i+3].text
+        i += 1
+    return ""
+
+# One read-only scan replaces the namespace, visibility, and import scans
+# on ordinary modules. Positive flags still invoke the original validators.
+struct ModuleScan:
+    namespaceName: string
+    imports: bool
+    visibility: bool
+    qualified: bool
+
+fn scanModule(ts: []Token) -> ModuleScan:
+    let result=ModuleScan{namespaceName:"",imports:false,visibility:false,qualified:false}
+    var depth=0
+    var i=0
+    while i<len(ts):
+        let t=ts[i]
+        if t.kind=="INDENT":
+            depth+=1
+        elif t.kind=="DEDENT":
+            depth-=1
+        elif depth==0:
+            if t.kind=="import":
+                result.imports=true
+            elif t.kind=="private" || t.kind=="public":
+                result.visibility=true
+            elif result.namespaceName=="" && t.kind=="IDENT" && t.text=="namespace" && i+2<len(ts) && ts[i+1].kind=="IDENT" && ts[i+2].kind=="NEWLINE":
+                result.namespaceName=ts[i+1].text
+        if t.kind==":" && i+1<len(ts) && ts[i+1].kind==":":
+            result.qualified=true
+        i+=1
+    return result
+
+fn loadModule(ast: ASTStore, path: string, loaded: []string, stack: []string) -> int:
+    let vis = ModuleVisibility{owners:{},moduleNS:{},privateNames:{}}
+    let context=newTemplateContext()
+    let tree=loadModuleTemplates(ast,path,loaded,stack,context,vis)
+    if compilerPackedGet(ast.kinds,tree)==kindProgram():
+        attachGenericMethods(ast,tree,context)
+    return tree
+
+fn loadModuleTemplates(ast: ASTStore, path: string, loaded: []string, stack: []string, context: TemplateContext, vis: ModuleVisibility) -> int:
+    let canonical = canonicalPath(path)
+    if hasPath(loaded, canonical):
+        return node(ast, 27, "", "", ast.emptyNodes, ast.emptyNodes, ast.emptyParams, false, Token{kind: "EOF", text: "", line: 1, col: 1})
+    if hasPath(stack, canonical):
+        var chain = "TJ module import cycle: "
+        var i = 0
+        var inCycle = false
+        while i < len(stack):
+            if stack[i] == canonical:
+                inCycle = true
+            if inCycle:
+                if chain != "TJ module import cycle: ":
+                    chain = chain + " -> "
+                chain = chain + stack[i]
+            i = i + 1
+        chain = chain + " -> " + canonical
+        return node(ast, 24, chain, "", ast.emptyNodes, ast.emptyNodes, ast.emptyParams, false, Token{kind: "EOF", text: "", line: 1, col: 1})
+
+    var nextStack: []string = []string{}
+    var si = 0
+    while si < len(stack):
+        push(nextStack, stack[si])
+        si = si + 1
+    push(nextStack, canonical)
+
+    let traceFrontend=getEnv("TJ_COMPILER_FRONTEND_TRACE")=="1"
+    var frontendStart=monotonicMillis()
+    let source = readFile(canonical)
+    var tokens=[]Token{}
+    if getEnv("TJ_COMPILER_PACKED_LEX")=="1" && getEnv("TJ_COMPILER_ASCII_LEXER")!="0" && len(source)==compilerStringByteLen(source):
+        let packed=lexPackedAscii(source)
+        if packedPlainModule(packed,context) && getEnv("TJ_COMPILER_FRONTEND_SCAN")!="0" && getEnv("TJ_COMPILER_TEMPLATE_PREFLIGHT")!="0":
+            if traceFrontend:
+                printError("TJ frontend lex ms="+toString(monotonicMillis()-frontendStart)+" tokens="+toString(packed.count)+" module="+canonical)
+                printError("TJ frontend imports/visibility ms=0 module="+canonical)
+                printError("TJ frontend direct packed lexer module="+canonical)
+            frontendStart=monotonicMillis()
+            let tree=parsePackedPlain(ast,packed)
+            if traceFrontend:
+                printError("TJ frontend expand/parse ms="+toString(monotonicMillis()-frontendStart)+" module="+canonical)
+            if toString(astValue(ast,tree))!="":
+                return tree
+            # Same merged module result shape as the ordinary loader.
+            push(loaded,canonical)
+            let merged= nodeAt(ast,27,"","",ast.emptyNodes, ast.emptyNodes, ast.emptyParams,false,compilerPackedGet(ast.lines,tree),compilerPackedGet(ast.columns,tree))
+            compilerPackedSet(ast.children,merged,compilerPackedGet(ast.children,tree))
+            return merged
+        tokens=unpackTokenArena(packed)
+    else:
+        tokens=lex(source)
+    if traceFrontend:
+        printError("TJ frontend lex ms="+toString(monotonicMillis()-frontendStart)+" tokens="+toString(len(tokens))+" module="+canonical)
+    frontendStart=monotonicMillis()
+    let fastScan=getEnv("TJ_COMPILER_FRONTEND_SCAN")!="0"
+    let scan=scanModule(tokens)
+    var ownNS=scan.namespaceName
+    if !fastScan:
+        ownNS=declaredModuleNamespace(tokens)
+    if ownNS!="":
+        if mapHas(vis.owners,ownNS) && vis.owners[ownNS]!=canonical:
+            return nodeAt(ast,24,"duplicate module namespace "+ownNS,"",ast.emptyNodes, ast.emptyNodes, ast.emptyParams,false,1,1)
+        vis.owners[ownNS] = canonical
+        vis.moduleNS[canonical] = ownNS
+    if scan.visibility || !fastScan:
+        let issue = registerModulePrivate(tokens,ownNS,vis)
+        if issue!="":
+            return nodeAt(ast,24,issue,"",ast.emptyNodes, ast.emptyNodes, ast.emptyParams,false,1,1)
+    let visible: map[string]bool = {ownNS:true}
+    var merged: []int = []int{}
+    let aliases: map[string]string = {}
+    var i = 0
+    var depth = 0
+    while (scan.imports || !fastScan) && i < len(tokens):
+        let t = tokens[i]
+        if t.kind == "INDENT":
+            depth += 1
+        if t.kind == "DEDENT":
+            depth -= 1
+        if depth == 0 && t.kind == "import":
+            if i + 1 >= len(tokens) || tokens[i+1].kind != "STRING":
+                return nodeAt(ast, 24, "import expects a quoted module name", "", ast.emptyNodes, ast.emptyNodes, ast.emptyParams, false, t.line, t.col)
+            let module = irUnquote(tokens[i+1].text)
+            let target = resolveModule(canonical, module)
+            if target == "":
+                return nodeAt(ast, 24, "module " + module + " not found (searched relative to importer and TJ_PATH)", "", ast.emptyNodes, ast.emptyNodes, ast.emptyParams, false, t.line, t.col)
+            let dependency = loadModuleTemplates(ast, target, loaded, nextStack, context,vis)
+            if compilerPackedGet(ast.kinds, dependency) == kindModuleError():
+                return dependency
+            if toString(astValue(ast, dependency)) != "":
+                return dependency
+            let ns = mapGet(vis.moduleNS,canonicalPath(target),"")
+            if ns!="":
+                visible[ns] = true
+            if i+2<len(tokens) && tokens[i+2].kind=="IDENT" && tokens[i+2].text=="as":
+                if i+4>=len(tokens) || tokens[i+3].kind!="IDENT" || tokens[i+4].kind!="NEWLINE":
+                    return nodeAt(ast,24,"import alias requires a single identifier","",ast.emptyNodes, ast.emptyNodes, ast.emptyParams,false,t.line,t.col)
+                let alias = tokens[i+3].text
+                if mapHas(aliases,alias):
+                    return nodeAt(ast,24,"duplicate import alias "+alias,"",ast.emptyNodes, ast.emptyNodes, ast.emptyParams,false,t.line,t.col)
+                if ns=="":
+                    return nodeAt(ast,24,"import alias requires a named namespace module","",ast.emptyNodes, ast.emptyNodes, ast.emptyParams,false,t.line,t.col)
+                aliases[alias] = ns
+            var j = 0
+            while j < astEdgeLen(ast,compilerPackedGet(ast.children,dependency)):
+                push(merged, astEdgeGet(ast,compilerPackedGet(ast.children,dependency), j))
+                j += 1
+        i += 1
+    let rewritten = rewriteImportAliases(tokens,aliases)
+    if ownNS!="" || scan.qualified || !fastScan:
+        let publicIssue = checkPublicModuleTypes(rewritten,ownNS,vis)
+        if publicIssue!="":
+            return node(ast,27,"",publicIssue,ast.emptyNodes, ast.emptyNodes, ast.emptyParams,false,tokens[0])
+        let accessIssue = checkModuleVisibility(rewritten,ownNS,visible,vis)
+        if accessIssue!="":
+            return nodeAt(ast,24,accessIssue,"",ast.emptyNodes, ast.emptyNodes, ast.emptyParams,false,1,1)
+    if traceFrontend:
+        printError("TJ frontend imports/visibility ms="+toString(monotonicMillis()-frontendStart)+" module="+canonical)
+    frontendStart=monotonicMillis()
+    let tree = parseWithTemplates(ast, rewritten, context)
+    if traceFrontend:
+        printError("TJ frontend expand/parse ms="+toString(monotonicMillis()-frontendStart)+" module="+canonical)
+    if toString(astValue(ast, tree)) != "":
+        return tree
+    i = 0
+    while i < astEdgeLen(ast,compilerPackedGet(ast.children,tree)):
+        let item = astEdgeGet(ast,compilerPackedGet(ast.children,tree), i)
+        if compilerPackedGet(ast.kinds, item) != kindImport():
+            push(merged, item)
+        i += 1
+    push(loaded, canonical)
+    return nodeAt(ast, 27, "", "", merged, []int{}, []Param{}, false, compilerPackedGet(ast.lines, tree), compilerPackedGet(ast.columns, tree))
+
+fn fail(message: string):
+    printError(message)
+    exit(1)
+
+fn usage():
+    printError("TJ native compiler")
+    printError("Usage: tjc <run|check|tokens|emit-ir|build> file.tj [-o output] [-O0|-O1|-O2|-O3|-Os]")
+    printError("       tjc file.tj [output] [-O0|-O1|-O2|-O3|-Os]")
+    printError("       tjc file.tj -o output")
+    printError("Build requires clang (LLVM toolchain) on PATH.")
+
+fn usageError():
+    usage()
+    exit(2)
+
+fn outputPath(cli: []string, defaultPath: string) -> string:
+    var output = defaultPath
+    var i = 2
+    while i < len(cli):
+        if cli[i] == "-o":
+            if i + 1 >= len(cli):
+                printError("-o requires an output path")
+                usageError()
+                return ""
+            output = cli[i + 1]
+            if output == "" || output.startswith("-"):
+                printError("invalid output path: " + output + "; use ./ for filenames starting with -")
+                usageError()
+                return ""
+            i = i + 2
+        else if (cli[0] == "build" || cli[0] == "emit-ir") && isOptimization(cli[i]):
+            i = i + 1
+        else:
+            printError("unexpected argument: " + cli[i])
+            usageError()
+            return ""
+    return output
+
+
+fn isOptimization(value: string) -> bool:
+    return value == "-O0" || value == "-O1" || value == "-O2" || value == "-O3" || value == "-Os"
+
+fn optimizationLevel(cli: []string) -> string:
+    var level = ""
+    var i = 2
+    while i < len(cli):
+        if cli[i] == "-o" && (cli[0] == "build" || cli[0] == "emit-ir"):
+            i = i + 2
+        else if isOptimization(cli[i]):
+            level = cli[i]
+            i = i + 1
+        else:
+            printError("unexpected argument: " + cli[i])
+            usageError()
+            return ""
+    return level
+
+# Keep these settings aligned with the Go driver in internal/tj/llvm.go.
+fn toolchainEnvironment() -> []string:
+    let result: []string=[]string{}
+    for name in []string{"PATH","HOME","TMPDIR","SDKROOT","DEVELOPER_DIR","MACOSX_DEPLOYMENT_TARGET","TJ_CACHE_DIR","TJ_GUI_BACKEND","WAYLAND_DISPLAY","TJ_CACHE_MAX_MB","TJ_NATIVE_LTO","TJ_NATIVE_PACKED_PROFILE","XDG_CACHE_HOME"}:
+        let value=getEnv(name)
+        if value!="":
+            push(result,name+"="+value)
+    return result
+
+# Compiler installation assets are not source modules. Never consult cwd or TJ_PATH.
+fn trustedInstallFile(root: string, relative: string) -> string:
+    if !root.startswith("/"):
+        return ""
+    var base = canonicalPath(root)
+    if !base.endswith("/"):
+        base = base + "/"
+    let candidate = base + relative
+    if fileExists(candidate) && canonicalPath(candidate) == candidate && compilerTrustedAsset(base,relative):
+        return candidate
+    return ""
+
+fn installationFile(relative: string) -> string:
+    let exe = executablePath()
+    if exe.startswith("/"):
+        let dir = pathDirectory(exe)
+        let local = trustedInstallFile(dir,relative)
+        if local != "":
+            return local
+        let installed = trustedInstallFile(dir+"../lib/tj",relative)
+        if installed != "":
+            return installed
+    return trustedInstallFile(getEnv("TJ_BUILD_SCRIPTS_ROOT"),relative)
+
+fn safeToolchainPath() -> bool:
+    let path = getEnv("PATH")
+    if path == "" || path.startswith(":") || path.endswith(":") || path.find("::")>=0:
+        return false
+    for dir in split(path,":"):
+        if !dir.startswith("/"):
+            return false
+    for name in []string{"TJ_CACHE_DIR","XDG_CACHE_HOME","TMPDIR"}:
+        let value=getEnv(name)
+        if value!="" && !value.startswith("/"):
+            return false
+    return true
+
+# Link staged IR using only the helper from the trusted installation.
+fn linkNative(runtime: string, ir: string, output: string, level: string) -> int:
+    var opt = level
+    if opt == "":
+        opt = "-O3"
+    if !safeToolchainPath():
+        printError("native toolchain PATH or configured location is not absolute")
+        return 2
+    let script = installationFile("dist/scripts/link-native.sh")
+    if script == "":
+        printError("native build requires trusted dist/scripts/link-native.sh; set TJ_BUILD_SCRIPTS_ROOT to an absolute installation root")
+        return 2
+    return runProcessEnv("/bin/sh", [script, runtime, ir, output, opt],toolchainEnvironment())
+
+fn runtimePath() -> string:
+    let configured = getEnv("TJ_RUNTIME")
+    if configured != "":
+        if configured.startswith("/") && fileExists(configured):
+            let resolved=canonicalPath(configured)
+            if compilerTrustedAsset(pathDirectory(resolved),baseName(resolved)):
+                return resolved
+        return ""
+    return installationFile("runtime/tj_runtime.c")
+
+fn compileSource(ast: ASTStore, input: string, forEmission: bool) -> int:
+    let profile: bool = getEnv("TJ_COMPILER_PHASE_TRACE") == "1"
+    let started: int = monotonicMillis()
+    let tree = loadModule(ast, input, []string{}, []string{})
+    if profile:
+        printError("TJ compiler phase: load/parse ms=" + intToString(monotonicMillis() - started))
+    if compilerPackedGet(ast.kinds, tree) == kindModuleError():
+        fail(toString(ast.texts[tree]))
+        return nodeAt(ast, 10, toString(ast.texts[tree]), "", ast.emptyNodes, ast.emptyNodes, ast.emptyParams, false, compilerPackedGet(ast.lines, tree), compilerPackedGet(ast.columns, tree))
+    if toString(astValue(ast, tree)) != "":
+        fail("parser error: " + toString(astValue(ast, tree)))
+        return tree
+    compilerEpoch()
+    compilerArenaPhase(1)
+    let checkStarted: int = monotonicMillis()
+    let diagnostic = checkProgram(ast, tree)
+    if profile:
+        printError("TJ compiler phase: check ms=" + intToString(monotonicMillis() - checkStarted))
+    if diagnostic != "":
+        if substr(diagnostic, 0, 3) == "TJ:":
+            fail(diagnostic)
+        else:
+            fail("type error: " + diagnostic)
+        return nodeAt(ast, 10, diagnostic, "", ast.emptyNodes, ast.emptyNodes, ast.emptyParams, false, compilerPackedGet(ast.lines, tree), compilerPackedGet(ast.columns, tree))
+    if forEmission:
+        # Retire construction-only indexes before pruning and edge compaction
+        # allocate their work queues. Numeric IDs and type nodes stay live.
+        if getEnv("TJ_COMPILER_KEEP_FRONTEND_INDEX")!="1":
+            ast.typeIDs={"":1}
+        ast.typeInstances={"":0}
+        ast.arrayTypes=bytearray(4)
+        ast.mapTypes={0:0}
+        if getEnv("TJ_COMPILER_AST_PRUNE") != "0":
+            astPrune(ast, tree)
+        astSeal(ast)
+        compilerEpoch()
+        compilerArenaPhase(2)
+    return tree
+
+# Return only the emitted text, not the AST or checker graph. The native
+# root frame for this helper ends before the caller requests collection.
+fn compileDraft(input: string, options: CompilerOptions) -> IRModuleDraft:
+    let ast=astNew()
+    let tree=compileSource(ast,input,true)
+    return irPrepareConfiguredLLVM(ast,tree,options)
+
+fn compileIR(input: string, options: CompilerOptions) -> string:
+    # This call boundary drops the AST and per-function lowering state before
+    # finalization. Collection remains under the normal runtime policy.
+    let draft=compileDraft(input,options)
+    compilerEpoch()
+    return irFinishConfiguredLLVM(draft)
+
+# Bounded per-function streaming; reference string mode is available for tests.
+fn compileIRFile(input:string,options:CompilerOptions,output:string)->string:
+    if getEnv("TJ_COMPILER_STREAM_IR")=="0":
+        let ir=compileIR(input,options)
+        if substr(ir,0,6)=="ERROR:":
+            return ir
+        let workspace=compilerBuildTempDir()
+        if workspace=="":
+            return "ERROR: cannot create private compiler workspace"
+        let stage=workspace+"/program.ll"
+        if !writeFile(stage,ir) || !compilerPublishArtifact(stage,output,false):
+            return "ERROR: cannot publish LLVM IR"
+        return ""
+    let draft=compileDraft(input,options)
+    compilerEpoch()
+    return irFinishConfiguredLLVMToFile(draft,output)
+
+fn checkInput(input: string):
+    let ast = astNew()
+    compileSource(ast, input, false)
+
+fn main():
+    let backend=getEnv("TJ_COMPILER_BACKEND")
+    if backend!="strict" && backend!="":
+        fail("unknown TJ_COMPILER_BACKEND: "+backend)
+        return
+    compilerGCProfile()
+    compilerArenaPhase(0)
+    var cli = args()
+    if len(cli) == 0:
+        usageError()
+        return
+    # Normalize shorthand into the same build parser as the explicit command.
+    let first = cli[0]
+    if len(first) >= 3 && substr(first,len(first)-3,3)==".tj":
+        let normalized=["build",first]
+        var i=1
+        if len(cli)==1:
+            push(normalized,"-o")
+            push(normalized,"a.out")
+        else if !cli[1].startswith("-"):
+            push(normalized,"-o")
+            push(normalized,cli[1])
+            i=2
+        while i<len(cli):
+            push(normalized,cli[i])
+            i+=1
+        cli=normalized
+    let command=cli[0]
+    if command == "help" || command == "--help" || command == "-h":
+        usage()
+        return
+    if len(cli) < 2:
+        usageError()
+        return
+    let input = cli[1]
+    if len(input) < 3 || substr(input, len(input) - 3, 3) != ".tj":
+        fail("source file must use .tj extension")
+        return
+
+    if command == "tokens":
+        if len(cli) != 2:
+            usageError()
+            return
+        checkInput(input)
+        let tokens = lex(readFile(input))
+        var i = 0
+        while i < len(tokens):
+            printToken(tokens[i].kind, tokens[i].text, tokens[i].line, tokens[i].col)
+            i = i + 1
+        return
+
+    if command == "check":
+        if len(cli) != 2:
+            usageError()
+            return
+        checkInput(input)
+        println("OK", input)
+        return
+
+    if command == "emit-ir":
+        let defaultOutput = substr(baseName(input), 0, len(baseName(input)) - 3) + ".ll"
+        let output = outputPath(cli, defaultOutput)
+        if output == "":
+            return
+        let ir = compileIRFile(input, compilerOptions(optimizationLevel(cli)), output)
+        compilerEpoch()
+        if substr(ir, 0, 6) == "ERROR:":
+            fail("LLVM error: " + ir)
+            return
+        println("Emitted LLVM IR", input, "->", output)
+        return
+
+    if command == "build":
+        let defaultOutput = substr(baseName(input), 0, len(baseName(input)) - 3)
+        let output = outputPath(cli, defaultOutput)
+        if output == "":
+            return
+        let workspace = compilerBuildTempDir()
+        if workspace == "":
+            fail("cannot create private compiler workspace; check absolute TMPDIR")
+            return
+        let irPath = workspace + "/program.ll"
+        let ir = compileIRFile(input, compilerOptions(optimizationLevel(cli)), irPath)
+        compilerEpoch()
+        if substr(ir, 0, 6) == "ERROR:":
+            fail("LLVM error: " + ir)
+            return
+        let runtime = runtimePath()
+        if runtime == "":
+            fail("cannot locate runtime/tj_runtime.c; set TJ_BUILD_SCRIPTS_ROOT or TJ_RUNTIME to an absolute trusted path")
+            return
+        let staged=workspace+"/program"
+        let status = linkNative(runtime, irPath, staged, optimizationLevel(cli))
+        if status != 0:
+            exit(status)
+            return
+        if !compilerPublishArtifact(staged,output,true):
+            fail("cannot publish native executable")
+            return
+        println("Built native executable", input, "->", output)
+        return
+
+    if command == "run":
+        let workspace = compilerBuildTempDir()
+        if workspace == "":
+            fail("cannot create private compiler workspace; check absolute TMPDIR")
+            return
+        let output = workspace + "/program"
+        let irPath = workspace + "/program.ll"
+        let ir = compileIRFile(input, compilerOptions(optimizationLevel(cli)), irPath)
+        compilerEpoch()
+        if substr(ir, 0, 6) == "ERROR:":
+            fail("LLVM error: " + ir)
+            return
+        let runtime = runtimePath()
+        if runtime == "":
+            fail("cannot locate runtime/tj_runtime.c; set TJ_BUILD_SCRIPTS_ROOT or TJ_RUNTIME to an absolute trusted path")
+            return
+        let status = linkNative(runtime, irPath, output, optimizationLevel(cli))
+        if status != 0:
+            exit(status)
+            return
+        let noArgs: []string = []string{}
+        let runStatus = runProcess(output, noArgs)
+        if runStatus != 0:
+            exit(runStatus)
+        return
+
+    usageError()

@@ -1,0 +1,38 @@
+import "lib/child"
+
+fn main():
+    let process=child::start("/bin/sh",[]string{"-c","printf '%s' \"$1\"; printf ':stderr' >&2; exit 7","sh","literal [a]; $b"})
+    let original=process.id
+    var output=bytes.fromhex("")
+    let until=monotonicMillis()+5000
+    var done=false
+    while !done && monotonicMillis()<until:
+        # Empty nonblocking reads are not EOF. Observe exit first, then
+        # drain the pipe, so a read before the last child write cannot be
+        # mistaken for completion merely because status now reports exit.
+        let status=child::status(process)
+        let data=child::read(process)
+        output=output.concat(data)
+        if status>=0 && len(data)==0:
+            if status!=7:
+                throw "child exit status"
+            done=true
+        taskYield()
+    if !done || output.decode()!="literal [a]; $b:stderr" || !child::close(process):
+        throw "child output"
+    var stale=false
+    try:
+        childNativeStatus(original)
+    catch err:
+        stale=true
+    if !stale:
+        throw "stale child handle"
+    let pending=child::start("/bin/sleep",[]string{"60"})
+    if pending.id==original || child::close(pending) || !child::terminate(pending):
+        throw "child termination"
+    let deadline=monotonicMillis()+5000
+    while child::status(pending)<0 && monotonicMillis()<deadline:
+        taskYield()
+    if child::status(pending)!=143 || !child::close(pending):
+        throw "child reap"
+    println("Native child: PASS")

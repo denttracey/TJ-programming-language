@@ -1,0 +1,85 @@
+# Native ABI must retain managed fields at every poll and return.
+struct Packet:
+    count: int
+    name: string
+    data: []int
+fn makePacket(n: int, name: string, data: []int) -> Packet:
+    return Packet{count:n,name:name,data:data}
+fn updatePacket(p: Packet, flag: bool, rounds: int, name: string, data: []int) -> int:
+    if flag:
+        p.name = name
+        p.data = data
+        p.count = p.count + 3
+    else:
+        p.count = p.count - 2
+    var i = 0
+    while i < rounds:
+        p.count = p.count + 1
+        i += 1
+    return p.count
+fn updateBoth(a: Packet, b: Packet, flag: bool, name: string, data: []int) -> int:
+    if flag:
+        a.name = name
+        b.data = data
+        a.count = a.count + 2
+        b.count = b.count + 3
+    else:
+        a.count = a.count + 1
+        b.count = b.count + 1
+    return a.count + b.count
+fn readUpdate(n: int, flag: bool, rounds: int, oldName: string, oldData: []int, newName: string, newData: []int) -> int:
+    let p = makePacket(n,oldName,oldData)
+    let alias = p
+    let v = updatePacket(p,flag,rounds,newName,newData)
+    return v + alias.count + len(alias.name) + alias.data[0]
+fn readBoth(n: int, flag: bool, oldName: string, oldData: []int, newName: string, newData: []int) -> int:
+    let a = makePacket(n,oldName,oldData)
+    let b = makePacket(n+1,oldName,oldData)
+    let r = updateBoth(a,b,flag,newName,newData)
+    return r+a.count+b.count+len(a.name)+b.data[0]
+fn aliasUpdate(n: int, flag: bool, oldName: string, oldData: []int, newName: string, newData: []int) -> int:
+    let a = makePacket(n,oldName,oldData)
+    let r = updateBoth(a,a,flag,newName,newData)
+    return r+a.count+len(a.name)+a.data[0]
+fn freshName(n: int, data: []int) -> Packet:
+    return Packet{count:n,name:"new string",data:data}
+fn handoff(n: int, data: []int) -> int:
+    let p = freshName(n,data)
+    return p.count+len(p.name)+p.data[0]
+fn replaceLoop(p: Packet, rounds: int, first: string, firstData: []int, second: string, secondData: []int) -> int:
+    var i = 0
+    while i < rounds:
+        if i == 1:
+            p.name = second
+            p.data = secondData
+            return p.count
+        p.name = first
+        p.data = firstData
+        p.count = p.count + 1
+        i += 1
+    return p.count
+fn readLoop(n: int, rounds: int, first: string, firstData: []int, second: string, secondData: []int) -> int:
+    let p = makePacket(n,first,firstData)
+    let alias = p
+    let r = replaceLoop(p,rounds,first,firstData,second,secondData)
+    return r+alias.count+len(alias.name)+alias.data[0]
+fn main():
+    let old = [5,6]
+    let newData = [9,10]
+    if readUpdate(10,true,4,"old",old,"longer",newData) != 49:
+        throw "true CFG mutation mismatch"
+    if readUpdate(10,false,0,"old",old,"longer",newData) != 24:
+        throw "false CFG mutation mismatch"
+    if readBoth(10,true,"old",old,"longer",newData) != 67:
+        throw "distinct mutable identities mismatch"
+    if aliasUpdate(10,true,"old",old,"longer",newData) != 60:
+        throw "aliased mutable identities mismatch"
+    if handoff(10,newData)!=29:
+        throw "reference return handoff mismatch"
+    if readLoop(10,0,"old",old,"longer",newData)!=28:
+        throw "zero-iteration reference loop mismatch"
+    if readLoop(10,1,"old",old,"longer",newData)!=30:
+        throw "single-iteration reference loop mismatch"
+    if readLoop(10,3,"old",old,"longer",newData)!=37:
+        throw "early-return reference loop mismatch"
+    println("Native CFG mutable aggregates: PASS")

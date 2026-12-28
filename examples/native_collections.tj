@@ -1,0 +1,9 @@
+# TJ v1.2 native collection literals
+fn main():
+    let scores = [10, 20, 30]
+    let names = ["Ada", "Grace", "Linus"]
+    let person = {"name": "Ada", "role": "Engineer"}
+    println(scores)
+    println(names)
+    println(person["name"])
+    println(person)

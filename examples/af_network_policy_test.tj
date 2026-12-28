@@ -1,0 +1,17 @@
+import "lib/bt_client"
+fn main():
+    if btClientShouldStartDht(5,1,false,4999,5000):
+        throw "DHT started too early"
+    if !btClientShouldStartDht(5,1,false,5000,5000):
+        throw "DHT stalled behind tracker candidates"
+    if !btClientShouldStartDht(0,0,true,0,5000):
+        throw "DHT missing after empty tracker"
+    if btClientShouldStartDht(5,0,true,5000,5000):
+        throw "DHT started before attempting peers"
+    let malformed = btClientStartEndpoint("[::1]x80", "", "", 1000)
+    if malformed.error != "invalid peer endpoint" || malformed.fd >= 0:
+        throw "malformed endpoint accepted"
+    let shortEndpoint = btClientStartEndpoint("[::1]", "", "", 1000)
+    if shortEndpoint.error != "invalid peer endpoint" || shortEndpoint.fd >= 0:
+        throw "truncated endpoint accepted"
+    println("network policy: PASS")

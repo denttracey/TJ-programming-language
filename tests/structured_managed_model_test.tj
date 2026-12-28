@@ -1,0 +1,83 @@
+import "../selfhost/ir/model"
+fn verifyManaged(kind: string) -> bool:
+    let f = sirNew("managed", ["array.i64", "i64"], "i64", sirEmptyRegistry())
+    if kind != "missing-param-root":
+        sirEmit(f, 0, "void", "root", "", [0])
+    let boxed = sirEmit(f, 0, "box.i64", "box", "", [1])
+    if kind != "missing-box-root":
+        var id = boxed
+        if kind == "wrong-root":
+            id = 0
+        sirEmit(f, 0, "void", "root", "", [id])
+    var typ = "array.i64"
+    if kind == "wrong-element":
+        typ = "array.double"
+    let array = sirEmit(f, 0, typ, "array.new", "", [boxed])
+    if kind != "missing-array-root":
+        sirEmit(f, 0, "void", "root", "", [array])
+    var index = boxed
+    if kind == "wrong-index":
+        index = 1
+    let result = sirEmit(f, 0, "i64", "array.read", "", [array, index])
+    f.blocks[0].end = SIRTerminator{kind: "ret", value: result, targets: []int{}}
+    if kind.startswith("cycle-"):
+        let b = sirAddBlock(f)
+        f.blocks[0].end = SIRTerminator{kind: "br", value: -1, targets: [b]}
+        if kind == "cycle-with-poll":
+            sirEmit(f, b, "void", "poll", "", []int{})
+        f.blocks[b].end = SIRTerminator{kind: "br", value: -1, targets: [b]}
+    let verified = sirVerify(f)
+    if kind == "valid":
+        let lines = sirLowerBody(f)
+        return verified.ok && lines[0] == "; TJ structured body" && lines[2] == "%sir.gc.roots = alloca [3 x ptr]"
+    return verified.ok == (kind == "cycle-with-poll")
+fn verifyPhi(wrong: bool) -> bool:
+    let f = sirNew("phi", ["i1", "i64"], "i64", sirEmptyRegistry())
+    let yes = sirAddBlock(f)
+    let no = sirAddBlock(f)
+    let join = sirAddBlock(f)
+    f.blocks[0].end = SIRTerminator{kind: "cond", value: 0, targets: [yes, no]}
+    let a = sirEmit(f, yes, "i64", "add", "", [1, 1])
+    let b = sirEmit(f, no, "i64", "sub", "", [1, 1])
+    f.blocks[yes].end = SIRTerminator{kind: "br", value: -1, targets: [join]}
+    f.blocks[no].end = SIRTerminator{kind: "br", value: -1, targets: [join]}
+    var left = a
+    if wrong:
+        left = b
+    let result = sirEmitPhi(f, join, "i64", [left, b], [yes, no])
+    f.blocks[join].end = SIRTerminator{kind: "ret", value: result, targets: []int{}}
+    return sirVerify(f).ok != wrong
+fn verifyFold(kind: string) -> bool:
+    var typ = "i64"
+    if kind == "escape":
+        typ = "array.i64"
+    let f = sirNew("private", ["i64"], typ, sirEmptyRegistry())
+    let boxed = sirEmit(f, 0, "box.i64", "box", "", [0])
+    sirEmit(f, 0, "void", "root", "", [boxed])
+    let a = sirEmit(f, 0, "array.i64", "array.new", "", [boxed])
+    sirEmit(f, 0, "void", "root", "", [a])
+    var result = a
+    if kind != "escape":
+        var index: int = 0
+        if kind == "constant":
+            index = sirEmit(f, 0, "i64", "const", "0", []int{})
+        let ix = sirEmit(f, 0, "box.i64", "box", "", [index])
+        sirEmit(f, 0, "void", "root", "", [ix])
+        result = sirEmit(f, 0, "i64", "array.read", "", [a, ix])
+    f.blocks[0].end = SIRTerminator{kind: "ret", value: result, targets: []int{}}
+    if !sirVerify(f).ok:
+        return false
+    let folded = sirFoldPrivateArrays(f)
+    if kind == "constant":
+        return sirManagedRootCount(folded) == 0 && folded.blocks[0].end.value == 0 && sirManagedRootCount(f) == 3
+    return sirManagedRootCount(folded) == sirManagedRootCount(f)
+fn main():
+    let cases = ["valid", "missing-param-root", "missing-box-root", "wrong-root", "wrong-index", "wrong-element", "missing-array-root", "cycle-without-poll", "cycle-with-poll"]
+    for i := 0; i < len(cases); i++:
+        if !verifyManaged(cases[i]):
+            throw "managed verifier failed " + cases[i]
+    if !verifyPhi(false) || !verifyPhi(true):
+        throw "phi edge verifier failed"
+    if !verifyFold("constant") || !verifyFold("dynamic") || !verifyFold("escape"):
+        throw "private array fold verifier failed"
+    println("Structured managed roots and CFG verifier: PASS (8 negative cases)")

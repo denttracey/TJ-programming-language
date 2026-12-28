@@ -1,0 +1,16 @@
+fn identity[T](value: T) -> T:
+    return value
+fn head[T](values: []T) -> T:
+    return values[0]
+fn pair[A,B](a: A,b: B) -> (A,B):
+    return a,b
+fn both[T](a: T,b: T) -> T:
+    return b
+fn fromParam(x: string) -> string:
+    return identity(x)
+fn main():
+    let n: int64 = 42
+    let words: []string = []string{"hello"}
+    let x,y = pair(n,"ok")
+    println(identity(42),identity("hello"),identity(true),identity(-1),identity(2.5))
+    println(x,y,head(words),fromParam("param"),both(n,7))

@@ -1,0 +1,37 @@
+struct Leaf:
+    amount: int
+
+struct Bundle:
+    items: []Leaf
+    table: map[string]Leaf
+    name: string
+
+fn makeLeaf(n: int) -> Leaf:
+    return Leaf{amount: n}
+
+fn makeBundle(n: int) -> Bundle:
+    let a = makeLeaf(n)
+    let b = makeLeaf(n + 2)
+    return Bundle{items: [a, b], table: {"left": a, "right": b}, name: "bundle"}
+
+fn lookup(b: Bundle, key: string) -> Leaf:
+    return b.table[key]
+
+fn nested(n: int) -> int:
+    let b = makeBundle(n)
+    let alias = lookup(b, "right")
+    alias.amount = 22
+    b.items[0] = makeLeaf(20)
+    b.table["left"] = b.items[0]
+    return b.table["left"].amount + alias.amount
+
+fn floatKey() -> int:
+    let m = {1.5: 42}
+    return m[1.5]
+
+fn boolKey() -> int:
+    let m = {true: 42}
+    return m[true]
+
+fn main():
+    println(nested(10), floatKey(), boolKey())

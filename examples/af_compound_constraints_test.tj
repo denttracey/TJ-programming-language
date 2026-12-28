@@ -1,0 +1,14 @@
+interface Named:
+    fn name(self) -> string
+interface Scored:
+    fn score(self) -> int
+class Person implements Named, Scored:
+    fn name(self) -> string:
+        return "TJ"
+    fn score(self) -> int:
+        return 42
+fn summarize[T: Named & Scored](x: T) -> string:
+    return x.name()+" "+toString(x.score())
+fn main():
+    let p: Person = Person()
+    println(summarize(p))

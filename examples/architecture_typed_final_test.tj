@@ -1,0 +1,53 @@
+# Direct runtime operations, embedded NUL and UTF-8 literals, dynamic equality,
+# task ABI and exceptional managed returns; no source-body fallback permitted.
+fn step(n:int)->int:
+    return n/7+n%13-n/31
+
+fn sumCalls(n:int)->int:
+    var sum=0
+    var i=0
+    while i<n:
+        sum+=step(i)
+        i+=1
+    return sum
+
+fn mixedCycle(n:int)->int:
+    let marker="root"
+    var i=0
+    var total=0
+    while i<n:
+        if i%2==0:
+            total+=step(i)
+        else:
+            total+=i
+        i+=1
+    return total+len(marker)
+
+fn managedWorker(values:[]int)->int:
+    push(values,7)
+    return len(values)
+
+fn fail()->string:
+    throw "managed throw"
+
+fn caught()->string:
+    try:
+        return fail()
+    catch err:string:
+        return err
+
+fn identity(a:any,b:any)->bool:
+    return a==b
+
+fn main():
+    let literal="A\0é"
+    println(len(bytesEncode(literal)),bytesEncode(literal)[1],literal.find("\0"))
+    let a=[]int{1,2}
+    let alias=a
+    let b=[]int{1,2}
+    println(identity(a,alias),identity(a,b),identity(3,3),identity(3,"3"))
+    println(caught())
+    let t=spawn(step,31)
+    let u=spawn(managedWorker,a)
+    println(join(t),join(u),a[2])
+    println(sumCalls(20),mixedCycle(20))

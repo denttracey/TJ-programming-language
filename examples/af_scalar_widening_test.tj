@@ -1,0 +1,39 @@
+# Every int-to-float boundary evaluates its operand exactly once.
+struct Counter:
+    value: int
+
+fn next(c: Counter) -> int:
+    c.value+=1
+    return c.value
+
+fn widen(c: Counter) -> float64:
+    return next(c)
+
+fn accept(x: float64) -> float64:
+    return x+0.5
+
+fn consume(x: float64):
+    if x!=4.0:
+        throw "void parameter widening"
+
+fn main():
+    let c=Counter{value:0}
+    var x: float64=next(c)
+    if x!=1.0 || c.value!=1:
+        throw "declaration widening"
+    x=next(c)
+    if x!=2.0 || c.value!=2:
+        throw "assignment widening"
+    if accept(next(c))!=3.5 || c.value!=3:
+        throw "parameter widening"
+    consume(next(c))
+    if c.value!=4:
+        throw "void call evaluation"
+    if widen(c)!=5.0 || c.value!=5:
+        throw "return widening"
+    x+=next(c)
+    if x!=8.0 || c.value!=6:
+        throw "compound widening"
+    if next(c)+0.5!=7.5 || c.value!=7:
+        throw "mixed expression evaluation"
+    println("Scalar widening: PASS")

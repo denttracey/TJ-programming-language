@@ -1,0 +1,76 @@
+import "lib/bittorrent"
+
+fn main():
+    let choke = btPeerDecodeFrame("0000000100")
+    if choke.ok != true || choke.kind != "choke":
+        println("FAIL choke")
+        exit(1)
+    let unchoke = btPeerDecodeFrame("0000000101")
+    if unchoke.kind != "unchoke":
+        exit(1)
+    let interested = btPeerDecodeFrame("0000000102")
+    if interested.kind != "interested":
+        exit(1)
+    let notInterested = btPeerDecodeFrame("0000000103")
+    if notInterested.kind != "not_interested":
+        exit(1)
+    let have = btPeerDecodeFrame("000000050400000007")
+    if have.kind != "have" || have.piece != 7:
+        exit(1)
+    let bitfield = btPeerDecodeFrame("0000000305a080")
+    if bitfield.kind != "bitfield" || bitfield.bitfield != "a080":
+        exit(1)
+    let request = btPeerDecodeFrame("0000000d06000000020000040000004000")
+    if request.kind != "request" || request.piece != 2 || request.begin != 1024 || request.blockLength != 16384:
+        exit(1)
+    let cancel = btPeerDecodeFrame("0000000d08000000020000040000004000")
+    if cancel.kind != "cancel":
+        exit(1)
+    let reject = btPeerDecodeFrame("0000000d10000000020000040000004000")
+    if reject.kind != "reject_request":
+        exit(1)
+    let piece = btPeerDecodeFrame("0000000b070000000200000400aabb")
+    if piece.kind != "piece" || piece.blockBytes.hex() != "aabb":
+        exit(1)
+    let port = btPeerDecodeFrame("00000003091ae1")
+    if port.kind != "port" || port.port != 6881:
+        exit(1)
+    let suggest = btPeerDecodeFrame("000000050d00000003")
+    if suggest.kind != "suggest_piece":
+        exit(1)
+    let all = btPeerDecodeFrame("000000010e")
+    if all.kind != "have_all":
+        exit(1)
+    let none = btPeerDecodeFrame("000000010f")
+    if none.kind != "have_none":
+        exit(1)
+    let allowed = btPeerDecodeFrame("000000051100000004")
+    if allowed.kind != "allowed_fast":
+        exit(1)
+    let extended = btPeerDecodeFrame("000000041401aabb")
+    if extended.kind != "extended" || extended.extensionId != 1 || extended.extensionPayloadBytes.hex() != "aabb":
+        exit(1)
+    let keepalive = btPeerDecodeFrame("00000000")
+    if keepalive.kind != "keepalive":
+        exit(1)
+    let invalid = btPeerDecodeFrame("0000000200")
+    if invalid.ok != false:
+        exit(1)
+    var peerState = btPeerNew()
+    peerState.connected = true
+    peerState.fd = -1
+    peerState.choked = true
+    peerState.peerInterested = false
+    peerState.amInterested = false
+    peerState.amChoking = true
+    peerState.bitfield = ""
+    peerState = btPeerApplyMessage(peerState, unchoke)
+    if peerState.choked != false:
+        exit(1)
+    peerState = btPeerApplyMessage(peerState, interested)
+    if peerState.peerInterested != true:
+        exit(1)
+    peerState = btPeerApplyMessage(peerState, bitfield)
+    if peerState.bitfield != "a080":
+        exit(1)
+    println("BitTorrent peer-wire codec and state: PASS")

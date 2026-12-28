@@ -1,0 +1,56 @@
+# Cross-call temporary roots, recursive calls, mutable aggregates, exceptions,
+# binary data, and loop-local reassignment under forced native collection.
+class Box:
+    text: string
+    payload: bytes
+    fn init(self, text: string, payload: bytes):
+        self.text = text
+        self.payload = payload
+    fn label(self) -> string:
+        return self.text + self.payload.hex()
+
+fn makeValue(i: int) -> string:
+    return "value-" + intToString(i)
+
+fn merge(a: string, b: string) -> string:
+    return a + ":" + b
+
+fn recurse(n: int, hold: string) -> string:
+    if n == 0:
+        return hold
+    return merge(hold, recurse(n - 1, "r" + intToString(n)))
+
+fn fail(value: string):
+    throw value
+
+fn main():
+    let bytes = bytes.fromhex("00017f80ff")
+    let box = Box("root-", bytes)
+    let list = []string{"first", "second"}
+    let table = {"a": "alpha", "b": "beta"}
+    var i = 0
+    var last = ""
+    while i < 4000:
+        last = merge(makeValue(i), makeValue(i + 1))
+        list[1] = last
+        table["b"] = last
+        let copy = box.payload.concat(bytes)
+        if copy.hex() != "00017f80ff00017f80ff":
+            throw "binary root lost"
+        if box.label() != "root-00017f80ff" || list[0] != "first" || table["a"] != "alpha":
+            throw "aggregate root lost"
+        if list[1] != last || table["b"] != last:
+            throw "assignment root lost"
+        i = i + 1
+    if last != "value-3999:value-4000" || recurse(4, "outer") != "outer:r4:r3:r2:r1":
+        throw "temporary or recursive root lost"
+    var caught = false
+    try:
+        fail(merge("pending", makeValue(7)))
+    catch err:
+        if err != "pending:value-7":
+            throw "exception root lost"
+        caught = true
+    if !caught:
+        throw "expected exception"
+    println("Native GC roots: PASS")

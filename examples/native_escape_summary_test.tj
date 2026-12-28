@@ -1,0 +1,166 @@
+fn deep0(x: any) -> bool:
+    return deep1(x)
+fn deep1(x: any) -> bool:
+    return deep2(x)
+fn deep2(x: any) -> bool:
+    return deep3(x)
+fn deep3(x: any) -> bool:
+    return deep4(x)
+fn deep4(x: any) -> bool:
+    return deep5(x)
+fn deep5(x: any) -> bool:
+    return deep6(x)
+fn deep6(x: any) -> bool:
+    return deep7(x)
+fn deep7(x: any) -> bool:
+    return deep8(x)
+fn deep8(x: any) -> bool:
+    return deep9(x)
+fn deep9(x: any) -> bool:
+    return deep10(x)
+fn deep10(x: any) -> bool:
+    return deep11(x)
+fn deep11(x: any) -> bool:
+    return deep12(x)
+fn deep12(x: any) -> bool:
+    return deep13(x)
+fn deep13(x: any) -> bool:
+    return deep14(x)
+fn deep14(x: any) -> bool:
+    return x == 7
+fn callDeep(n: int) -> bool:
+    return deep0(n)
+# Direct call escape summaries, including forward declarations and transitive
+# forwarding. Unknown/publishing/recursive uses are conservative fallbacks.
+fn forward(x: any) -> bool:
+    return middle(x)
+fn middle(x: any) -> bool:
+    return readInt(x)
+fn readInt(x: any) -> bool:
+    return x == 7
+fn readFloat(x: any) -> bool:
+    return x == 2.5
+fn readBool(x: any) -> bool:
+    return x == true
+fn readString(x: any) -> bool:
+    return x == "hello"
+fn returned(x: any) -> any:
+    return x
+fn retain(x: any) -> bool:
+    let items: []any = []any{x}
+    return items[0] == 7
+fn unknown(x: any) -> bool:
+    return returned(x) == 7
+fn cycle(x: any) -> bool:
+    if x == 0:
+        return true
+    return cycle(x)
+fn recursiveA(x: any, n: int) -> bool:
+    if n == 0:
+        return x == 7
+    return recursiveB(x, n - 1)
+fn recursiveB(x: any, n: int) -> bool:
+    return recursiveA(x, n)
+fn unsafeA(x: any, n: int) -> any:
+    if n == 0:
+        return x
+    return unsafeB(x, n - 1)
+fn unsafeB(x: any, n: int) -> any:
+    return unsafeA(x, n)
+fn callRecursive(n: int) -> bool:
+    return recursiveA(n, 5)
+fn callUnsafeRecursive(n: int) -> any:
+    return unsafeB(n, 5)
+fn aliasRetain(x: any) -> any:
+    let y: any = x
+    return y
+fn callAliasRetain(n: int) -> any:
+    return aliasRetain(n)
+fn localAlias(x: any) -> bool:
+    let y: any = x
+    return y == 7
+# A fresh pointer return is safe, and mixed parameters are independent.
+fn fresh(x: any) -> any:
+    return x == 7
+fn mixed(escaped: any, read: any) -> []any:
+    if read == 7:
+        return []any{escaped}
+    return []any{0}
+fn lookupAny(m: map[any]int, key: any) -> int:
+    return m[key]
+fn lookupAlias(m: map[any]any, key: any) -> any:
+    return m[key]
+fn callLookupAlias(m: map[any]any, n: int) -> any:
+    return lookupAlias(m, n)
+fn accept(x: any) -> int:
+    if x == 7:
+        return 7
+    return 0
+fn publish(x: any) -> int:
+    let task = spawn(accept, x)
+    return join(task)
+fn callFresh(n: int) -> any:
+    return fresh(n)
+fn callMixed(n: int, m: int) -> []any:
+    return mixed(n, m)
+fn callLookup(m: map[any]int, n: int) -> int:
+    return lookupAny(m, n)
+fn callPublish(n: int) -> int:
+    return publish(n)
+fn callInt(n: int) -> bool:
+    return readInt(n)
+fn callForward(n: int) -> bool:
+    return forward(n)
+fn callFloat(n: float64) -> bool:
+    return readFloat(n)
+fn callBool(n: bool) -> bool:
+    return readBool(n)
+fn callRetain(n: int) -> bool:
+    return retain(n)
+fn callUnknown(n: int) -> bool:
+    return unknown(n)
+fn callCycle(n: int) -> bool:
+    return cycle(n)
+fn callAlias(n: int) -> bool:
+    return localAlias(n)
+fn callReturned(n: int) -> any:
+    return returned(n)
+fn callString() -> bool:
+    return readString("hello")
+fn worker(n: int) -> int:
+    var sum: int = 0
+    var i: int = 0
+    while i < n:
+        if callForward(i % 8):
+            sum += 1
+        if !callFloat(2.5) || !callBool(true):
+            throw "scalar box result changed"
+        if i % 8 == 0:
+            taskYield()
+        i += 1
+    return sum
+fn main():
+    if !callRecursive(7) || callRecursive(8) || callUnsafeRecursive(7) != 7 || callAliasRetain(7) != 7:
+        throw "recursive escape changed result"
+    if !callDeep(7) || callDeep(8):
+        throw "deep forwarding changed result"
+    if !callInt(7) || callInt(0) || !callForward(7) || callForward(8):
+        throw "integer escape summary changed result"
+    if !callFloat(2.5) || callFloat(3.5) || !callBool(true) || callBool(false):
+        throw "float or bool escape summary changed result"
+    if !callRetain(7) || !callUnknown(7) || !callCycle(0) || !callAlias(7) || callReturned(7) != 7 || !callString():
+        throw "conservative escape fallback changed result"
+    let key1: any = 7
+    let key2: any = 8
+    let values: map[any]int = {key1: 31, key2: 41}
+    let aliasValues: map[any]any = {key1: key1, key2: key2}
+    let pair = callMixed(17, 7)
+    if pair[0] != 17 || callMixed(17, 8)[0] != 0 || callFresh(7) != true || callFresh(0) != false:
+        throw "per-parameter summary or fresh result changed"
+    if callLookup(values, 7) != 31 || callLookup(values, 8) != 41 || callLookupAlias(aliasValues, 7) != 7 || callPublish(7) != 7:
+        throw "map lookup or task publication changed"
+    let a = spawn(worker, 32)
+    let b = spawn(worker, 40)
+    if join(a) != 4 || join(b) != 5:
+        throw "concurrent escape summary changed result"
+    println("Interprocedural scalar escape: PASS")

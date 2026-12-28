@@ -1,0 +1,56 @@
+struct GlobalPayload:
+    label: string
+    values: []int
+
+fn initialize():
+    compilerModuleGlobalInit(0,GlobalPayload{label:"retained",values:[41,42]})
+
+fn worker(slot: int)->int:
+    let payload=asType(compilerModuleGlobalRead(slot),"GlobalPayload")
+    compilerModuleGlobalWrite(1,payload.values[1])
+    return payload.values[0]
+
+fn main():
+    initialize()
+    compilerModuleGlobalInit(1,0)
+    var i=0
+    while i<1500:
+        let scratch=[intToString(i),intToString(i+1)]
+        i+=1
+    let payload=asType(compilerModuleGlobalRead(0),"GlobalPayload")
+    if payload.label!="retained" || payload.values[1]!=42:
+        throw "lost module root"
+    let task=spawn(worker,0)
+    if join(task)!=41 || asType(compilerModuleGlobalRead(1),"int")!=42:
+        throw "worker module slot mismatch"
+    compilerModuleGlobalWrite(0,GlobalPayload{label:"replacement",values:[9,10]})
+    i=0
+    while i<1500:
+        let scratch=[intToString(i),intToString(i+1)]
+        i+=1
+    if asType(compilerModuleGlobalRead(0),"GlobalPayload").values[1]!=10:
+        throw "lost replacement root"
+    var rejected=0
+    try:
+        compilerModuleGlobalRead(2)
+    catch err: string:
+        if err=="module global not initialized":
+            rejected+=1
+    try:
+        compilerModuleGlobalInit(1,0)
+    catch err: string:
+        if err=="module global already initialized":
+            rejected+=1
+    try:
+        compilerModuleGlobalWrite(3,0)
+    catch err: string:
+        if err=="module global not initialized":
+            rejected+=1
+    try:
+        compilerModuleGlobalRead(-1)
+    catch err: string:
+        if err=="invalid module global slot":
+            rejected+=1
+    if rejected!=4:
+        throw "invalid slot operations accepted"
+    println("Module global storage: PASS")

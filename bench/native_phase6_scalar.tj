@@ -1,0 +1,10 @@
+fn scalarStep(n: int) -> int:
+    return n / 7 + n % 13 - n / 31
+
+fn main():
+    var i = 0
+    var checksum = 0
+    while i < 3000000:
+        checksum += scalarStep(i)
+        i += 1
+    println(checksum)

@@ -1,0 +1,1249 @@
+# Native TJ BitTorrent v1 block download engine. Active pieces use mutable binary buffers.
+import "bittorrent"
+import "torrent"
+
+struct DownloadFailures:
+    rejectedRequests: int
+    expiredRequests: int
+    lateBlocks: int
+    unmatchedBlocks: int
+    mismatchedBlocks: int
+    invalidBlocks: int
+    invalidBitfields: int
+    pieceHashFailures: int
+    diskWriteFailures: int
+    resumeWriteFailures: int
+    trackerFailures: int
+    peerFailures: int
+    badPieceCount: int
+
+struct DownloadRates:
+    startTimeMs: int
+    lastRateSampleMs: int
+    downloadRateBytesPerSecond: int
+    peakRateBytesPerSecond: int
+    rateSamples: int
+    verifiedRate: int
+    verifiedRateAt: int
+    verifiedRateBytes: int
+    verifiedPeakRate: int
+
+struct BlockRequest:
+    active: bool
+    peer: int
+    piece: int
+    begin: int
+    length: int
+
+struct BlockSlot:
+    primary: BlockRequest
+    duplicate: BlockRequest
+    primaryTick: int
+    duplicateTick: int
+    received: bool
+    sources: []int
+
+fn btEmptyRequest() -> BlockRequest:
+    return BlockRequest{active: false, peer: -1, piece: -1, begin: 0, length: 0}
+
+fn btBlockRequest(peer: int, piece: int, begin: int, length: int) -> BlockRequest:
+    return BlockRequest{active: true, peer: peer, piece: piece, begin: begin, length: length}
+
+struct DownloadEngine:
+    ok: bool
+    destination: string
+    name: string
+    infoHashHex: string
+    multiFile: bool
+    fileCount: int
+    totalLength: int
+    pieceLength: int
+    pieceCount: int
+    pieceHashes: bytes
+    completedBytes: int
+    verifiedCount: int
+    pendingCount: int
+    requestsSent: int
+    blocksReceived: int
+    uploadedBytes: int
+    releasedRequests: int
+    writtenBytes: int
+    complete: bool
+    lastVerified: bool
+    lastError: string
+    lastErrorCategory: string
+    endgame: bool
+    endgameThreshold: int
+    selectionCursor: int
+    webCount: int
+    webStart: int
+    webTailInitialized: bool
+    webTail: int
+    webVerifiedPieces: int
+    webVerifiedBytes: int
+    resumeGeneration: int
+    resumeSlot: int
+    duplicateRequests: int
+    cancelledDuplicates: int
+    reputationEvents: int
+    adaptiveWindowChanges: int
+    error: string
+    diskBacked: bool
+    wallClockRequests: bool
+    receivedBytes: int
+    currentTick: int
+    failures: DownloadFailures
+    rates: DownloadRates
+    blocks: map[string]BlockSlot
+    cancels: map[string]BlockRequest
+    slotInts: map[string]int
+    slotStrings: map[string]string
+    slotBools: map[string]bool
+    files: []TorrentFile
+    fileWritten: []bool
+    pieces: []bytes
+    verified: []bool
+    diskWritten: []bool
+    pieceBuffers: []bytearray
+    availability: []int
+    webReserved: []bool
+
+fn btDownloadCreateError(message: string) -> DownloadEngine:
+    let blocks: map[string]BlockSlot = {"": BlockSlot{primary: btEmptyRequest(), duplicate: btEmptyRequest(), primaryTick: 0, duplicateTick: 0, received: false, sources: []int{}}}
+    let cancels: map[string]BlockRequest = {"": btEmptyRequest()}
+    return DownloadEngine{ok: false, destination: "", name: "", infoHashHex: "", multiFile: false, fileCount: 0, totalLength: 0, pieceLength: 0, pieceCount: 0, pieceHashes: bytes.fromhex(""), completedBytes: 0, verifiedCount: 0, pendingCount: 0, requestsSent: 0, blocksReceived: 0, uploadedBytes: 0, releasedRequests: 0, writtenBytes: 0, complete: false, lastVerified: false, lastError: "", lastErrorCategory: "", endgame: false, endgameThreshold: 0, selectionCursor: 0, webCount: 0, webStart: 0, webTailInitialized: false, webTail: 0, webVerifiedPieces: 0, webVerifiedBytes: 0, resumeGeneration: 0, resumeSlot: 0, duplicateRequests: 0, cancelledDuplicates: 0, reputationEvents: 0, adaptiveWindowChanges: 0, error: message, diskBacked: false, wallClockRequests: false, receivedBytes: 0, currentTick: 0, failures: DownloadFailures{rejectedRequests: 0, expiredRequests: 0, lateBlocks: 0, unmatchedBlocks: 0, mismatchedBlocks: 0, invalidBlocks: 0, invalidBitfields: 0, pieceHashFailures: 0, diskWriteFailures: 0, resumeWriteFailures: 0, trackerFailures: 0, peerFailures: 0, badPieceCount: 0}, rates: DownloadRates{startTimeMs: 0, lastRateSampleMs: 0, downloadRateBytesPerSecond: 0, peakRateBytesPerSecond: 0, rateSamples: 0, verifiedRate: 0, verifiedRateAt: 0, verifiedRateBytes: 0, verifiedPeakRate: 0}, blocks: blocks, cancels: cancels, slotInts: {"reserved2": 0}, slotStrings: {"reserved": ""}, slotBools: {"reserved": false}, files: []TorrentFile{}, fileWritten: []bool{}, pieces: []bytes{}, verified: []bool{}, diskWritten: []bool{}, pieceBuffers: []bytearray{}, availability: []int{}, webReserved: []bool{}}
+
+
+fn btDownloadPieceLength(engine: DownloadEngine, piece: int) -> int:
+    let total = engine.totalLength
+    let pieceLength = engine.pieceLength
+    let remaining = total - piece * pieceLength
+    if remaining < pieceLength:
+        return remaining
+    return pieceLength
+
+fn btDownloadBlockLength(engine: DownloadEngine, piece: int, begin: int) -> int:
+    let remaining = btDownloadPieceLength(engine, piece) - begin
+    if remaining <= 0:
+        return 0
+    if remaining > 16384:
+        return 16384
+    return remaining
+
+fn btDownloadRequestKey(piece: int, begin: int) -> string:
+    return toString(piece) + ":" + toString(begin)
+
+# Missing slots are logically empty. Only an actual TCP request/block creates
+# a mutable slot; web-only downloads allocate no per-block request records.
+fn btDownloadReadSlot(engine: DownloadEngine, key: string) -> BlockSlot:
+    return mapGet(engine.blocks, key, engine.blocks[""])
+
+fn btDownloadWriteSlot(engine: DownloadEngine, key: string) -> BlockSlot:
+    if key == "":
+        throw "empty block key"
+    if !mapHas(engine.blocks, key):
+        engine.blocks[key] = BlockSlot{primary: btEmptyRequest(), duplicate: btEmptyRequest(), primaryTick: 0, duplicateTick: 0, received: false, sources: []int{}}
+    return engine.blocks[key]
+
+fn btDownloadCreate(torrent: Torrent, destination: string) -> DownloadEngine:
+    if torrent.multiFile && !torrentSafeComponent(torrent.name):
+        return btDownloadCreateError("unsafe multi-file torrent root name")
+    let total = torrent.length
+    let pieceLength = torrent.pieceLength
+    let pieceCount = torrent.pieceCount
+    if total <= 0 || pieceLength <= 0 || pieceLength > 67108864 || pieceCount <= 0 || destination == "" || destination.find("\0") >= 0:
+        return btDownloadCreateError("invalid torrent size, piece count, or destination")
+    let expectedPieces = 1 + (total - 1) / pieceLength
+    if pieceCount != expectedPieces || len(torrent.pieces) % 20 != 0 || len(torrent.pieces) / 20 != pieceCount:
+        return btDownloadCreateError("invalid torrent size, piece count, destination, or piece hashes")
+    if torrent.multiFile:
+        if len(torrent.files) == 0:
+            return btDownloadCreateError("invalid multi-file metadata")
+        var expectedOffset = 0
+        for file in torrent.files:
+            if file.length < 0 || file.offset != expectedOffset || file.length > total - expectedOffset || !btDownloadSafeRelativePath(file.path):
+                return btDownloadCreateError("invalid multi-file path, length, or offset metadata")
+            expectedOffset += file.length
+        if expectedOffset != total:
+            return btDownloadCreateError("multi-file lengths do not match torrent total length")
+    elif len(torrent.files) != 0:
+        return btDownloadCreateError("unexpected multi-file layout")
+    let blocks: map[string]BlockSlot = {"": BlockSlot{primary: btEmptyRequest(), duplicate: btEmptyRequest(), primaryTick: 0, duplicateTick: 0, received: false, sources: []int{}}}
+    let cancels: map[string]BlockRequest = {"": btEmptyRequest()}
+    var engine = DownloadEngine{ok: true, destination: destination, name: torrent.name, infoHashHex: torrent.infoHash.hex(), multiFile: torrent.multiFile, fileCount: len(torrent.files), totalLength: total, pieceLength: pieceLength, pieceCount: pieceCount, pieceHashes: torrent.pieces, completedBytes: 0, verifiedCount: 0, pendingCount: 0, requestsSent: 0, blocksReceived: 0, uploadedBytes: 0, releasedRequests: 0, writtenBytes: 0, complete: false, lastVerified: false, lastError: "", lastErrorCategory: "", endgame: false, endgameThreshold: 8, selectionCursor: 0, webCount: 0, webStart: -1, webTailInitialized: false, webTail: -1, webVerifiedPieces: 0, webVerifiedBytes: 0, resumeGeneration: 0, resumeSlot: 0, duplicateRequests: 0, cancelledDuplicates: 0, reputationEvents: 0, adaptiveWindowChanges: 0, error: "", diskBacked: false, wallClockRequests: false, receivedBytes: 0, currentTick: 0, failures: DownloadFailures{rejectedRequests: 0, expiredRequests: 0, lateBlocks: 0, unmatchedBlocks: 0, mismatchedBlocks: 0, invalidBlocks: 0, invalidBitfields: 0, pieceHashFailures: 0, diskWriteFailures: 0, resumeWriteFailures: 0, trackerFailures: 0, peerFailures: 0, badPieceCount: 0}, rates: DownloadRates{startTimeMs: monotonicMillis(), lastRateSampleMs: monotonicMillis(), downloadRateBytesPerSecond: 0, peakRateBytesPerSecond: 0, rateSamples: 0, verifiedRate: 0, verifiedRateAt: 0, verifiedRateBytes: 0, verifiedPeakRate: 0}, blocks: blocks, cancels: cancels, slotInts: {"reserved2": 0}, slotStrings: {"reserved": ""}, slotBools: {"reserved": false}, files: []TorrentFile{}, fileWritten: []bool{}, pieces: []bytes{}, verified: []bool{}, diskWritten: []bool{}, pieceBuffers: []bytearray{}, availability: []int{}, webReserved: []bool{}}
+    for file in torrent.files:
+        push(engine.files, TorrentFile{path: file.path, length: file.length, offset: file.offset})
+        push(engine.fileWritten, false)
+    let emptyPiece = bytes.fromhex("")
+    let emptyBuffer = bytearray()
+    var piece = 0
+    while piece < pieceCount:
+        push(engine.pieces, emptyPiece)
+        push(engine.verified, false)
+        push(engine.diskWritten, false)
+        push(engine.pieceBuffers, emptyBuffer)
+        push(engine.availability, 0)
+        push(engine.webReserved, false)
+        piece += 1
+    return engine
+
+
+fn btDownloadBitfieldValid(bitfieldHex: string, pieceCount: int) -> bool:
+    if pieceCount <= 0 || len(bitfieldHex) % 2 != 0 || len(bitfieldHex) != ((pieceCount + 7) / 8) * 2:
+        return false
+    if pieceCount % 8 != 0:
+        let unused = 8 - (pieceCount % 8)
+        let lastByte = beHexByte(bitfieldHex, len(bitfieldHex) - 2)
+        if lastByte % btPow2(unused) != 0:
+            return false
+    return true
+
+fn btDownloadPeerHasPiece(peer: PeerSession, piece: int) -> bool:
+    if piece < 0 || peer.peerHasNone == true:
+        return false
+    if peer.peerHasAll == true:
+        return true
+    return btBitfieldHas(peer.bitfield, piece)
+
+# Track each peer's advertised pieces exactly once per state transition. This
+# keeps availability counts stable across scheduler ticks and enables rarest-first.
+fn btDownloadObservePeer(engine: DownloadEngine, peer: PeerSession, peerIndex: int) -> DownloadEngine:
+    if engine.ok != true || peerIndex < 0 || peer.connected != true:
+        return engine
+    let observedKey = "observed:" + toString(peerIndex)
+    let signature = toString(peer.peerHasAll) + ":" + toString(peer.peerHasNone) + ":" + peer.bitfield
+    if asString(mapGet(engine.slotStrings, observedKey, "")) == signature:
+        return engine
+    engine.slotStrings[observedKey] = signature
+    var piece = 0
+    while piece < engine.pieceCount:
+        var hasPiece = btDownloadPeerHasPiece(peer, piece)
+        let seenKey = "seen:" + toString(peerIndex) + ":" + toString(piece)
+        let oldValue = asString(mapGet(engine.slotStrings, seenKey, ""))
+        var newValue = "0"
+        if hasPiece:
+            newValue = "1"
+        if oldValue == "1" && newValue == "0":
+            let oldAvailability = engine.availability[piece]
+            if oldAvailability > 0:
+                engine.availability[piece] = oldAvailability - 1
+        if hasPiece && oldValue != "1":
+            engine.availability[piece] = engine.availability[piece] + 1
+        engine.slotStrings[seenKey] = newValue
+        piece += 1
+    return engine
+
+# Finish an already-started piece before opening new work. Preserve rarest-first
+# for untouched pieces and retain the rotating cursor for equal availability.
+fn btDownloadSelectRarest(engine: DownloadEngine, peer: PeerSession, allowDuplicate: bool) -> (int, int):
+    var bestPiece = -1
+    var bestBegin = -1
+    var bestAvailability = 2147483647
+    var duplicatePiece = -1
+    var duplicateBegin = -1
+    let pieceCount = engine.pieceCount
+    let start = engine.selectionCursor
+    var offset = 0
+    while offset < pieceCount:
+        let piece = (start + offset) % pieceCount
+        let pieceKey = toString(piece)
+        if !engine.verified[piece] && engine.webReserved[piece] != true && btDownloadPeerHasPiece(peer, piece):
+            var begin = 0
+            var candidate = -1
+            var started = false
+            let length = btDownloadPieceLength(engine, piece)
+            while begin < length:
+                let key = btDownloadRequestKey(piece, begin)
+                let requested = btDownloadReadSlot(engine, key).primary
+                let duplicate = btDownloadReadSlot(engine, key).duplicate
+                if btDownloadReadSlot(engine, key).received || requested.active || duplicate.active:
+                    started = true
+                if !btDownloadReadSlot(engine, key).received:
+                    if !requested.active && !duplicate.active && candidate < 0:
+                        candidate = begin
+                    elif allowDuplicate && requested.active && !duplicate.active && duplicatePiece < 0 && requested.peer != peer.peerIndex:
+                        duplicatePiece = piece
+                        duplicateBegin = begin
+                begin += 16384
+            if candidate >= 0:
+                if started:
+                    return piece, candidate
+                let available = engine.availability[piece]
+                if available < bestAvailability:
+                    bestPiece = piece
+                    bestBegin = candidate
+                    bestAvailability = available
+        offset += 1
+    if bestPiece >= 0:
+        return bestPiece, bestBegin
+    if duplicatePiece >= 0:
+        return duplicatePiece, duplicateBegin
+    return -1, -1
+
+# HTTP owns complete, untouched pieces, whereas TCP owns individual blocks.
+# Reserve before starting any HTTP operation, and never steal a peer's block.
+fn btDownloadWebPieceFree(engine: DownloadEngine, piece: int) -> bool:
+    let p = toString(piece)
+    if engine.verified[piece] || engine.webReserved[piece] == true || len(engine.pieceBuffers[piece]) != 0:
+        return false
+    var begin = 0
+    let length = btDownloadPieceLength(engine, piece)
+    while begin < length:
+        let key = btDownloadRequestKey(piece, begin)
+        if btDownloadReadSlot(engine, key).received || btDownloadReadSlot(engine, key).primary.active || btDownloadReadSlot(engine, key).duplicate.active:
+            return false
+        begin += 16384
+    return true
+
+fn btDownloadWebReserve(engine: DownloadEngine, limit: int) -> DownloadEngine:
+    if engine.diskBacked != true || engine.complete == true || engine.webCount > 0 || limit < 1:
+        return engine
+    # TCP normally starts from the front. Reserve from the opposite end to
+    # avoid competing with the peer selection cursor and partially filled pieces.
+    var piece = engine.pieceCount - 1
+    if engine.webTailInitialized == true:
+        piece = engine.webTail
+    while piece >= 0 && engine.verified[piece]:
+        piece -= 1
+    engine.webTailInitialized = true
+    engine.webTail = piece
+    var count = 0
+    var start = -1
+    while piece >= 0 && count < limit:
+        if btDownloadWebPieceFree(engine, piece):
+            engine.webReserved[piece] = true
+            start = piece
+            count += 1
+        elif count > 0:
+            break
+        piece -= 1
+    engine.webStart = start
+    engine.webCount = count
+    return engine
+
+# The runtime reports only the verified, successfully written contiguous prefix.
+# Failed/uncommitted pieces return to the shared pool without any progress credit.
+fn btDownloadWebFinish(engine: DownloadEngine, committed: int) -> DownloadEngine:
+    let count = engine.webCount
+    let start = engine.webStart
+    var valid = committed
+    if valid < 0 || valid > count:
+        valid = 0
+    var i = 0
+    while i < count:
+        let piece = start + i
+        let key = toString(piece)
+        if engine.webReserved[piece] == true:
+            if i < valid && !engine.verified[piece]:
+                let length = btDownloadPieceLength(engine, piece)
+                engine.verified[piece] = true
+                engine.diskWritten[piece] = true
+                engine.verifiedCount = engine.verifiedCount + 1
+                engine.completedBytes = engine.completedBytes + length
+                engine.writtenBytes = engine.writtenBytes + length
+                engine.webVerifiedPieces = engine.webVerifiedPieces + 1
+                engine.webVerifiedBytes = engine.webVerifiedBytes + length
+            engine.webReserved[piece] = false
+        i += 1
+    engine.webCount = 0
+    engine.webStart = -1
+    engine.complete = engine.verifiedCount == engine.pieceCount && engine.writtenBytes == engine.totalLength
+    if engine.complete == true && engine.multiFile == true && !btDownloadNormalizeDisk(engine):
+        engine.complete = false
+        engine.failures.diskWriteFailures = engine.failures.diskWriteFailures + 1
+        engine.lastError = "multi-file destination normalization failed"
+    return engine
+
+# Millisecond request clocks are independent of event-loop frequency.
+fn btDownloadClock(engine: DownloadEngine) -> int:
+    if engine.wallClockRequests == true:
+        return monotonicMillis()
+    return engine.currentTick
+
+fn btDownloadPeerTimeout(engine: DownloadEngine, peerIndex: int) -> int:
+    let suffix = toString(peerIndex)
+    var timeout = asInt(mapGet(engine.slotInts, "rtt:" + suffix, 0)) + 4 * asInt(mapGet(engine.slotInts, "rttVar:" + suffix, 0))
+    if asInt(mapGet(engine.slotInts, "rtt:" + suffix, 0)) <= 0:
+        timeout = 10000
+    if timeout < 3000:
+        timeout = 3000
+    timeout = timeout * (1 + asInt(mapGet(engine.slotInts, "backoff:" + suffix, 0)))
+    if timeout > 60000:
+        timeout = 60000
+    return timeout
+
+fn btDownloadPeerWindow(engine: DownloadEngine, peerIndex: int) -> int:
+    let suffix = toString(peerIndex)
+    var window = asInt(mapGet(engine.slotInts, "cwnd:" + suffix, 0))
+    if window < 2:
+        window = 4
+    if window > 16:
+        window = 16
+    return window
+
+fn btDownloadPeerLoss(engine: DownloadEngine, peerIndex: int) -> DownloadEngine:
+    let suffix = toString(peerIndex)
+    var window = btDownloadPeerWindow(engine, peerIndex) / 2
+    if window < 2:
+        window = 2
+    engine.slotInts["cwnd:" + suffix] = window
+    engine.slotInts["ackCredit:" + suffix] = 0
+    let backoff = asInt(mapGet(engine.slotInts, "backoff:" + suffix, 0))
+    if backoff < 5:
+        engine.slotInts["backoff:" + suffix] = backoff + 1
+    return engine
+
+fn btDownloadPeerAck(engine: DownloadEngine, peerIndex: int, sample: int) -> DownloadEngine:
+    let suffix = toString(peerIndex)
+    if sample > 0 && sample <= 60000:
+        var rtt = asInt(mapGet(engine.slotInts, "rtt:" + suffix, 0))
+        var variation = asInt(mapGet(engine.slotInts, "rttVar:" + suffix, 0))
+        if rtt == 0:
+            rtt = sample
+            variation = sample / 2
+        else:
+            var delta = rtt - sample
+            if delta < 0:
+                delta = 0 - delta
+            variation = (3 * variation + delta) / 4
+            rtt = (7 * rtt + sample) / 8
+        engine.slotInts["rtt:" + suffix] = rtt
+        engine.slotInts["rttVar:" + suffix] = variation
+    engine.slotInts["backoff:" + suffix] = 0
+    let window = btDownloadPeerWindow(engine, peerIndex)
+    let credit = asInt(mapGet(engine.slotInts, "ackCredit:" + suffix, 0)) + 1
+    if credit >= window && window < 16:
+        engine.slotInts["cwnd:" + suffix] = window + 1
+        engine.slotInts["ackCredit:" + suffix] = 0
+    else:
+        engine.slotInts["ackCredit:" + suffix] = credit % window
+    return engine
+
+fn btDownloadEndgameReady(engine: DownloadEngine) -> bool:
+    var missing = 0
+    var piece = 0
+    while piece < engine.pieceCount:
+        if !engine.verified[piece] && engine.webReserved[piece] != true:
+            var begin = 0
+            while begin < btDownloadPieceLength(engine, piece):
+                let key = btDownloadRequestKey(piece, begin)
+                if !btDownloadReadSlot(engine, key).received:
+                    missing += 1
+                    if missing > engine.endgameThreshold:
+                        return false
+                begin += 16384
+        piece += 1
+    return missing > 0 && missing <= engine.endgameThreshold
+
+# Call once for each connected peer. Repeated calls fill that peer's request
+# window; calling with different peerIndex values schedules across many peers.
+fn btDownloadSchedulePeer(initial_engine: DownloadEngine, peer: PeerSession, peerIndex: int, maxOutstandingPerPeer: int) -> DownloadEngine:
+    var engine = initial_engine
+    if engine.ok != true || maxOutstandingPerPeer < 1 || peer.connected != true || peer.choked != false:
+        return engine
+    var checkedPeer = peer
+    checkedPeer.pieceCountExpected = engine.pieceCount
+    checkedPeer.peerIndex = peerIndex
+    let hasBitfieldMessage = peer.msg_bitfield > 0
+    if peer.peerHasAll != true && peer.peerHasNone != true && (peer.bitfield != "" || hasBitfieldMessage) && !btDownloadBitfieldValid(peer.bitfield, engine.pieceCount):
+        engine.failures.invalidBitfields = engine.failures.invalidBitfields + 1
+        engine.lastErrorCategory = "peer-protocol"
+        engine.lastError = "peer bitfield length or padding bits do not match torrent metadata"
+        return engine
+    engine = btDownloadObservePeer(engine, checkedPeer, peerIndex)
+    let peerKey = "pc:" + toString(peerIndex)
+    let peerPending = asInt(mapGet(engine.slotInts, peerKey, 0))
+    var adaptiveWindow: int = btDownloadPeerWindow(engine, peerIndex)
+    if adaptiveWindow > maxOutstandingPerPeer:
+        adaptiveWindow = maxOutstandingPerPeer
+    let windowKey = "lastWindow:" + toString(peerIndex)
+    let previousWindow = asInt(mapGet(engine.slotInts, windowKey, 0))
+    if previousWindow > 0 && previousWindow != adaptiveWindow:
+        engine.adaptiveWindowChanges = engine.adaptiveWindowChanges + 1
+    engine.slotInts[windowKey] = adaptiveWindow
+    if peerPending < adaptiveWindow:
+        engine.endgame = btDownloadEndgameReady(engine)
+        var guard: int = 0
+        while asInt(mapGet(engine.slotInts, peerKey, 0)) < adaptiveWindow && guard < adaptiveWindow:
+            let selectedPiece, selectedBegin = btDownloadSelectRarest(engine, checkedPeer, engine.endgame == true)
+            if selectedPiece < 0:
+                break
+            let blockLength = btDownloadBlockLength(engine, selectedPiece, selectedBegin)
+            if blockLength <= 0:
+                break
+            let key = btDownloadRequestKey(selectedPiece, selectedBegin)
+            if btPeerSendRequest(peer, selectedPiece, selectedBegin, blockLength):
+                let packed = btBlockRequest(peerIndex, selectedPiece, selectedBegin, blockLength)
+                if !btDownloadReadSlot(engine, key).primary.active:
+                    btDownloadWriteSlot(engine, key).primary = packed
+                    btDownloadWriteSlot(engine, key).primaryTick = btDownloadClock(engine)
+                else:
+                    btDownloadWriteSlot(engine, key).duplicate = packed
+                    btDownloadWriteSlot(engine, key).duplicateTick = btDownloadClock(engine)
+                    engine.duplicateRequests = engine.duplicateRequests + 1
+                engine.pendingCount = engine.pendingCount + 1
+                engine.requestsSent = engine.requestsSent + 1
+                engine.slotInts[peerKey] = asInt(mapGet(engine.slotInts, peerKey, 0)) + 1
+                if engine.wallClockRequests == true:
+                    var liveSlot: int = 0
+                    while liveSlot < 16:
+                        let liveKey = "live:" + toString(peerIndex) + ":" + toString(liveSlot)
+                        if mapGet(engine.slotStrings, liveKey, "") == "":
+                            engine.slotStrings[liveKey] = key
+                            break
+                        liveSlot += 1
+                engine.selectionCursor = selectedPiece
+            else:
+                break
+            guard += 1
+    return engine
+
+# Expire one request using the peer that owns it. The caller supplies timeout
+# policy and invokes this when its request deadline expires.
+fn btDownloadClearOwner(engine: DownloadEngine, key: string, peerIndex: int, slot: string) -> DownloadEngine:
+    var request = btDownloadReadSlot(engine, key).primary
+    if slot == "d":
+        request = btDownloadReadSlot(engine, key).duplicate
+    if request.active && request.peer == peerIndex:
+        if slot == "o":
+            btDownloadWriteSlot(engine, key).primary = btEmptyRequest()
+            btDownloadWriteSlot(engine, key).primaryTick = 0
+        else:
+            btDownloadWriteSlot(engine, key).duplicate = btEmptyRequest()
+            btDownloadWriteSlot(engine, key).duplicateTick = 0
+        if engine.wallClockRequests == true:
+            var liveSlot = 0
+            while liveSlot < 16:
+                let liveKey = "live:" + toString(peerIndex) + ":" + toString(liveSlot)
+                if mapGet(engine.slotStrings, liveKey, "") == key:
+                    engine.slotStrings[liveKey] = ""
+                    break
+                liveSlot += 1
+        let pending = engine.pendingCount
+        if pending > 0:
+            engine.pendingCount = pending - 1
+        let peerKey = "pc:" + toString(peerIndex)
+        let peerPending = asInt(mapGet(engine.slotInts, peerKey, 0))
+        if peerPending > 0:
+            engine.slotInts[peerKey] = peerPending - 1
+    return engine
+
+
+# Only abandoned requests need a grace record. Keep 128 active records per
+# peer and ignore stale records after two minutes.
+fn btDownloadRetiredUntil(engine: DownloadEngine, peerIndex: int, key: string) -> int:
+    let suffix = toString(peerIndex)
+    let slot = asInt(mapGet(engine.slotInts, "retiredIndex:" + suffix + ":" + key, 0)) - 1
+    if slot < 0 || slot >= 128:
+        return 0
+    let ringKey = "retiredRing:" + suffix + ":" + toString(slot)
+    if mapGet(engine.slotStrings, ringKey, "") != key:
+        return 0
+    return asInt(mapGet(engine.slotInts, ringKey + ":until", 0))
+
+fn btDownloadRetireOwner(engine: DownloadEngine, key: string, peerIndex: int, slot: string) -> DownloadEngine:
+    let suffix = toString(peerIndex)
+    let cursor = asInt(mapGet(engine.slotInts, "retiredCursor:" + suffix, 0)) % 128
+    let ringKey = "retiredRing:" + suffix + ":" + toString(cursor)
+    let oldKey = asString(mapGet(engine.slotStrings, ringKey, ""))
+    if oldKey != "" && mapGet(engine.slotInts, "retiredIndex:" + suffix + ":" + oldKey, 0) == cursor + 1:
+        engine.slotInts["retiredIndex:" + suffix + ":" + oldKey] = 0
+    engine.slotStrings[ringKey] = key
+    engine.slotInts[ringKey + ":until"] = monotonicMillis() + 120000
+    engine.slotInts["retiredIndex:" + suffix + ":" + key] = cursor + 1
+    engine.slotInts["retiredCursor:" + suffix] = (cursor + 1) % 128
+    return btDownloadClearOwner(engine, key, peerIndex, slot)
+
+fn btDownloadExpire(initial_engine: DownloadEngine, key: string, peer: PeerSession, peerIndex: int) -> DownloadEngine:
+    var engine = initial_engine
+    let request = btDownloadReadSlot(engine, key).primary
+    let duplicate = btDownloadReadSlot(engine, key).duplicate
+    if request.active && request.peer == peerIndex:
+        btPeerSendCancel(peer, request.piece, request.begin, request.length)
+        engine = btDownloadRetireOwner(engine, key, peerIndex, "o")
+        engine.failures.expiredRequests = engine.failures.expiredRequests + 1
+    elif duplicate.active && duplicate.peer == peerIndex:
+        btPeerSendCancel(peer, duplicate.piece, duplicate.begin, duplicate.length)
+        engine = btDownloadRetireOwner(engine, key, peerIndex, "d")
+        engine.failures.expiredRequests = engine.failures.expiredRequests + 1
+    return engine
+
+# Expire requests that have remained outstanding beyond the caller's tick budget.
+# This recovers blocks from slow or stalled peers even when their sockets stay open.
+fn btDownloadExpirePeerRequests(initial_engine: DownloadEngine, peer: PeerSession, peerIndex: int, timeoutTicks: int) -> DownloadEngine:
+    var engine = initial_engine
+    if engine.ok != true || peerIndex < 0 || timeoutTicks < 1:
+        return engine
+    if asInt(mapGet(engine.slotInts, "pc:" + toString(peerIndex), 0)) == 0:
+        return engine
+    let now = btDownloadClock(engine)
+    let before = engine.failures.expiredRequests
+    if engine.wallClockRequests == true:
+        var slot = 0
+        while slot < 16:
+            let key = asString(mapGet(engine.slotStrings, "live:" + toString(peerIndex) + ":" + toString(slot), ""))
+            if key != "":
+                let primary = btDownloadReadSlot(engine, key).primary
+                let duplicate = btDownloadReadSlot(engine, key).duplicate
+                if primary.active && primary.peer == peerIndex && now - btDownloadReadSlot(engine, key).primaryTick >= timeoutTicks:
+                    engine = btDownloadExpire(engine, key, peer, peerIndex)
+                elif duplicate.active && duplicate.peer == peerIndex && now - btDownloadReadSlot(engine, key).duplicateTick >= timeoutTicks:
+                    engine = btDownloadExpire(engine, key, peer, peerIndex)
+            slot += 1
+        if engine.failures.expiredRequests > before:
+            engine = btDownloadPeerLoss(engine, peerIndex)
+        return engine
+    var piece = 0
+    while piece < engine.pieceCount:
+        var begin = 0
+        while begin < btDownloadPieceLength(engine, piece):
+            let key = btDownloadRequestKey(piece, begin)
+            let primary = btDownloadReadSlot(engine, key).primary
+            let duplicate = btDownloadReadSlot(engine, key).duplicate
+            if primary.active && primary.peer == peerIndex && now - btDownloadReadSlot(engine, key).primaryTick >= timeoutTicks:
+                engine = btDownloadExpire(engine, key, peer, peerIndex)
+            elif duplicate.active && duplicate.peer == peerIndex && now - btDownloadReadSlot(engine, key).duplicateTick >= timeoutTicks:
+                engine = btDownloadExpire(engine, key, peer, peerIndex)
+            begin += 16384
+        piece += 1
+    if engine.failures.expiredRequests > before:
+        engine = btDownloadPeerLoss(engine, peerIndex)
+    return engine
+
+fn btDownloadReleasePeer(initial_engine: DownloadEngine, peerIndex: int) -> DownloadEngine:
+    var engine = initial_engine
+    if engine.ok != true || peerIndex < 0:
+        return engine
+    engine.slotStrings["observed:" + toString(peerIndex)] = ""
+    var released = 0
+    var piece = 0
+    while piece < engine.pieceCount:
+        let seenKey = "seen:" + toString(peerIndex) + ":" + toString(piece)
+        if asString(mapGet(engine.slotStrings, seenKey, "")) == "1":
+            let availability = engine.availability[piece]
+            if availability > 0:
+                engine.availability[piece] = availability - 1
+        engine.slotStrings[seenKey] = ""
+        var begin = 0
+        while begin < btDownloadPieceLength(engine, piece):
+            let key = btDownloadRequestKey(piece, begin)
+            let primary = btDownloadReadSlot(engine, key).primary
+            let duplicate = btDownloadReadSlot(engine, key).duplicate
+            if primary.active && primary.peer == peerIndex:
+                engine = btDownloadRetireOwner(engine, key, peerIndex, "o")
+                released += 1
+            if duplicate.active && duplicate.peer == peerIndex:
+                engine = btDownloadRetireOwner(engine, key, peerIndex, "d")
+                released += 1
+            begin += 16384
+        piece += 1
+    engine.releasedRequests = engine.releasedRequests + released
+    return engine
+
+# A separate received marker distinguishes all-zero blocks from missing data.
+# Bytes are written directly into the lazily allocated per-piece buffer.
+fn btDownloadPieceReady(engine: DownloadEngine, piece: int) -> bool:
+    let length = btDownloadPieceLength(engine, piece)
+    var begin = 0
+    while begin < length:
+        if !btDownloadReadSlot(engine, btDownloadRequestKey(piece, begin)).received:
+            return false
+        begin += 16384
+    return true
+
+fn btDownloadParentPath(path: string) -> string:
+    let parts = split(path, "/")
+    let parent = []string{}
+    var i = 0
+    while i + 1 < len(parts):
+        push(parent, parts[i])
+        i += 1
+    let result = joinStrings(parent, "/")
+    if result == "":
+        return "."
+    return result
+
+fn btDownloadSafeRelativePath(path: string) -> bool:
+    for part in split(path, "/"):
+        if !torrentSafeComponent(part):
+            return false
+    return path != ""
+
+fn btDownloadBuildFileBytes(engine: DownloadEngine, fileOffset: int, fileLength: int) -> bytes:
+    let output = bytearray()
+    var position = fileOffset
+    let finish = fileOffset + fileLength
+    while position < finish:
+        let piece = position / engine.pieceLength
+        let within = position % engine.pieceLength
+        if !engine.verified[piece]:
+            return bytes.fromhex("")
+        var count = engine.pieceLength - within
+        if count > finish - position:
+            count = finish - position
+        output.extend(engine.pieces[piece].slice(within, count))
+        position += count
+    return output.freeze()
+
+fn btDownloadFlushFiles(engine: DownloadEngine) -> DownloadEngine:
+    let root = engine.destination + "/" + engine.name
+    if !makeDirs(root):
+        engine.failures.diskWriteFailures = engine.failures.diskWriteFailures + 1
+        engine.lastErrorCategory = "disk-write"
+        engine.lastError = "could not create multi-file destination directory"
+        return engine
+    var i = 0
+    while i < engine.fileCount:
+        if !engine.fileWritten[i]:
+            let relative = engine.files[i].path
+            if !btDownloadSafeRelativePath(relative):
+                engine.lastErrorCategory = "metadata"
+                engine.lastError = "unsafe path in multi-file torrent"
+                return engine
+            let offset = engine.files[i].offset
+            let length = engine.files[i].length
+            let data = btDownloadBuildFileBytes(engine, offset, length)
+            if length == 0 || len(data) == length:
+                let fullPath = root + "/" + relative
+                if !makeDirs(btDownloadParentPath(fullPath)) || !writeFileBytesAt(fullPath, 0, data, length):
+                    engine.failures.diskWriteFailures = engine.failures.diskWriteFailures + 1
+                    engine.lastErrorCategory = "disk-write"
+                    engine.lastError = "could not write multi-file torrent data"
+                    return engine
+                engine.fileWritten[i] = true
+                engine.writtenBytes = engine.writtenBytes + length
+        i += 1
+    if engine.writtenBytes == engine.totalLength:
+        engine.complete = true
+    return engine
+
+# Return a block only from a fully hash-verified piece. This is the safe
+# upload primitive shared by leecher-side request handling and future seed mode.
+# Disk-backed torrent ranges span the file layout without keeping verified pieces
+# in memory. A missing/truncated file invalidates the entire requested range.
+# File ends are monotonic even when zero-length entries occur. Locate the
+# first file intersecting a torrent offset in logarithmic time.
+fn btDownloadFirstFile(engine: DownloadEngine, offset: int) -> int:
+    var lo = 0
+    var hi = engine.fileCount
+    while lo < hi:
+        let mid = lo + (hi - lo) / 2
+        let key = toString(mid)
+        let finish = engine.files[mid].offset + engine.files[mid].length
+        if finish <= offset:
+            lo = mid + 1
+        else:
+            hi = mid
+    return lo
+
+fn btDownloadReadRange(engine: DownloadEngine, offset: int, length: int) -> bytes:
+    let empty = bytes.fromhex("")
+    if offset < 0 || length < 1 || offset > engine.totalLength - length:
+        return empty
+    if engine.multiFile != true:
+        return readFileBytesAt(engine.destination, offset, length)
+    let root = engine.destination + "/" + engine.name
+    let output = bytearray()
+    output.reserve(length)
+    var i = btDownloadFirstFile(engine, offset)
+    while i < engine.fileCount:
+        let start = engine.files[i].offset
+        if start >= offset + length:
+            break
+        let size = engine.files[i].length
+        var lo = offset
+        if start > lo:
+            lo = start
+        var hi = offset + length
+        if start + size < hi:
+            hi = start + size
+        if hi > lo:
+            let data: bytes = readFileBytesAt(root + "/" + engine.files[i].path, lo - start, hi - lo)
+            if len(data) != hi - lo:
+                return empty
+            output.extend(data)
+        i += 1
+    if len(output) != length:
+        return empty
+    return output.freeze()
+
+fn btDownloadCommitRange(engine: DownloadEngine, offset: int, data: bytearray) -> bool:
+    let length = len(data)
+    if offset < 0 || length < 1 || offset > engine.totalLength - length:
+        return false
+    if engine.multiFile != true:
+        return writeFileBytesAt(engine.destination, offset, data, engine.totalLength)
+    let root = engine.destination + "/" + engine.name
+    var i = btDownloadFirstFile(engine, offset)
+    var written = 0
+    while i < engine.fileCount:
+        let start = engine.files[i].offset
+        if start >= offset + length:
+            break
+        let size = engine.files[i].length
+        var lo = offset
+        if start > lo:
+            lo = start
+        var hi = offset + length
+        if start + size < hi:
+            hi = start + size
+        if hi > lo:
+            let path = root + "/" + engine.files[i].path
+            if !makeDirs(btDownloadParentPath(path)):
+                return false
+            if !writeFileBytesAt(path, lo - start, data.readAt(lo - offset, hi - lo), size):
+                return false
+            written += hi - lo
+        i += 1
+    return written == length
+
+# Finalize zero-length files and remove trailing bytes from existing files.
+# This runs only after every piece has been hash verified.
+fn btDownloadNormalizeDisk(engine: DownloadEngine) -> bool:
+    let empty = bytes.fromhex("")
+    if engine.multiFile != true:
+        let size = engine.totalLength
+        return writeFileBytesAt(engine.destination, size, empty, size)
+    let root = engine.destination + "/" + engine.name
+    var i = 0
+    while i < engine.fileCount:
+        let path = root + "/" + engine.files[i].path
+        let size = engine.files[i].length
+        if !makeDirs(btDownloadParentPath(path)) || !writeFileBytesAt(path, size, empty, size):
+            return false
+        i += 1
+    return true
+
+fn btDownloadUploadBlockBytes(engine: DownloadEngine, piece: int, begin: int, blockLength: int) -> bytes:
+    let empty = bytes.fromhex("")
+    if piece < 0 || piece >= engine.pieceCount || begin < 0 || begin % 16384 != 0 || blockLength < 1 || blockLength > 16384:
+        return empty
+    if !engine.verified[piece] || begin > btDownloadPieceLength(engine, piece) - blockLength:
+        return empty
+    if engine.diskBacked && engine.diskWritten[piece]:
+        return btDownloadReadRange(engine, piece * engine.pieceLength + begin, blockLength)
+    return engine.pieces[piece].slice(begin, blockLength)
+
+fn btDownloadFlush(engine: DownloadEngine) -> DownloadEngine:
+    if engine.multiFile == true:
+        return btDownloadFlushFiles(engine)
+    # Verified pieces are committed at their final offsets immediately. This
+    # avoids rewriting the entire contiguous prefix for every completed piece
+    # and permits out-of-order completion without buffering a second full copy.
+    let pieceLength = engine.pieceLength
+    let totalLength = engine.totalLength
+    var piece = 0
+    while piece < engine.pieceCount:
+        let data = engine.pieces[piece]
+        if engine.verified[piece] && !engine.diskWritten[piece]:
+            let offset = piece * pieceLength
+            if !writeFileBytesAt(engine.destination, offset, data, totalLength):
+                engine.failures.diskWriteFailures = engine.failures.diskWriteFailures + 1
+                engine.lastErrorCategory = "disk-write"
+                engine.lastError = "could not write verified piece at its destination offset"
+                return engine
+            engine.diskWritten[piece] = true
+            engine.writtenBytes = engine.writtenBytes + len(data)
+        piece += 1
+    if engine.verifiedCount == engine.pieceCount && engine.writtenBytes == totalLength:
+        engine.complete = true
+    return engine
+
+fn btDownloadResumePayload(engine: DownloadEngine) -> string:
+    var records: []string = []string{}
+    var piece = 0
+    while piece < engine.pieceCount:
+        let data = engine.pieces[piece]
+        if engine.verified[piece] && len(data) > 0:
+            push(records, toString(piece) + ":" + data.hex() + "\n")
+        piece += 1
+    return joinStrings(records, "")
+
+# Two alternating, checksummed resume slots. A crash while writing one slot
+# leaves the previous slot intact; checksum and identity checks reject torn data.
+fn btDownloadSaveResume(engine: DownloadEngine) -> bool:
+    if engine.diskBacked == true:
+        return true
+    let generation = engine.resumeGeneration + 1
+    let payload = btDownloadResumePayload(engine)
+    let checksum = sha1Hex(btTextHex(payload))
+    let state = "TJBTRESUME2\n" + toString(generation) + "\n" + engine.infoHashHex + "\n" + toString(engine.pieceCount) + "\n" + checksum + "\n" + payload
+    var suffix = ".a"
+    if generation % 2 == 0:
+        suffix = ".b"
+    let saved = writeFileHex(engine.destination + ".tjresume" + suffix, btTextHex(state))
+    if saved:
+        engine.resumeGeneration = generation
+        if generation % 2 == 0:
+            engine.resumeSlot = 1
+        else:
+            engine.resumeSlot = 0
+        return true
+    engine.failures.resumeWriteFailures = engine.failures.resumeWriteFailures + 1
+    engine.lastErrorCategory = "resume-write"
+    engine.lastError = "could not save checksummed resume slot; previous slot retained"
+    return false
+
+fn btDownloadLoadResumeState(engine: DownloadEngine, saved: string) -> DownloadEngine:
+    if saved == "":
+        return engine
+    let lines = split(saved, "\n")
+    if len(lines) < 6 || lines[0] != "TJBTRESUME2" || lines[2] != engine.infoHashHex:
+        return engine
+    var generation = 0
+    var pieceCount = -1
+    try:
+        generation = parseInt(lines[1])
+        pieceCount = parseInt(lines[3])
+    catch error:
+        return engine
+    let records = []string{}
+    var i = 5
+    while i < len(lines):
+        if lines[i] != "":
+            push(records, lines[i] + "\n")
+        i += 1
+    let payload = joinStrings(records, "")
+    if generation < 1 || pieceCount != engine.pieceCount || lines[4] != sha1Bytes(payload.encode()):
+        return engine
+    for record in records:
+        let colon = record.find(":")
+        if colon > 0 && colon < len(record) - 2:
+            var piece = -1
+            try:
+                piece = parseInt(substr(record, 0, colon))
+            catch error:
+                piece = -1
+            if piece >= 0 && piece < pieceCount && !engine.verified[piece]:
+                let data = beTryHex(substr(record, colon + 1, len(record) - colon - 2))
+                if len(data) == btDownloadPieceLength(engine, piece) && sha1Bytes(data) == engine.pieceHashes.slice(piece * 20, 20).hex():
+                    engine.pieces[piece] = data
+                    engine.verified[piece] = true
+                    engine.verifiedCount += 1
+                    engine.completedBytes += len(data)
+    engine.resumeGeneration = generation
+    if generation % 2 == 0:
+        engine.resumeSlot = 1
+    else:
+        engine.resumeSlot = 0
+    return engine
+
+fn btDownloadResume(torrent: Torrent, destination: string) -> DownloadEngine:
+    var engine = btDownloadCreate(torrent, destination)
+    if engine.ok != true:
+        return engine
+    let savedA = hexToText(readFileHex(destination + ".tjresume.a"))
+    let savedB = hexToText(readFileHex(destination + ".tjresume.b"))
+    var stateA = btDownloadLoadResumeState(engine, savedA)
+    var stateB = btDownloadLoadResumeState(btDownloadCreate(torrent, destination), savedB)
+    let generationA = stateA.resumeGeneration
+    let generationB = stateB.resumeGeneration
+    if generationA > 0 || generationB > 0:
+        if generationB > generationA:
+            engine = stateB
+        else:
+            engine = stateA
+        engine = btDownloadFlush(engine)
+        return engine
+    return engine
+
+# Single-file CLI mode: the output file is the resume store. Every existing
+# piece is rehashed before it can be advertised or counted as downloaded.
+fn btDownloadResumeDisk(torrent: Torrent, destination: string) -> DownloadEngine:
+    var engine = btDownloadCreate(torrent, destination)
+    if engine.ok != true:
+        return engine
+    engine.diskBacked = true
+    if engine.multiFile != true && !fileExists(destination):
+        return engine
+    let pieceCount = engine.pieceCount
+    let pieceLength = engine.pieceLength
+    var piece = 0
+    while piece < pieceCount:
+        let length = btDownloadPieceLength(engine, piece)
+        let data: bytes = btDownloadReadRange(engine, piece * pieceLength, length)
+        if len(data) == length && sha1Bytes(data) == engine.pieceHashes.slice(piece * 20, 20).hex():
+            engine.verified[piece] = true
+            engine.diskWritten[piece] = true
+            engine.verifiedCount = engine.verifiedCount + 1
+            engine.completedBytes = engine.completedBytes + length
+            engine.writtenBytes = engine.completedBytes
+        piece += 1
+    if engine.verifiedCount == pieceCount:
+        # Normalize the output size even if an existing file had a trailing suffix.
+        if btDownloadNormalizeDisk(engine):
+            engine.complete = true
+        else:
+            engine.ok = false
+            engine.lastError = "could not normalize destination length"
+    return engine
+
+fn btDownloadInvalidBlock(engine: DownloadEngine, reason: string) -> DownloadEngine:
+    engine.lastVerified = false
+    engine.failures.invalidBlocks = engine.failures.invalidBlocks + 1
+    engine.lastErrorCategory = "rejected-block"
+    engine.lastError = reason
+    return engine
+
+# Normal peer download path: immutable incoming block -> preallocated mutable
+# piece -> direct hash -> direct disk commit, with no hexadecimal payload.
+fn btDownloadAcceptBlockBytes(initial_engine: DownloadEngine, peerIndex: int, piece: int, begin: int, blockData: bytes) -> DownloadEngine:
+    var engine = initial_engine
+    if engine.ok != true:
+        return btDownloadInvalidBlock(engine, "invalid download engine")
+    let pieceCount = engine.pieceCount
+    let pieceLength = btDownloadPieceLength(engine, piece)
+    if peerIndex < 0 || piece < 0 || piece >= pieceCount || begin < 0 || begin % 16384 != 0 || len(blockData) == 0:
+        engine.lastVerified = false
+        engine.failures.invalidBlocks = engine.failures.invalidBlocks + 1
+        engine.lastErrorCategory = "rejected-block"
+        engine.lastError = "invalid block coordinates, alignment, or data encoding"
+        return engine
+    let expectedLength = btDownloadBlockLength(engine, piece, begin)
+    let receivedLength = len(blockData)
+    if expectedLength <= 0 || receivedLength != expectedLength || begin + receivedLength > pieceLength:
+        engine.lastVerified = false
+        engine.failures.invalidBlocks = engine.failures.invalidBlocks + 1
+        engine.lastErrorCategory = "rejected-block"
+        engine.lastError = "block length crosses piece boundary or differs from requested block size"
+        return engine
+    let key = btDownloadRequestKey(piece, begin)
+    let primary = btDownloadReadSlot(engine, key).primary
+    let duplicate = btDownloadReadSlot(engine, key).duplicate
+    var acceptedRequest = btEmptyRequest()
+    var acceptedSlot = ""
+    if primary.active && primary.peer == peerIndex:
+        acceptedRequest = primary
+        acceptedSlot = "o"
+    elif duplicate.active && duplicate.peer == peerIndex:
+        acceptedRequest = duplicate
+        acceptedSlot = "d"
+    if !acceptedRequest.active || acceptedRequest.length != receivedLength:
+        engine.lastVerified = false
+        let retired = btDownloadRetiredUntil(engine, peerIndex, key)
+        if retired > monotonicMillis():
+            engine.failures.lateBlocks = engine.failures.lateBlocks + 1
+            return engine
+        engine.failures.mismatchedBlocks = engine.failures.mismatchedBlocks + 1
+        engine.lastErrorCategory = "rejected-block"
+        engine.lastError = "block does not match an outstanding request owner or requested length"
+        engine.slotInts["peerBad:" + toString(peerIndex)] = asInt(mapGet(engine.slotInts, "peerBad:" + toString(peerIndex), 0)) + 1
+        engine.reputationEvents = engine.reputationEvents + 1
+        engine = btDownloadPeerLoss(engine, peerIndex)
+        return engine
+    var sample: int = 0
+    if engine.wallClockRequests == true && btDownloadRetiredUntil(engine, peerIndex, key) <= monotonicMillis():
+        var stamp: int = btDownloadReadSlot(engine, key).primaryTick
+        if acceptedSlot == "d":
+            stamp = btDownloadReadSlot(engine, key).duplicateTick
+        sample = monotonicMillis() - stamp
+    engine = btDownloadPeerAck(engine, peerIndex, sample)
+    engine = btDownloadClearOwner(engine, key, peerIndex, acceptedSlot)
+    # A winning endgame response cancels every other outstanding copy.
+    if primary.active && primary.peer != peerIndex:
+        let other = primary.peer
+        engine.cancels["cx:" + toString(other) + ":" + key] = primary
+        engine.slotBools["cancelPending:" + toString(other)] = true
+        engine = btDownloadRetireOwner(engine, key, other, "o")
+        engine.cancelledDuplicates = engine.cancelledDuplicates + 1
+    if duplicate.active && duplicate.peer != peerIndex:
+        let otherDuplicate = duplicate.peer
+        engine.cancels["cx:" + toString(otherDuplicate) + ":" + key] = duplicate
+        engine.slotBools["cancelPending:" + toString(otherDuplicate)] = true
+        engine = btDownloadRetireOwner(engine, key, otherDuplicate, "d")
+        engine.cancelledDuplicates = engine.cancelledDuplicates + 1
+    push(btDownloadWriteSlot(engine, key).sources, peerIndex)
+    engine.slotInts["peerGood:" + toString(peerIndex)] = asInt(mapGet(engine.slotInts, "peerGood:" + toString(peerIndex), 0)) + 1
+    engine.slotInts["peerBytes:" + toString(peerIndex)] = asInt(mapGet(engine.slotInts, "peerBytes:" + toString(peerIndex), 0)) + receivedLength
+    let nowTick = engine.currentTick
+    let lastTick = asInt(mapGet(engine.slotInts, "peerLastTick:" + toString(peerIndex), 0))
+    var elapsedTicks: int = nowTick - lastTick
+    if elapsedTicks < 1:
+        elapsedTicks = 1
+    let tickSampleRate = receivedLength / elapsedTicks
+    let nowMs = monotonicMillis()
+    var elapsedMs: int = nowMs - engine.rates.lastRateSampleMs
+    if elapsedMs < 1:
+        elapsedMs = 1
+    let sampleRate = receivedLength * 1000 / elapsedMs
+    let oldAggregateRate = engine.rates.downloadRateBytesPerSecond
+    let aggregateRate = (oldAggregateRate * 3 + sampleRate) / 4
+    engine.rates.downloadRateBytesPerSecond = aggregateRate
+    engine.rates.lastRateSampleMs = nowMs
+    if aggregateRate > engine.rates.peakRateBytesPerSecond:
+        engine.rates.peakRateBytesPerSecond = aggregateRate
+    engine.rates.rateSamples = engine.rates.rateSamples + 1
+    let oldRate = asInt(mapGet(engine.slotInts, "peerRate:" + toString(peerIndex), 0))
+    engine.slotInts["peerRate:" + toString(peerIndex)] = (oldRate * 3 + tickSampleRate) / 4
+    engine.slotInts["peerLastTick:" + toString(peerIndex)] = nowTick
+    if len(engine.pieceBuffers[piece]) == 0:
+        engine.pieceBuffers[piece] = bytearray(pieceLength)
+    let pieceBuffer = engine.pieceBuffers[piece]
+    pieceBuffer.writeAt(begin, blockData)
+    btDownloadWriteSlot(engine, key).received = true
+    engine.receivedBytes = engine.receivedBytes + receivedLength
+    engine.blocksReceived = engine.blocksReceived + 1
+    if btDownloadPieceReady(engine, piece):
+        let expectedHash = engine.pieceHashes.slice(piece * 20, 20).hex()
+        if sha1Bytes(pieceBuffer) != expectedHash:
+            engine.pieceBuffers[piece] = bytearray()
+            engine.failures.pieceHashFailures = engine.failures.pieceHashFailures + 1
+            engine.failures.badPieceCount = engine.failures.badPieceCount + 1
+            var block: int = 0
+            while block * 16384 < btDownloadPieceLength(engine, piece):
+                let failedKey = btDownloadRequestKey(piece, block * 16384)
+                let pendingRequest = btDownloadReadSlot(engine, failedKey).primary
+                let duplicateRequest = btDownloadReadSlot(engine, failedKey).duplicate
+                if pendingRequest.active:
+                    let pendingPeer = pendingRequest.peer
+                    engine = btDownloadRetireOwner(engine, failedKey, pendingPeer, "o")
+                if duplicateRequest.active:
+                    let duplicatePeer = duplicateRequest.peer
+                    engine = btDownloadRetireOwner(engine, failedKey, duplicatePeer, "d")
+                for sourcePeer in btDownloadReadSlot(engine, failedKey).sources:
+                    engine.slotInts["peerBad:" + toString(sourcePeer)] = asInt(mapGet(engine.slotInts, "peerBad:" + toString(sourcePeer), 0)) + 2
+                    engine = btDownloadPeerLoss(engine, sourcePeer)
+                    engine.slotInts["peerGood:" + toString(sourcePeer)] = asInt(mapGet(engine.slotInts, "peerGood:" + toString(sourcePeer), 0)) - 1
+                    engine.reputationEvents = engine.reputationEvents + 1
+                btDownloadWriteSlot(engine, failedKey).sources = []int{}
+                btDownloadWriteSlot(engine, failedKey).primaryTick = 0
+                btDownloadWriteSlot(engine, failedKey).duplicateTick = 0
+                btDownloadWriteSlot(engine, failedKey).received = false
+                block += 1
+            engine.lastVerified = false
+            engine.lastErrorCategory = "piece-hash"
+            engine.lastError = "piece SHA-1 mismatch; all piece blocks cleared and scheduled for retry"
+            return engine
+        # Do not count or advertise a disk-backed piece until the write succeeds.
+        if engine.diskBacked == true:
+            if !btDownloadCommitRange(engine, piece * engine.pieceLength, pieceBuffer):
+                engine.failures.diskWriteFailures = engine.failures.diskWriteFailures + 1
+                engine.lastErrorCategory = "disk-write"
+                engine.lastError = "could not commit verified piece"
+                engine.pieceBuffers[piece] = bytearray()
+                engine.lastVerified = false
+                var retry: int = 0
+                while retry < pieceLength:
+                    btDownloadWriteSlot(engine, btDownloadRequestKey(piece, retry)).received = false
+                    retry += 16384
+                return engine
+            engine.verified[piece] = true
+            engine.diskWritten[piece] = true
+            engine.writtenBytes = engine.writtenBytes + pieceLength
+        else:
+            engine.pieces[piece] = pieceBuffer.freeze()
+            engine.verified[piece] = true
+        engine.pieceBuffers[piece] = bytearray()
+        var rewardBlock: int = 0
+        while rewardBlock * 16384 < btDownloadPieceLength(engine, piece):
+            let rewardKey = btDownloadRequestKey(piece, rewardBlock * 16384)
+            for rewardPeer in btDownloadReadSlot(engine, rewardKey).sources:
+                engine.slotInts["peerGood:" + toString(rewardPeer)] = asInt(mapGet(engine.slotInts, "peerGood:" + toString(rewardPeer), 0)) + 1
+            btDownloadWriteSlot(engine, rewardKey).sources = []int{}
+            rewardBlock += 1
+        engine.verifiedCount = engine.verifiedCount + 1
+        engine.completedBytes = engine.completedBytes + pieceLength
+        var block: int = 0
+        while block * 16384 < btDownloadPieceLength(engine, piece):
+            btDownloadWriteSlot(engine, btDownloadRequestKey(piece, block * 16384)).received = false
+            block += 1
+        if engine.diskBacked == true:
+            engine.complete = engine.verifiedCount == engine.pieceCount && engine.writtenBytes == engine.totalLength
+            if engine.complete == true && engine.multiFile == true && !btDownloadNormalizeDisk(engine):
+                engine.complete = false
+                engine.failures.diskWriteFailures = engine.failures.diskWriteFailures + 1
+                engine.lastErrorCategory = "disk-write"
+                engine.lastError = "could not normalize multi-file destination"
+                return engine
+            engine.lastVerified = true
+            engine.lastError = ""
+            engine.lastErrorCategory = ""
+            return engine
+        engine = btDownloadFlush(engine)
+        var flushError = engine.lastError
+        var flushCategory = engine.lastErrorCategory
+        if !btDownloadSaveResume(engine) && flushError == "":
+            flushError = engine.lastError
+            flushCategory = engine.lastErrorCategory
+        engine.lastVerified = true
+        engine.lastError = flushError
+        engine.lastErrorCategory = flushCategory
+        return engine
+    engine.lastVerified = false
+    engine.lastError = ""
+    return engine
+
+fn btDownloadSendPendingCancels(engine: DownloadEngine, peer: PeerSession, peerIndex: int) -> DownloadEngine:
+    if peer.connected != true || peerIndex < 0 || mapGet(engine.slotBools, "cancelPending:" + toString(peerIndex), false) != true:
+        return engine
+    engine.slotBools["cancelPending:" + toString(peerIndex)] = false
+    var piece = 0
+    while piece < engine.pieceCount:
+        var begin = 0
+        while begin < btDownloadPieceLength(engine, piece):
+            let key = btDownloadRequestKey(piece, begin)
+            let cancelKey = "cx:" + toString(peerIndex) + ":" + key
+            let packed = mapGet(engine.cancels, cancelKey, btEmptyRequest())
+            if packed.active:
+                btPeerSendCancel(peer, packed.piece, packed.begin, packed.length)
+                engine.cancels[cancelKey] = btEmptyRequest()
+            begin += 16384
+        piece += 1
+    return engine
+
+fn btDownloadRejectRequest(initial_engine: DownloadEngine, peerIndex: int, piece: int, begin: int) -> DownloadEngine:
+    var engine = initial_engine
+    if engine.ok != true || peerIndex < 0 || piece < 0 || piece >= engine.pieceCount || begin < 0 || begin % 16384 != 0 || begin >= btDownloadPieceLength(engine, piece):
+        return engine
+    let key = btDownloadRequestKey(piece, begin)
+    let primary = btDownloadReadSlot(engine, key).primary
+    let duplicate = btDownloadReadSlot(engine, key).duplicate
+    if primary.active && primary.peer == peerIndex:
+        engine = btDownloadRetireOwner(engine, key, peerIndex, "o")
+        engine.failures.rejectedRequests = engine.failures.rejectedRequests + 1
+        engine.slotInts["peerBad:" + toString(peerIndex)] = asInt(mapGet(engine.slotInts, "peerBad:" + toString(peerIndex), 0)) + 1
+    elif duplicate.active && duplicate.peer == peerIndex:
+        engine = btDownloadRetireOwner(engine, key, peerIndex, "d")
+        engine.failures.rejectedRequests = engine.failures.rejectedRequests + 1
+        engine.slotInts["peerBad:" + toString(peerIndex)] = asInt(mapGet(engine.slotInts, "peerBad:" + toString(peerIndex), 0)) + 1
+    return engine
+
+struct DownloadProgress:
+    complete: bool
+    downloadedBytes: int
+    totalBytes: int
+    percent: int
+    verifiedPieces: int
+    outstandingRequests: int
+    bytesPerSecond: int
+    averageBytesPerSecond: int
+    peakBytesPerSecond: int
+    receivedBytes: int
+    elapsedMs: int
+    rateSamples: int
+
+fn btDownloadProgress(engine: DownloadEngine) -> DownloadProgress:
+    let total = engine.totalLength
+    let done = engine.completedBytes
+    var percent = 0
+    if total > 0:
+        percent = done * 100 / total
+    var elapsedMs = monotonicMillis() - engine.rates.startTimeMs
+    if elapsedMs < 1:
+        elapsedMs = 1
+    let averageRate = done * 1000 / elapsedMs
+    let sampleAt = monotonicMillis()
+    let lastAt = engine.rates.verifiedRateAt
+    if lastAt == 0:
+        engine.rates.verifiedRateAt = sampleAt
+        engine.rates.verifiedRateBytes = done
+    elif sampleAt - lastAt >= 1000:
+        let verifiedRate = (done - engine.rates.verifiedRateBytes) * 1000 / (sampleAt - lastAt)
+        engine.rates.verifiedRate = verifiedRate
+        engine.rates.verifiedRateAt = sampleAt
+        engine.rates.verifiedRateBytes = done
+        if verifiedRate > engine.rates.verifiedPeakRate:
+            engine.rates.verifiedPeakRate = verifiedRate
+    return DownloadProgress{complete: engine.complete, downloadedBytes: done, totalBytes: total, percent: percent, verifiedPieces: engine.verifiedCount, outstandingRequests: engine.pendingCount, bytesPerSecond: engine.rates.verifiedRate, averageBytesPerSecond: averageRate, peakBytesPerSecond: engine.rates.verifiedPeakRate, receivedBytes: engine.receivedBytes, elapsedMs: elapsedMs, rateSamples: engine.rates.rateSamples}
+
+# Convenience bridge for the asynchronous peer event queue.

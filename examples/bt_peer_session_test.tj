@@ -1,0 +1,42 @@
+import "lib/bt_async"
+
+fn main():
+    let port = toInt(arg(0))
+    let infoHash = "0123456789012345678901234567890123456789"
+    let peerId = "2d544a303030312d313233343536373839303132"
+    let connected = btPeerConnect("127.0.0.1", port, infoHash, peerId)
+    if connected.ok != true:
+        println("persistent peer session connect: FAIL")
+        exit(1)
+    var peer = btPeerSessionCreate(connected)
+    if !btPeerSendInterested(peer):
+        println("persistent peer session interested: FAIL")
+        btPeerSessionClose(peer)
+        exit(1)
+    peer.amInterested = true
+    peer = btPeerSessionStep(peer, 2000)
+    var drained = 0
+    while drained < 16:
+        peer = btPeerEventQueuePop(peer)
+        if peer.queueReady != true:
+            break
+        drained += 1
+    if peer.connected != true || peer.choked != false || peer.bitfield != "c0" || peer.peerInterested != true:
+        println("persistent peer session state update: FAIL")
+        btPeerSessionClose(peer)
+        exit(1)
+    var states: []PeerSession = []PeerSession{}
+    states = btPeerSessionStore(states, 0, peer)
+    peer = btPeerSessionRestore(peer.fd, states, 0)
+    if peer.connected != true || peer.choked != false || peer.bitfield != "c0" || peer.peerInterested != true || peer.amInterested != true:
+        println("persistent peer session restore: FAIL")
+        btPeerSessionClose(peer)
+        exit(1)
+    peer.ticksSinceKeepAlive = 2399
+    peer = btPeerSessionStep(peer, 0)
+    if peer.connected != true || peer.ticksSinceKeepAlive != 0:
+        println("persistent peer session keepalive: FAIL")
+        btPeerSessionClose(peer)
+        exit(1)
+    btPeerSessionClose(peer)
+    println("BitTorrent persistent peer sessions: PASS")

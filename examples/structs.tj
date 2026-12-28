@@ -1,0 +1,10 @@
+# TJ v1.2 structs
+struct Person:
+    name: string
+    age: int
+
+fn main():
+    let person = Person{name: "Ada", age: 36}
+    println(person.name)
+    println(person.age)
+    println(person)

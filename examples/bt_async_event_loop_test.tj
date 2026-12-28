@@ -1,0 +1,41 @@
+import "lib/bt_async"
+
+fn main():
+    let port = toInt(arg(0))
+    let infoHash = "0123456789012345678901234567890123456789"
+    let peerId = "2d544a303030312d313233343536373839303132"
+    var peer = btPeerConnect("127.0.0.1", port, infoHash, peerId)
+    if peer.ok != true:
+        println("async peer connect: FAIL")
+        exit(1)
+    var fds = []int{}
+    push(fds, peer.fd)
+    var buffers = btEventLoopBuffersCreate(fds)
+    var totalEvents = 0
+    var attempts = 0
+    while totalEvents < 3 && attempts < 128:
+        var wait = 100
+        if attempts == 0:
+            wait = 2000
+        totalEvents += btEventLoopPoll(fds, buffers, wait)
+        attempts += 1
+    if totalEvents != 3:
+        println("async event delivery: FAIL", totalEvents)
+        btPeerClose(peer)
+        exit(1)
+    let frame1 = btEventLoopPop(buffers, 0)
+    let frame2 = btEventLoopPop(buffers, 0)
+    let frame3 = btEventLoopPop(buffers, 0)
+    peer = btPeerApplyMessage(peer, btPeerDecodeFrame(frame1))
+    peer = btPeerApplyMessage(peer, btPeerDecodeFrame(frame2))
+    let pieceMessage = btPeerDecodeFrame(frame3)
+    if peer.choked != false || peer.bitfield != "c0":
+        println("async peer state: FAIL")
+        btPeerClose(peer)
+        exit(1)
+    if pieceMessage.kind != "piece" || pieceMessage.piece != 0 || pieceMessage.blockBytes.hex() != "61626364":
+        println("async piece event: FAIL")
+        btPeerClose(peer)
+        exit(1)
+    btPeerClose(peer)
+    println("BitTorrent asynchronous peer event loop: PASS")

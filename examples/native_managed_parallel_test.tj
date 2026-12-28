@@ -1,0 +1,149 @@
+# Managed allocation, synchronized shared state, and GC-rooted messages.
+struct SharedWork:
+    lock: int
+    counter: int
+    channel: int
+    values: []string
+    n: int
+    count: int
+
+fn allocator(work: SharedWork) -> int:
+    var i = 0
+    var checksum = 0
+    let local: []string = []string{}
+    while i < work.n:
+        let entry = "entry-" + intToString(i)
+        let pair = []string{entry, "guard"}
+        push(local, pair[0])
+        checksum += len(entry)
+        mutexLock(work.lock)
+        push(work.values, entry)
+        work.count = work.count + 1
+        mutexUnlock(work.lock)
+        atomicAdd(work.counter, 1)
+        i += 1
+    channelSend(work.channel, local)
+    return checksum
+
+fn sender(ch: int) -> int:
+    channelSend(ch, "rendezvous")
+    return 7
+
+fn rootedMessage(ch: int) -> int:
+    let payload = []string{"only-channel-root", "retained"}
+    channelSend(ch, payload)
+    return 1
+
+fn reader(ch: int) -> int:
+    let v = channelReceiveInt(ch)
+    return v + 1
+
+fn waitForClose(ch: int) -> int:
+    try:
+        channelReceive(ch)
+    catch err:
+        return 3
+    return 0
+
+fn holdMutex(id: int) -> int:
+    mutexLock(id)
+    throw "abandoned lock"
+
+fn blockedSender(ch: int) -> int:
+    try:
+        channelSend(ch, 100)
+    catch err:
+        return 4
+    return 0
+
+fn main():
+    let lock = mutexCreate()
+    let counter = atomicInt(0)
+    let channel = channelCreate(1)
+    let n = 120
+    let work = SharedWork{lock: lock, counter: counter, channel: channel, values: []string{}, n: n, count: 0}
+    let a = spawn(allocator, work)
+    let b = spawn(allocator, work)
+    let c = spawn(allocator, work)
+    let d = spawn(allocator, work)
+    var i = 0
+    while i < 4:
+        # Keep the object alive after removal from the channel's root set.
+        let message = channelReceive(channel)
+        let copy = "allocated after receive"
+        if len(toString(message)) < 100 || len(copy) != 23:
+            throw "channel managed root lost"
+        i += 1
+    let x = join(a)
+    if join(b) != x || join(c) != x || join(d) != x:
+        throw "worker checksum mismatch"
+    if atomicLoad(counter) != n * 4 || len(work.values) != n * 4 || work.count != n * 4:
+        throw "shared counter or array corrupted"
+    atomicStore(counter, 5)
+    if atomicAdd(counter, -2) != 3 || atomicLoad(counter) != 3:
+        throw "atomic store/add mismatch"
+    channelClose(channel)
+    channelDestroy(channel)
+    atomicDestroy(counter)
+    mutexDestroy(lock)
+    # A completed sender's stack and task slot are gone before receipt.
+    let roots = channelCreate(1)
+    let rootTask = spawn(rootedMessage, roots)
+    if join(rootTask) != 1:
+        throw "buffered sender failed"
+    i = 0
+    while i < 200:
+        let scratch = []string{"scratch", intToString(i)}
+        i += 1
+    let onlyChannelRoot = channelReceive(roots)
+    if toString(onlyChannelRoot) != "[\"only-channel-root\", \"retained\"]":
+        throw "queued GC root lost after sender join"
+    channelClose(roots)
+    channelDestroy(roots)
+    # Unbuffered channels must rendezvous in both directions.
+    let rendezvous = channelCreate(0)
+    let s = spawn(sender, rendezvous)
+    if channelReceiveString(rendezvous) != "rendezvous" || join(s) != 7:
+        throw "rendezvous send failed"
+    let r = spawn(reader, rendezvous)
+    channelSend(rendezvous, 41)
+    if join(r) != 42:
+        throw "rendezvous receive failed"
+    let closed = spawn(waitForClose, rendezvous)
+    channelClose(rendezvous)
+    if join(closed) != 3:
+        throw "close failed to wake receiver"
+    channelDestroy(rendezvous)
+    let full = channelCreate(1)
+    channelSend(full, 99)
+    let bs = spawn(blockedSender, full)
+    taskYield()
+    channelClose(full)
+    if join(bs) != 4 || channelReceiveInt(full) != 99:
+        throw "close failed to wake sender or drain buffered item"
+    channelDestroy(full)
+    let abandoned = mutexCreate()
+    let f = spawn(holdMutex, abandoned)
+    var caught = false
+    try:
+        join(f)
+    catch err:
+        caught = true
+    if !caught:
+        throw "missing worker exception"
+    caught = false
+    try:
+        mutexLock(abandoned)
+    catch err:
+        caught = true
+    if !caught:
+        throw "abandoned mutex not poisoned"
+    mutexDestroy(abandoned)
+    caught = false
+    try:
+        mutexLock(abandoned)
+    catch err:
+        caught = true
+    if !caught:
+        throw "stale synchronization handle accepted"
+    println("Managed parallel allocation, synchronization, channels: PASS")

@@ -1,0 +1,19 @@
+fn consume(s: string) -> int:
+    return len(s)
+fn branch(flag: bool) -> int:
+    if flag:
+        let a = "first"
+        return consume(a)
+    else:
+        let b = "second"
+        return consume(b)
+fn retained(flag: bool) -> int:
+    let a = "first"
+    if flag:
+        let b = "second"
+        return consume(b) + consume(a)
+    else:
+        let c = "third"
+        return consume(c) + consume(a)
+fn main():
+    println(branch(true) + branch(false) + retained(true) + retained(false))

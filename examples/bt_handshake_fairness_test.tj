@@ -1,0 +1,22 @@
+import "lib/bt_async"
+fn main():
+    let hash = "0123456789012345678901234567890123456789"
+    let id = "2d544a303030312d313233343536373839303132"
+    var slow = btPeerStartConnection("127.0.0.1", toInt(arg(0)), hash, id, 1500)
+    var fast = btPeerStartConnection("127.0.0.1", toInt(arg(1)), hash, id, 1500)
+    let deadline = monotonicMillis() + 1000
+    while fast.state != "ready" && monotonicMillis() < deadline:
+        slow = btPeerAdvanceConnection(slow)
+        fast = btPeerAdvanceConnection(fast)
+        let fds = []int{slow.fd, fast.fd}
+        let interests = []int{1, 1}
+        let events = tcpPollMany(fds, interests, 5)
+    if fast.state != "ready" || slow.state == "ready":
+        exit(1)
+    tcpClose(fast.fd)
+    while slow.state != "failed" && monotonicMillis() < deadline + 1500:
+        slow = btPeerAdvanceConnection(slow)
+        let events = tcpPollMany([]int{slow.fd}, []int{1}, 10)
+    if slow.state != "failed":
+        exit(2)
+    println("TJ independent handshakes: PASS")

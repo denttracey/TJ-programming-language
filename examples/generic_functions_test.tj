@@ -1,0 +1,96 @@
+import "lib/functional"
+
+struct Box[T]:
+    value: T
+
+enum Choice[T,E]:
+    Good(value: T)
+    Bad(error: E)
+
+fn identity[T](value: T) -> T:
+    return value
+
+fn makeBox[T](value: T) -> Box[T]:
+    return Box[T]{value: value}
+
+struct Capture:
+    prefix: string
+    counter: []int
+
+fn decorate(env: Capture, value: int) -> string:
+    env.counter[0] += 1
+    return env.prefix + toString(value)
+
+fn makeDecorator(prefix: string, counter: []int) -> Callable[int,string]:
+    return bind[Capture,int,string](decorate, Capture{prefix: prefix, counter: counter})
+
+fn addOne(value: int) -> int:
+    return value+1
+
+fn checked(value: string) -> int:
+    return toInt(value)
+
+fn checkedPair(value: string) -> (int,string):
+    try:
+        return toInt(value), "success"
+    finally:
+        println("pair cleanup")
+
+fn tupleOnce(counter: []int) -> (int,int):
+    counter[0] += 1
+    return counter[0], 99
+
+fn main():
+    let b: Box[int64] = makeBox[int](42)
+    println(identity[int](b.value))
+    let x: Choice[Box[string],int] = Choice[Box[string],int].Good(makeBox[string]("hello"))
+    match x:
+        Choice[Box[string],int].Good(box):
+            println(box.value)
+        Bad(err):
+            println(err)
+    let nested: Box[int?] = makeBox[Option[int]](Option[int].Some(3))
+    match nested.value:
+        Option[int].Some(n):
+            println(n)
+        None:
+            println(0)
+    let counter = []int{0}
+    var a, z = tupleOnce(counter)
+    a += 1
+    println(a, z, counter[0])
+    let number, text = checkedPair("17")
+    println(number, text)
+    try:
+        let bad, ignored = checkedPair("overflow")
+        println("unreachable", bad, ignored)
+    catch err:
+        println("pair rejected")
+    let callback: Callable[int,int] = fnref[int,int](addOne)
+    let closure = makeDecorator("answer: ", counter)
+    let another = makeDecorator("other: ", counter)
+    let callbacks = []Callable[int,string]{closure, another}
+    println(callback.call(41))
+    println(callbacks[0].call(42), callbacks[1].call(7), counter[0])
+    let mapped = optionMap[int,string](Option[int].Some(5), closure)
+    match mapped:
+        Option[string].Some(s):
+            println(s)
+        None:
+            println("missing")
+    let result = resultMap[int,string,string](Result[int,string].Err("original"), closure)
+    match result:
+        Result[string,string].Ok(s):
+            println("unreachable", s)
+        Err(err):
+            println(err)
+    let parse: Callable[string,int] = fnref[string,int](checked)
+    try:
+        try:
+            println(parse.call("9223372036854775808"))
+            println("unreachable")
+        finally:
+            println("callback cleanup")
+    catch err:
+        println("callback rejected")
+    println("generic functions: PASS")

@@ -1,0 +1,43 @@
+struct Box:
+    table: map[float64]string
+
+fn once(c: []int) -> int:
+    c[0]=c[0]+1
+    return 1
+
+fn make(c: []int) -> map[float64]string:
+    return {once(c): "returned"}
+
+fn argument(m: map[float64]string) -> string:
+    return m[1.0]
+
+fn main():
+    let c: []int = [0]
+    var m: map[float64]string = {1:"one"}
+    if m[1.0]!="one" || m[1]!="one" || !mapHas(m,1) || mapGet(m,1,"missing")!="one":
+        throw "literal/read"
+    m[once(c)]="updated"
+    if m[1.0]!="updated" || len(mapKeys(m))!=1 || c[0]!=1:
+        throw "assignment or duplicate evaluation"
+    if mapGet(m,once(c),"missing")!="updated" || c[0]!=2:
+        throw "mapGet or duplicate evaluation"
+    m={once(c):"replacement"}
+    if m[1.0]!="replacement" || c[0]!=3:
+        throw "replacement"
+    let result=make(c)
+    if result[1.0]!="returned" || c[0]!=4:
+        throw "return"
+    if argument({once(c):"argument"})!="argument" || c[0]!=5:
+        throw "argument"
+    let b=Box{table:{once(c):"field"}}
+    if b.table[1.0]!="field" || c[0]!=6:
+        throw "field"
+    let mixed={1.0:"first",2:"second"}
+    if mixed[2.0]!="second":
+        throw "inferred map"
+    # No runtime coercion for intentionally heterogeneous/dynamic keys.
+    let dynamic: map[any]string = {1:"integer"}
+    dynamic[1.0]="float"
+    if len(mapKeys(dynamic))!=2 || dynamic[1]!="integer" || dynamic[1.0]!="float":
+        throw "dynamic key distinction"
+    println("Numeric map keys: PASS")

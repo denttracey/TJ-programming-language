@@ -1,0 +1,168 @@
+# Nonblocking tracker coordinator. Transport jobs borrow immutable rooted
+# managed bytes and publish replies; parsing and peer-list mutation stay on the mutator.
+import "bt_discovery"
+
+struct TrackerJob:
+    url: string
+    phase: string
+    job: int
+    host: string
+    port: int
+    tx: string
+    deadline: int
+
+struct TrackerBatch:
+    total: int
+    next: int
+    active: int
+    finished: int
+    done: bool
+    failures: int
+    errors: string
+    peersHex: string
+    peers6Hex: string
+    limit: int
+    infoHash: string
+    peerId: string
+    downloaded: int
+    uploaded: int
+    left: int
+    privateTorrent: bool
+    jobs: []TrackerJob
+
+fn btTrackerBatchStart(torrent: Torrent, peerId: string, downloaded: int, uploaded: int, limit: int) -> TrackerBatch:
+    let trackers = btClientTrackerUrls(torrent)
+    var total = len(trackers)
+    if total > 32:
+        total = 32
+    var left = torrent.length - downloaded
+    if left < 0:
+        left = 0
+    var s: TrackerBatch = TrackerBatch{total: total, next: 0, active: 0, finished: 0, done: total == 0, failures: 0, errors: "", peersHex: "", peers6Hex: "", limit: limit, infoHash: torrent.infoHash.hex(), peerId: peerId, downloaded: downloaded, uploaded: uploaded, left: left, privateTorrent: torrent.isPrivate == true, jobs: []TrackerJob{}}
+    var i = 0
+    while i < total:
+        push(s.jobs, TrackerJob{url: trackers[i], phase: "queued", job: -1, host: "", port: 0, tx: "", deadline: 0})
+        i += 1
+    return s
+
+fn btTrackerFinish(s: TrackerBatch, key: int, result: TrackerReply) -> TrackerBatch:
+    s.jobs[key].phase = "done"
+    s.jobs[key].job = -1
+    s.active = s.active - 1
+    s.finished = s.finished + 1
+    if result.ok == true:
+        let limit = s.limit
+        s.peersHex = btClientMergeCompact(s.peersHex, result.peersHex, 6, limit)
+        s.peers6Hex = btClientMergeCompact(s.peers6Hex, result.peers6Hex, 18, limit)
+    else:
+        s.failures = s.failures + 1
+        s.errors = s.errors + s.jobs[key].url + ": " + result.error + "; "
+        println("Tracker failed: " + result.error)
+    return s
+
+fn btTrackerUdpConnect(s: TrackerBatch, key: int, ipv6: bool) -> TrackerBatch:
+    let host = s.jobs[key].host
+    let port = s.jobs[key].port
+    var family = "4:"
+    var phase = "connect4"
+    if ipv6:
+        family = "6:"
+        phase = "connect6"
+    let tx = secureRandom(4).hex()
+    let announceTx = secureRandom(4).hex()
+    let request = "000000000000000000000001" + announceTx + s.infoHash + s.peerId + btNetU64(s.downloaded) + btNetU64(s.left) + btNetU64(s.uploaded) + "0000000000000000ffffffff00000000" + substr(btNetU32(6881), 4, 4)
+    let id = netJobStart(2, family + host, port, "000004172710198000000000" + tx + request, 6000)
+    s.jobs[key].phase = phase
+    s.jobs[key].job = id
+    s.jobs[key].tx = announceTx
+    s.jobs[key].deadline = monotonicMillis() + 6000
+    return s
+
+fn btTrackerStartOne(s: TrackerBatch, index: int) -> TrackerBatch:
+    let key = index
+    let url = s.jobs[key].url
+    s.active = s.active + 1
+    println("Announcing to tracker " + toString(index + 1) + "/" + toString(s.total) + ": " + url)
+    if url.startswith("http://") || url.startswith("https://"):
+        let request = btHttpTrackerRequest(url, s.infoHash, s.peerId, 6881, s.uploaded, s.downloaded, s.left)
+        if request.ok != true:
+            return btTrackerFinish(s, key, btTrackerError(request.error))
+        s.jobs[key].job = netJobStart(1, request.url, 0, "", 20000)
+        s.jobs[key].phase = "http"
+        s.jobs[key].deadline = monotonicMillis() + 20000
+        return s
+    if url.startswith("udp://"):
+        let parsed = btClientUdpTrackerParts(url)
+        if parsed.ok != true:
+            return btTrackerFinish(s, key, btTrackerError("invalid UDP tracker URL"))
+        s.jobs[key].host = parsed.host
+        s.jobs[key].port = parsed.port
+        return btTrackerUdpConnect(s, key, false)
+    return btTrackerFinish(s, key, btTrackerError("unsupported tracker URL"))
+
+fn btTrackerUdpFailed(s: TrackerBatch, key: int, phase: string) -> TrackerBatch:
+    if phase == "connect4":
+        return btTrackerUdpConnect(s, key, true)
+    return btTrackerFinish(s, key, btTrackerError("UDP tracker timed out or returned invalid response"))
+
+fn btTrackerAdvanceOne(s: TrackerBatch, key: int) -> TrackerBatch:
+    let phase = s.jobs[key].phase
+    if phase == "queued" || phase == "done":
+        return s
+    let id = s.jobs[key].job
+    var result = netJobPoll(id)
+    if result == "P":
+        if monotonicMillis() < s.jobs[key].deadline:
+            return s
+        netJobCancel(id)
+        result = "D"
+    var response = ""
+    if result.startswith("D"):
+        response = substr(result, 1, len(result) - 1)
+    if phase == "http":
+        return btTrackerFinish(s, key, btHttpTrackerResponse(response))
+    let tx = s.jobs[key].tx
+    if len(tx) != 8 || len(response) < 16 || substr(response, 8, 8) != tx:
+        return btTrackerUdpFailed(s, key, phase)
+    if len(response) < 40 || btReadU32(response, 0) != 1:
+        return btTrackerUdpFailed(s, key, phase)
+    let peers = substr(response, 40, len(response) - 40)
+    if phase == "connect4" && len(peers) % 12 == 0:
+        return btTrackerFinish(s, key, btTrackerSuccess(btReadU32(response, 16), btReadU32(response, 32), btReadU32(response, 24), peers, ""))
+    if phase == "connect6" && len(peers) % 36 == 0:
+        return btTrackerFinish(s, key, btTrackerSuccess(btReadU32(response, 16), btReadU32(response, 32), btReadU32(response, 24), "", peers))
+    return btTrackerUdpFailed(s, key, phase)
+
+fn btTrackerBatchCancel(s: TrackerBatch) -> TrackerBatch:
+    var i = 0
+    while i < s.next:
+        let key = i
+        if s.jobs[key].phase != "done":
+            netJobCancel(s.jobs[key].job)
+            s.jobs[key].phase = "done"
+        i += 1
+    s.active = 0
+    s.done = true
+    return s
+
+fn btTrackerBatchPoll(initial_s: TrackerBatch) -> TrackerBatch:
+    var s = initial_s
+    if s.done == true:
+        return s
+    var i = 0
+    while i < s.next:
+        s = btTrackerAdvanceOne(s, i)
+        i += 1
+    let count = btCompactPeerCount(s.peersHex) + btCompactPeer6Count(s.peers6Hex)
+    if count >= s.limit || (s.privateTorrent == true && count > 0):
+        return btTrackerBatchCancel(s)
+    var parallel = 4
+    if s.privateTorrent == true:
+        parallel = 1
+    while s.active < parallel && s.next < s.total:
+        let index = s.next
+        s.next = index + 1
+        s = btTrackerStartOne(s, index)
+    if s.finished == s.total:
+        s.done = true
+    return s

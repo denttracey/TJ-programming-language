@@ -1,0 +1,107 @@
+struct Problem:
+    message: string
+    code: int
+fn f(n: int) -> int:
+    try:
+        if n == 1:
+            return 20
+        throw Problem{message: "bad", code: 9}
+    catch err: Problem:
+        println(err.message)
+        return err.code
+    finally:
+        println("finally f")
+fn g() -> []int:
+    try:
+        var i: int = 0
+        while i < 1:
+            while true:
+                return []int{123}
+        throw "unexpected"
+    finally:
+        println("finally g")
+fn main():
+    let v: any = Problem{message: "test", code: 42}
+    println(isType(v,"Problem"), asType(v,"Problem").code)
+    println(f(1), f(2), g()[0])
+    for i in []int{1,2,3,4}:
+        try:
+            if i == 2:
+                continue
+            if i == 4:
+                break
+            println(i)
+        finally:
+            println("cleanup", i)
+    try:
+        try:
+            throw 17
+        catch err: string:
+            println("BAD")
+        finally:
+            println("mismatch cleanup")
+    catch err: int:
+        println("caught",err)
+    try:
+        try:
+            throw "original"
+        finally:
+            throw "new"
+    catch err: string:
+        println(err)
+    println("done")
+    println("unicode", "Straße".upper(), "Straße".casefold(), "ÉCOLE".lower(), "ǳABC".capitalize())
+    println("猫".isalpha(), "١٢".isdigit(), "猫١".isalnum(), "\0".isspace())
+    println("　é　".strip(), isLetter("猫"), isDigit("١"), isSpace("　"))
+    var sum: int = 0
+    for item in bytes.fromhex("010203"):
+        sum += item
+    let buffer = bytearray(0)
+    buffer.append(7)
+    buffer.append(8)
+    for item in buffer:
+        sum += item
+    println("binary", sum)
+    try:
+        let invalid: int = buffer[2]
+        println("UNREACHABLE",invalid)
+    catch err: string:
+        println(err)
+    for ch in "a\0猫":
+        println(ord(ch))
+    try:
+        let x: any = "42"
+        println(asInt(x))
+    catch err: string:
+        println(err)
+    try:
+        let x = []int{1}
+        println(x[1])
+    catch err: string:
+        println(err)
+    println(overrides(), evaluation())
+    println(nestedCleanup())
+fn overrides() -> int:
+    try:
+        return 1
+    finally:
+        return 2
+fn fails() -> int:
+    throw "return evaluation"
+fn evaluation() -> int:
+    try:
+        try:
+            return fails()
+        finally:
+            println("evaluation cleanup")
+    catch err: string:
+        println(err)
+        return 3
+fn nestedCleanup() -> int:
+    try:
+        try:
+            return 9
+        finally:
+            println("inner cleanup")
+    finally:
+        println("outer cleanup")

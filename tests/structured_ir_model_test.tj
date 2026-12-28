@@ -1,0 +1,436 @@
+import "../selfhost/ir/model"
+
+fn verifyModel() -> bool:
+    let registry = sirEmptyRegistry()
+    push(registry.entries, sirMakeSignature(registry,"callee",["i64"],"i64"))
+    registry.byName["callee"] = 1
+    let f = sirNew("memory", ["i64"], "i64", registry)
+    let slot = sirEmit(f, 0, "stack.i64", "alloca", "", []int{})
+    sirEmit(f, 0, "void", "store", "", [slot, 0])
+    let loaded = sirEmit(f, 0, "i64", "load", "", [slot])
+    let value = sirEmit(f, 0, "i64", "call", "callee", [loaded])
+    f.blocks[0].end = SIRTerminator{kind: "ret", value: value, targets: []int{}}
+    let verified = sirVerify(f)
+    let index = sirBuildIndex(f)
+    let lines = sirLowerBody(f)
+    return verified.ok && index.ok && len(index.definitions) == 5 && len(index.uses) == 5 && verified.uses[intToString(slot)] == 2 && len(index.calls) == 1 && index.calls[0] == "callee" && len(lines) == 5 && lines[0] == "%sir.v1 = alloca i64" && lines[3] == "%sir.v4 = call i64 @tj_fn_callee(i64 %sir.v3)"
+
+fn rejectModel(kind: string) -> bool:
+    let registry = sirEmptyRegistry()
+    push(registry.entries, sirMakeSignature(registry,"callee",["i64"],"i64"))
+    registry.byName["callee"] = 1
+    let f = sirNew("bad", ["i64"], "i64", registry)
+    var result = 0
+    if kind == "undefined":
+        result = sirEmit(f, 0, "i64", "add", "", [0, 99])
+    else if kind == "type":
+        result = sirEmit(f, 0, "i1", "add", "", [0, 0])
+    else if kind == "duplicate":
+        result = sirEmit(f, 0, "i64", "add", "", [0, 0])
+        sirInstSetId(f.typeArena,compilerPackedGet(f.blocks[0].instructions,0),0)
+    else if kind == "bad-target":
+        let cond = sirEmit(f, 0, "i1", "eq", "", [0, 0])
+        f.blocks[0].end = SIRTerminator{kind: "cond", value: cond, targets: [0, 99]}
+        return !sirVerify(f).ok
+    else if kind == "unreachable":
+        sirAddBlock(f)
+    else if kind == "missing-end":
+        return !sirVerify(f).ok
+    else if kind == "literal":
+        result = sirEmit(f, 0, "i64", "const", "9223372036854775808", []int{})
+    else if kind == "return":
+        result = 99
+    else if kind == "uninitialized":
+        let slot = sirEmit(f, 0, "stack.i64", "alloca", "", []int{})
+        result = sirEmit(f, 0, "i64", "load", "", [slot])
+    else if kind == "call-unknown":
+        result = sirEmit(f, 0, "i64", "call", "unknown", [0])
+    else if kind == "call-arity":
+        result = sirEmit(f, 0, "i64", "call", "callee", []int{})
+    else if kind == "call-type":
+        let cond = sirEmit(f, 0, "i1", "eq", "", [0, 0])
+        result = sirEmit(f, 0, "i64", "call", "callee", [cond])
+    else if kind == "cross-block":
+        let cond = sirEmit(f, 0, "i1", "eq", "", [0, 0])
+        let yes = sirAddBlock(f)
+        let no = sirAddBlock(f)
+        f.blocks[0].end = SIRTerminator{kind: "cond", value: cond, targets: [yes, no]}
+        let value = sirEmit(f, yes, "i64", "add", "", [0, 0])
+        f.blocks[yes].end = SIRTerminator{kind: "ret", value: value, targets: []int{}}
+        f.blocks[no].end = SIRTerminator{kind: "ret", value: value, targets: []int{}}
+        return !sirVerify(f).ok
+    else if kind == "void-use":
+        let slot = sirEmit(f, 0, "stack.i64", "alloca", "", []int{})
+        result = sirEmit(f, 0, "void", "store", "", [slot, 0])
+    else if kind == "missing-id":
+        f.nextID += 1
+    else:
+        return false
+    f.blocks[0].end = SIRTerminator{kind: "ret", value: result, targets: []int{}}
+    return !sirVerify(f).ok
+
+# A store in a sibling block cannot initialize a load. An earlier store to
+# another slot also cannot initialize it. The indexed verifier must preserve
+# dominance and slot identity, including malformed operand IDs.
+fn verifyIndexedStores(kind:string)->bool:
+    let f=sirNew("stores",["i64","i1"],"i64",sirEmptyRegistry())
+    let a=sirEmit(f,0,"stack.i64","alloca","",[]int{})
+    let b=sirEmit(f,0,"stack.i64","alloca","",[]int{})
+    sirEmit(f,0,"void","store","",[b,0])
+    if kind=="dominating":
+        sirEmit(f,0,"void","store","",[a,0])
+    if kind=="bad-id":
+        sirEmit(f,0,"void","store","",[4294967295,0])
+    let yes=sirAddBlock(f)
+    let no=sirAddBlock(f)
+    let end=sirAddBlock(f)
+    f.blocks[0].end=SIRTerminator{kind:"cond",value:1,targets:[yes,no]}
+    sirEmit(f,yes,"void","store","",[a,0])
+    f.blocks[yes].end=SIRTerminator{kind:"br",value:-1,targets:[end]}
+    f.blocks[no].end=SIRTerminator{kind:"br",value:-1,targets:[end]}
+    let result=sirEmit(f,end,"i64","load","",[a])
+    if kind=="late":
+        sirEmit(f,end,"void","store","",[a,0])
+    f.blocks[end].end=SIRTerminator{kind:"ret",value:result,targets:[]int{}}
+    return sirVerify(f).ok==(kind=="dominating")
+
+fn verifyRootEpoch()->bool:
+    let f=sirNew("rootEpoch",["i64","i64"],"i64",sirEmptyRegistry())
+    let next=sirAddBlock(f)
+    f.blocks[0].end=SIRTerminator{kind:"br",value:-1,targets:[next]}
+    f.blocks[next].end=SIRTerminator{kind:"ret",value:1,targets:[]int{}}
+    let scratch=sirNewRootScratch()
+    if !sirRootCanClearScratch(f,0,0,-1,scratch) || sirRootCanClearScratch(f,1,0,-1,scratch):
+        return false
+    scratch.visitEpoch=2147483647
+    return !sirRootCanClearScratch(f,1,0,-1,scratch) && sirRootCanClearScratch(f,0,0,-1,scratch)
+
+fn verifyScalarField(kind:string)->bool:
+    let registry=sirEmptyRegistry()
+    push(registry.objects,SIRObjectSchema{typ:"object.Record",fields:[SIRField{name:"n",type:"i64"}],constructible:true,classConstructible:false,initializer:sirEmptyMethod(),methods:[]SIRMethodSignature{},upcasts:[]string{},parent:"",staticMethods:[]SIRMethodSignature{}})
+    registry.objectByType["object.Record"]=1
+    let f=sirNew("scalarField",["object.Record","i64","i1"],"i64",registry)
+    if kind!="unrooted":
+        sirEmit(f,0,"void","root","",[0])
+    var field="n"
+    var value=1
+    if kind=="wrong-type":
+        value=2
+    if kind=="unknown-field":
+        field="missing"
+    if kind=="boxed":
+        value=sirEmit(f,0,"box.i64","box","",[1])
+        sirEmit(f,0,"void","root","",[value])
+    if kind=="arity":
+        sirEmit(f,0,"void","field.write.scalar",field,[0])
+    else:
+        sirEmit(f,0,"void","field.write.scalar",field,[0,value])
+    f.blocks[0].end=SIRTerminator{kind:"ret",value:1,targets:[]int{}}
+    if sirVerify(f).ok!=(kind=="valid"):
+        return false
+    if kind=="valid":
+        let text=joinStrings(sirLowerBody(f),"\n")
+        return text.find("call void @tj_field_set_int_raw(")>=0 && text.find("call ptr @tj_int(")<0
+    return true
+
+fn verifyScalarConstructor(kind:string)->bool:
+    let registry=sirEmptyRegistry()
+    var fields=[SIRField{name:"n",type:"i64"},SIRField{name:"s",type:"string"}]
+    if kind=="no-scalar":
+        fields=[SIRField{name:"n",type:"string"},SIRField{name:"s",type:"string"}]
+    push(registry.objects,SIRObjectSchema{typ:"object.Record",fields:fields,constructible:kind!="not-constructible",classConstructible:false,initializer:sirEmptyMethod(),methods:[]SIRMethodSignature{},upcasts:[]string{},parent:"",staticMethods:[]SIRMethodSignature{}})
+    registry.objectByType["object.Record"]=1
+    let f=sirNew("scalarConstructor",["string","i64","i1"],"object.Record",registry)
+    if kind!="unrooted-reference":
+        sirEmit(f,0,"void","root","",[0])
+    var a=1
+    var b=0
+    if kind=="wrong-scalar":
+        a=2
+    if kind=="wrong-reference":
+        b=1
+    if kind=="no-scalar":
+        a=0
+    if kind=="boxed-scalar":
+        a=sirEmit(f,0,"box.i64","box","",[1])
+        sirEmit(f,0,"void","root","",[a])
+    var args=[a,b]
+    if kind=="arity":
+        args=[a]
+    let obj=sirEmit(f,0,"object.Record","object.new.scalar","",args)
+    if kind!="unrooted-result":
+        sirEmit(f,0,"void","root","",[obj])
+    f.blocks[0].end=SIRTerminator{kind:"ret",value:obj,targets:[]int{}}
+    if sirVerify(f).ok!=(kind=="valid"):
+        return false
+    if kind=="valid":
+        let text=joinStrings(sirLowerBody(f),"\n")
+        return text.find("call ptr @tj_struct_direct(")>=0 && text.find("call ptr @tj_int(")<0
+    return true
+
+fn verifyLoopRoot(kind:string)->bool:
+    let registry=sirEmptyRegistry()
+    push(registry.entries,sirMakeSignature(registry,"consume",["string"],"i64"))
+    registry.byName["consume"]=1
+    let f=sirNew("loopRoot",["string","i1"],"i64",registry)
+    sirEmit(f,0,"void","root","",[0])
+    let n=sirEmit(f,0,"i64","const","1",[]int{})
+    let b=sirAddBlock(f)
+    let tail=sirAddBlock(f)
+    let end=sirAddBlock(f)
+    f.blocks[0].end=SIRTerminator{kind:"br",value:-1,targets:[b]}
+    var v=0
+    if kind!="parameter":
+        var def=b
+        if kind=="other-block":
+            def=0
+        v=sirEmit(f,def,"string","string.new","value",[]int{})
+        sirEmit(f,def,"void","root","",[v])
+    sirEmit(f,b,"i64","call","consume",[v])
+    sirEmit(f,b,"void","root.clear","",[v])
+    if kind=="live-after":
+        sirEmit(f,b,"i64","call","consume",[v])
+    f.blocks[b].end=SIRTerminator{kind:"br",value:-1,targets:[tail]}
+    if kind=="live-next-block":
+        sirEmit(f,tail,"i64","call","consume",[v])
+    sirEmit(f,tail,"void","poll","",[]int{})
+    f.blocks[tail].end=SIRTerminator{kind:"cond",value:1,targets:[b,end]}
+    f.blocks[end].end=SIRTerminator{kind:"ret",value:n,targets:[]int{}}
+    return sirVerify(f).ok==(kind=="local")
+
+# A fresh definition in a dominating predecessor permits ending the old
+# iteration's root, but not a backedge that bypasses that definition.
+fn verifyCrossBlockRoot(kind:string)->bool:
+    let registry=sirEmptyRegistry()
+    push(registry.entries,sirMakeSignature(registry,"consume",["string"],"i64"))
+    registry.byName["consume"]=1
+    let f=sirNew("crossLoop",["i1"],"i64",registry)
+    let n=sirEmit(f,0,"i64","const","1",[]int{})
+    let def=sirAddBlock(f)
+    let use=sirAddBlock(f)
+    let tail=sirAddBlock(f)
+    let end=sirAddBlock(f)
+    f.blocks[0].end=SIRTerminator{kind:"br",value:-1,targets:[def]}
+    let v=sirEmit(f,def,"string","string.new","fresh",[]int{})
+    sirEmit(f,def,"void","root","",[v])
+    f.blocks[def].end=SIRTerminator{kind:"br",value:-1,targets:[use]}
+    sirEmit(f,use,"i64","call","consume",[v])
+    sirEmit(f,use,"void","root.clear","",[v])
+    f.blocks[use].end=SIRTerminator{kind:"br",value:-1,targets:[tail]}
+    if kind=="live-successor":
+        sirEmit(f,tail,"i64","call","consume",[v])
+    sirEmit(f,tail,"void","poll","",[]int{})
+    var target=def
+    if kind=="bypass":
+        target=use
+    f.blocks[tail].end=SIRTerminator{kind:"cond",value:0,targets:[target,end]}
+    f.blocks[end].end=SIRTerminator{kind:"ret",value:n,targets:[]int{}}
+    return sirVerify(f).ok==(kind=="fresh")
+
+fn verifyNativeOutput(kind:string)->bool:
+    let registry=sirEmptyRegistry()
+    var name="__tj_native_aggregate_test"
+    let typ="native.out.i64"
+    if kind=="ordinary":
+        name="ordinary"
+    let f=sirNew(name,["i64",typ],"i64",registry)
+    if kind!="unwritten":
+        sirEmit(f,0,"void","store","",[1,0])
+    if kind=="read-output":
+        sirEmit(f,0,"i64","load","",[1])
+    if kind=="alias" || kind=="wrong-slot" || kind=="nonlocal":
+        let target="__tj_native_aggregate_callee"
+        push(registry.entries,sirMakeSignature(registry,target,[typ,typ],"i64"))
+        registry.byName[target]=1
+        var at=typ
+        if kind=="wrong-slot":
+            at="stack.i64"
+        var a=sirEmit(f,0,at,"alloca","",[]int{})
+        var b=sirEmit(f,0,typ,"alloca","",[]int{})
+        if kind=="alias":
+            b=a
+        if kind=="nonlocal":
+            a=1
+        sirEmit(f,0,"i64","call",target,[a,b])
+    f.blocks[0].end=SIRTerminator{kind:"ret",value:0,targets:[]int{}}
+    return sirVerify(f).ok==(kind=="valid")
+
+# Fused preflight must reject malformed rows and operand spans before any
+# consumer can access them, and preserve packed/reference rendering parity.
+fn verifyPackedPreflight(kind:string)->bool:
+    let f=sirNew("packed_preflight",["i64"],"i64",sirEmptyRegistry())
+    let result=sirEmit2(f,0,"i64",sirOpAdd(),"",0,0)
+    f.blocks[0].end=SIRTerminator{kind:"ret",value:result,targets:[]int{}}
+    let row=compilerPackedGet(f.blocks[0].instructions,0)
+    if kind=="row":
+        compilerPackedSet(f.blocks[0].instructions,0,4294967295)
+    elif kind=="operand":
+        sirInstSetField(f.typeArena,row,3,4294967295)
+    elif kind=="predecessor":
+        sirInstSetField(f.typeArena,row,5,4294967295)
+    elif kind=="length":
+        sirInstSetArgCount(f.typeArena,row,4294967295)
+    if kind!="valid":
+        return !sirVerifyFast(f).ok && !sirVerify(f).ok
+    let a=sirPrepareEmission(f,false)
+    let b=sirPrepareEmission(f,true)
+    return a.error=="" && b.error=="" && compilerPackedLen(b.operands)==2 && compilerPackedGet(b.operands,0)==0 && compilerPackedGet(b.operands,1)==0
+
+fn verifyFrozenSignatures()->bool:
+    let r=sirEmptyRegistry()
+    let a=sirMakeSignature(r,"first",["i64","i1"],"i64")
+    let b=sirMakeSignature(r,"second",["i64","i1"],"i1")
+    let c=sirMakeSignature(r,"empty",[]string{},"i64")
+    push(r.entries,a)
+    push(r.entries,b)
+    push(r.entries,c)
+    r.byName["first"]=1
+    r.byName["second"]=2
+    r.byName["empty"]=3
+    sirFreezeSignatureArena(r)
+    compilerSealGraph(r)
+    return sirVectorValid(a.paramIDs) && sirVectorValid(b.paramIDs) && sirVectorValid(c.paramIDs) && sirSignatureParam(a,0)=="i64" && sirSignatureParam(a,1)=="i1" && sirSignatureParam(b,0)=="i64" && sirSignatureResult(b)=="i1" && sirVectorLen(c.paramIDs)==0 && compilerPackedLen(r.signatureArena.words)==0
+
+# Published base IDs are stable; the independently mutable tail registers clones.
+fn verifyRegistryBase()->bool:
+    let r=sirEmptyRegistry()
+    let a=sirMakeSignature(r,"base_a",["i64"],"i64")
+    let b=sirMakeSignature(r,"base_b",["i1"],"i1")
+    sirRegistryAppend(r,a)
+    sirRegistryAppend(r,b)
+    sirFreezeRegistryBase(r)
+    let clone=SIRSignature{name:"clone",names:a.names,paramIDs:a.paramIDs,resultID:a.resultID}
+    sirRegistryAppend(r,clone)
+    return sirRegistryCount(r)==3 && sirRegistryFind(r,"base_a")==1 && sirRegistryFind(r,"base_b")==2 && sirRegistryFind(r,"clone")==3 && sirRegistryFind(r,"missing")==0 && sirRegistryEntry(r,2).name=="clone" && sirSignatureParam(sirRegistryEntry(r,0),0)=="i64" && sirSignatureResult(sirRegistryEntry(r,1))=="i1"
+
+fn verifyPackedPollCycle(poll:bool)->bool:
+    let f=sirNew("pollcycle",["i64"],"i64",sirEmptyRegistry())
+    let loop=sirAddBlock(f)
+    let done=sirAddBlock(f)
+    f.blocks[0].end=SIRTerminator{kind:"br",value:0,targets:[loop]}
+    if poll:
+        sirEmit(f,loop,"void","poll","",[]int{})
+    let cond=sirEmit2(f,loop,"i1",sirOpEq(),"",0,0)
+    f.blocks[loop].end=SIRTerminator{kind:"cond",value:cond,targets:[loop,done]}
+    f.blocks[done].end=SIRTerminator{kind:"ret",value:0,targets:[]int{}}
+    return sirVerify(f).ok==poll && sirVerifyFast(f).ok==poll
+
+# Fixed-arity packed phi edges must survive non-topological block order and
+# reject duplicate predecessors and non-dominating incoming values.
+fn verifyPackedPhi2(kind:string)->bool:
+    let f=sirNew("phi2",["i64","i1"],"i64",sirEmptyRegistry())
+    let join=sirAddBlock(f)
+    let left=sirAddBlock(f)
+    let right=sirAddBlock(f)
+    f.blocks[0].end=SIRTerminator{kind:"cond",value:1,targets:[left,right]}
+    let a=sirEmit2(f,left,"i64",sirOpAdd(),"",0,0)
+    let b=sirEmit2(f,right,"i64",sirOpSub(),"",0,0)
+    f.blocks[left].end=SIRTerminator{kind:"br",value:0,targets:[join]}
+    f.blocks[right].end=SIRTerminator{kind:"br",value:0,targets:[join]}
+    var r=right
+    var v=b
+    if kind=="duplicate":
+        r=left
+    if kind=="nondominating":
+        v=a
+    let result=sirEmitPhi2(f,join,"i64",a,v,left,r)
+    f.blocks[join].end=SIRTerminator{kind:"ret",value:result,targets:[]int{}}
+    return sirVerifyFast(f).ok==(kind=="valid") && sirVerify(f).ok==(kind=="valid")
+
+fn verifyCFGCache() -> bool:
+    let f=sirNew("cache",["i1"],"i64",sirEmptyRegistry())
+    let yes=sirAddBlock(f)
+    let no=sirAddBlock(f)
+    f.blocks[0].end=SIRTerminator{kind:"cond",value:0,targets:[yes,no]}
+    f.blocks[yes].end=SIRTerminator{kind:"ret",value:0,targets:[]int{}}
+    f.blocks[no].end=SIRTerminator{kind:"ret",value:0,targets:[]int{}}
+    if !sirControlFlow(f).ok || len(f.cfgCache)!=1:
+        return false
+    let before=f.cfgCache[0]
+    let copy=sirNewSameSignature(f)
+    copy.blocks=f.blocks
+    if !sirControlFlow(copy).ok || compilerPackedLen(before.cfg.predEdges)!=2:
+        return false
+    f.blocks[0].end.targets[1]=yes
+    if sirControlFlow(f).ok:
+        return false
+    f.blocks[0].end.targets[1]=no
+    f.blocks[no].end.kind="invalid"
+    if sirControlFlow(f).ok:
+        return false
+    f.blocks[no].end.kind="ret"
+    if !sirControlFlow(f).ok:
+        return false
+    sirAddBlock(f)
+    if sirControlFlow(f).ok:
+        return false
+    try:
+        compilerPackedSet(before.cfg.intervals,0,0)
+        return false
+    catch err:
+        return true
+
+fn main():
+    if !verifyCFGCache():
+        throw "CFG cache invalidation failed"
+    if !verifyRegistryBase():
+        throw "R18 frozen registry regression"
+    println("R18 frozen base registry and mutable clone tail: PASS")
+    for kind in ["valid","duplicate","nondominating"]:
+        if !verifyPackedPhi2(kind):
+            throw "packed phi regression: "+kind
+    println("Packed CFG and phi2: PASS (1 positive, 2 negative cases)")
+    if !verifyFrozenSignatures():
+        throw "frozen signature arena regression"
+    if !verifyPackedPollCycle(true) || !verifyPackedPollCycle(false):
+        throw "packed cycle verifier regression"
+    println("Frozen signature spans and packed poll-cycle verifier: PASS")
+    for kind in ["valid","row","operand","predecessor","length"]:
+        if !verifyPackedPreflight(kind):
+            throw "packed preflight regression: "+kind
+    println("Packed preflight: PASS (1 positive, 4 negative cases)")
+    for kind in ["valid","unwritten","ordinary","read-output","alias","wrong-slot","nonlocal"]:
+        if !verifyNativeOutput(kind):
+            throw "native output ownership: "+kind
+    println("Native output ownership verifier: PASS (1 positive, 6 negative cases)")
+    for kind in ["fresh","bypass","live-successor"]:
+        if !verifyCrossBlockRoot(kind):
+            throw "cross-block root verification: "+kind
+    println("Cross-block lifetime verifier: PASS (1 positive, 2 negative cases)")
+    for kind in ["local","live-next-block","parameter","other-block","live-after"]:
+        if !verifyLoopRoot(kind):
+            throw "loop root verification: "+kind
+    println("Loop root lifetime verifier: PASS (1 positive, 4 negative cases)")
+    for kind in ["valid","wrong-scalar","boxed-scalar","wrong-reference","arity","unrooted-result","unrooted-reference","not-constructible","no-scalar"]:
+        if !verifyScalarConstructor(kind):
+            throw "scalar constructor verification: "+kind
+    println("Scalar constructor IR verifier: PASS (1 positive, 8 negative cases)")
+    for kind in ["valid","wrong-type","unknown-field","unrooted","arity","boxed"]:
+        if !verifyScalarField(kind):
+            throw "scalar field verification: "+kind
+    println("Scalar field IR verifier: PASS (1 positive, 5 negative cases)")
+    for kind in ["dominating","sibling","late","bad-id"]:
+        if !verifyIndexedStores(kind):
+            throw "indexed store verification: "+kind
+    if !verifyRootEpoch():
+        throw "root scratch epoch regression"
+    if !verifyModel():
+        throw "structured memory/call/index verification failed"
+    let cases = ["undefined", "type", "duplicate", "bad-target", "unreachable", "missing-end", "literal", "return", "uninitialized", "call-unknown", "call-arity", "call-type", "cross-block", "void-use", "missing-id"]
+    var i = 0
+    while i < len(cases):
+        if !rejectModel(cases[i]):
+            throw "verifier accepted " + cases[i]
+        i += 1
+    let arena=sirNewTypeArena()
+    for code in [-2147483648,-1,0,1,2,3,4,5,6,7,8,9,10,11,12,13,2147483647]:
+        let expected=sirDefTypeValid(sirTypeFromCode(arena,code))
+        if sirDefCodeValid(arena,code)!=expected:
+            throw "packed definition type disagrees with the verifier"
+    if sirEncodeCString("")!="c\"\\00\"" || sirEncodeCString("plain")!="c\"plain\\00\"":
+        throw "LLVM plain string encoding"
+    if sirEncodeCString("Aé🙂\0\"\\\nZ")!="c\"A\\C3\\A9\\F0\\9F\\99\\82\\00\\22\\5C\\0AZ\\00\"":
+        throw "LLVM byte escaping"
+    if !sirValidInt("9223372036854775807") || !sirValidInt("-9223372036854775808") || sirValidInt("-9223372036854775809") || sirValidInt("01") || sirValidInt("1.0") || sirValidInt("-0"):
+        throw "literal verifier failed"
+    println("Structured IR verifier and index: PASS (15 negative cases)")

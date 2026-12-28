@@ -1,0 +1,45 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/../.."
+if [ "$#" -eq 0 ]; then set -- ./tjc ./tjc-stage2-rebuilt; fi
+python3 scripts/bootstrap/generate-builtins.py --check
+python3 tests/native_language_semantics.py "$@"
+python3 tests/native_language_safety.py "$@"
+python3 scripts/bootstrap/generate-unicode.py --check
+python3 tests/native_language_core.py "$@"
+python3 tests/native_typed_results.py "$@"
+python3 tests/native_generic_results.py "$@"
+python3 tests/native_generic_functions.py "$@"
+python3 tests/native_structured_profiles.py "$@"
+python3 tests/native_structured_phase23.py "$@"
+python3 tests/native_division_profiles.py "$@"
+python3 tests/native_nested_loop_control.py "$@"
+python3 tests/native_escape_summaries.py "$1"
+mkdir -p verification
+python3 tests/native_retirement_qualification.py "$@" --report-json verification/native-retirement.json
+python3 tests/native_structured_effects.py "$@"
+python3 tests/native_typed_index_fallback.py "$@"
+python3 tests/native_call_opt.py "$@"
+python3 tests/native_cfg_call_opt.py "$@"
+python3 tests/native_cfg_call_stress.py "$@"
+python3 tests/native_phase6_calls.py "$@"
+python3 tests/native_phase6_calls_stress.py "$@"
+python3 tests/native_phase6_memory.py "$@"
+python3 tests/native_phase6_parallel.py "$@"
+python3 tests/native_private_objects.py "$@"
+python3 tests/native_private_objects_stress.py "$@"
+python3 tests/native_private_cfg.py "$@"
+python3 tests/native_private_cfg_stress.py "$@"
+python3 tests/native_traced_payload.py "$@"
+python3 tests/native_array_mutation.py "$@"
+python3 bench/native_structured_bench.py "$@"
+python3 bench/native_structured_phase23_bench.py "$@"
+python3 bench/native_recursive_escape_bench.py "$@"
+python3 bench/native_call_opt_bench.py "$@"
+python3 bench/native_cfg_call_opt_bench.py "$@"
+python3 bench/native_private_objects_bench.py "$@"
+python3 bench/native_private_cfg_bench.py "$@"
+python3 tests/native_generational_gc.py "$@"
+python3 tests/native_gc_static_barriers.py "$@"
+python3 tests/native_gc_qualification.py "$@"
+go test -count=1 ./...

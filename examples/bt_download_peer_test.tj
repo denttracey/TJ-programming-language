@@ -1,0 +1,48 @@
+import "lib/bt_download"
+
+fn main():
+    let port1 = toInt(arg(0))
+    let port2 = toInt(arg(1))
+    let infoHash = "0123456789012345678901234567890123456789"
+    let peerId = "2d544a303030312d313233343536373839303132"
+    var peer1 = btPeerConnect("127.0.0.1", port1, infoHash, peerId)
+    var peer2 = btPeerConnect("127.0.0.1", port2, infoHash, peerId)
+    if peer1.ok != true || peer2.ok != true:
+        println("two peer connections: FAIL")
+        exit(1)
+    let p1a = btPeerReceive(peer1)
+    peer1 = btPeerApplyMessage(peer1, p1a)
+    let p1b = btPeerReceive(peer1)
+    peer1 = btPeerApplyMessage(peer1, p1b)
+    let p2a = btPeerReceive(peer2)
+    peer2 = btPeerApplyMessage(peer2, p2a)
+    let p2b = btPeerReceive(peer2)
+    peer2 = btPeerApplyMessage(peer2, p2b)
+    if peer1.choked != false || peer2.choked != false:
+        println("peer unchoke state: FAIL")
+        exit(1)
+    let first = "61626364"
+    let second = "45464748"
+    let torrent = torrentFromLayout("fixture", 8, 4, bytes.fromhex(sha1Hex(first) + sha1Hex(second)), []TorrentFile{}, bytes.fromhex("0000000000000000000000000000000000000000"))
+    var engine = btDownloadCreate(torrent, "/tmp/tj-bt-download-peers.bin")
+    engine = btDownloadSchedulePeer(engine, peer1, 0, 1)
+    engine = btDownloadSchedulePeer(engine, peer2, 1, 1)
+    if engine.pendingCount != 2:
+        println("multi-peer request scheduling: FAIL")
+        exit(1)
+    let response1 = btPeerReceive(peer1)
+    if response1.ok != true || response1.kind != "piece":
+        println("invalid piece response")
+        exit(1)
+    engine = btDownloadAcceptBlockBytes(engine, 0, response1.piece, response1.begin, response1.blockBytes)
+    let response2 = btPeerReceive(peer2)
+    if response2.ok != true || response2.kind != "piece":
+        println("invalid piece response")
+        exit(1)
+    engine = btDownloadAcceptBlockBytes(engine, 1, response2.piece, response2.begin, response2.blockBytes)
+    if engine.complete != true || readFileHex("/tmp/tj-bt-download-peers.bin") != first + second:
+        println("multi-peer verified download: FAIL")
+        exit(1)
+    btPeerClose(peer1)
+    btPeerClose(peer2)
+    println("BitTorrent multi-peer block download: PASS")

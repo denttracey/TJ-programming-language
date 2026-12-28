@@ -1,0 +1,23 @@
+fn main():
+    let a = secureRandom(20).hex()
+    let b = secureRandom(20).hex()
+    let tx = secureRandom(2).hex()
+    let key = secureRandom(4).hex()
+    if len(a) != 40 || len(b) != 40 || a == b || len(tx) != 4 || len(key) != 8:
+        println("secureRandom length or freshness failure")
+        exit(1)
+    let payload = "abcd" + tx + key
+    let host = arg(0)
+    let port = toInt(arg(1))
+    let job = netJobStart(0, host, port, payload, 3000)
+    if job < 1:
+        println("netJobStart rejected payload")
+        exit(2)
+    var reply = netJobPoll(job)
+    let deadline = monotonicMillis() + 5000
+    while reply == "P" && monotonicMillis() < deadline:
+        reply = netJobPoll(job)
+    if reply != "D" + payload:
+        println("UDP reply mismatch: " + reply)
+        exit(3)
+    println("secureRandom and asynchronous UDP echo: PASS")

@@ -1,0 +1,44 @@
+import "lib/bt_download"
+
+fn main():
+    let first = "61626364"
+    let second = "45464748"
+    let torrent = torrentFromLayout("fixture", 8, 4, bytes.fromhex(sha1Hex(first) + sha1Hex(second)), []TorrentFile{}, bytes.fromhex("0000000000000000000000000000000000000000"))
+    var engine = btDownloadCreate(torrent, "/tmp/tj-bt-download-engine-test.bin")
+    if engine.ok != true:
+        println("download engine create: FAIL")
+        exit(1)
+    btDownloadWriteSlot(engine, "1:0").primary = btBlockRequest(1, 1, 0, 4)
+    engine.slotInts["pc:1"] = 1
+    engine.pendingCount = 1
+    engine = btDownloadAcceptBlockBytes(engine, 1, 1, 0, bytes.fromhex(second))
+    if engine.lastVerified != true || engine.writtenBytes != 4:
+        println("out-of-order random-access piece write: FAIL")
+        exit(1)
+    btDownloadWriteSlot(engine, "0:0").primary = btBlockRequest(0, 0, 0, 4)
+    engine.slotInts["pc:0"] = 1
+    engine.pendingCount = 1
+    engine = btDownloadAcceptBlockBytes(engine, 0, 0, 0, bytes.fromhex(first))
+    if engine.lastVerified != true || engine.complete != true:
+        println("piece verification and completion: FAIL")
+        exit(1)
+    if readFileHex("/tmp/tj-bt-download-engine-test.bin") != first + second:
+        println("ordered binary file assembly: FAIL")
+        exit(1)
+    if btDownloadUploadBlockBytes(engine, 1, 0, 4).hex() != second || btDownloadUploadBlockBytes(engine, 1, 2, 4).hex() != "":
+        println("verified-piece upload block validation: FAIL")
+        exit(1)
+    let progress = btDownloadProgress(engine)
+    if progress.complete != true || progress.averageBytesPerSecond < 0 || progress.peakBytesPerSecond < 0:
+        println("download rate benchmark telemetry: FAIL")
+        exit(1)
+    let badTorrent = torrentFromLayout("fixture", 4, 4, bytes.fromhex("0000000000000000000000000000000000000000"), []TorrentFile{}, bytes.fromhex("0000000000000000000000000000000000000000"))
+    var badEngine = btDownloadCreate(badTorrent, "/tmp/tj-bt-download-engine-bad.bin")
+    btDownloadWriteSlot(badEngine, "0:0").primary = btBlockRequest(0, 0, 0, 4)
+    badEngine.pendingCount = 1
+    badEngine.slotInts["pc:0"] = 1
+    badEngine = btDownloadAcceptBlockBytes(badEngine, 0, 0, 0, bytes.fromhex(first))
+    if badEngine.lastVerified != false || badEngine.lastError == "":
+        println("SHA-1 rejection: FAIL")
+        exit(1)
+    println("BitTorrent block download engine: PASS")

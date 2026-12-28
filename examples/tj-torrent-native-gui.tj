@@ -1,0 +1,260 @@
+# Independent GUI for the existing, unmodified native downloader.
+import "lib/gui"
+import "lib/child"
+
+struct DownloadUI:
+    source: gui::Widget
+    destination: gui::Widget
+    timeout: gui::Widget
+    peers: gui::Widget
+    seed: gui::Widget
+    pickSource: gui::Widget
+    pickDir: gui::Widget
+    pickFile: gui::Widget
+    start: gui::Widget
+    stop: gui::Widget
+    status: gui::Widget
+    details: gui::Widget
+    progress: gui::Progress
+    log: gui::Widget
+    process: child::Process
+    pending: bytes
+    logText: string
+    complete: bool
+    stopping: bool
+    stopAt: int
+    launched: int
+    result: int
+
+fn companion() -> string:
+    let path=executablePath()
+    let parts=split(path,"/")
+    var base=""
+    var i=0
+    while i<len(parts)-1:
+        base+=parts[i]+"/"
+        i+=1
+    return base+"tj-torrent"
+
+fn controls(ui: DownloadUI,busy: bool):
+    for widget in []gui::Widget{ui.source,ui.destination,ui.timeout,ui.peers,ui.seed,ui.pickSource,ui.pickDir,ui.pickFile,ui.start}:
+        gui::enable(widget,!busy)
+    gui::enable(ui.stop,busy)
+
+fn appendLog(ui: DownloadUI,line: string,visible: bool):
+    var safe=line
+    if len(safe.encode())>1000 || safe.find("\0")>=0:
+        safe="[oversized or binary output omitted]"
+    ui.logText+=safe+"\n"
+    while len(ui.logText.encode())>3900:
+        let end=ui.logText.find("\n")
+        if end<0:
+            ui.logText=""
+        else:
+            ui.logText=substr(ui.logText,end+1,len(ui.logText)-end-1)
+    if visible:
+        gui::set(ui.log,ui.logText)
+
+fn processLine(ui: DownloadUI,line: string,visible: bool):
+    appendLog(ui,line,visible)
+    if line.startswith("Download complete:"):
+        ui.complete=true
+        if visible:
+            gui::setProgress(ui.progress,100)
+            gui::set(ui.details,line)
+    if visible && !ui.stopping && (line.startswith("Downloaded ") || line.startswith("Web seed verified ")):
+        try:
+            let words=split(line," ")
+            var index=1
+            if line.startswith("Web seed"):
+                index=3
+            if len(words)>index:
+                let counts=split(words[index],"/")
+                if len(counts)==2:
+                    let done=parseInt(counts[0])
+                    let total=parseInt(counts[1])
+                    if total>0 && done>=0 && done<=total:
+                        var percent=0
+                        if total<=92233720368547758:
+                            percent=done*100/total
+                        else:
+                            percent=done/(total/100)
+                        if percent>100:
+                            percent=100
+                        gui::setProgress(ui.progress,percent)
+                        gui::set(ui.details,"Verified "+toString(done)+" / "+toString(total)+" bytes")
+                        gui::set(ui.status,"Downloading / verifying")
+        catch err:
+            # Progress is advisory; malformed log lines are still displayed.
+            taskYield()
+
+fn drain(ui: DownloadUI,chunk: bytes,visible: bool):
+    ui.pending=ui.pending.concat(chunk)
+    var offset=ui.pending.find("\n".encode())
+    while offset>=0:
+        processLine(ui,ui.pending.slice(0,offset).decode(),visible)
+        ui.pending=ui.pending.slice(offset+1,len(ui.pending)-offset-1)
+        offset=ui.pending.find("\n".encode())
+    if len(ui.pending)>8192:
+        ui.pending=bytes.fromhex("")
+        appendLog(ui,"[oversized output line discarded]",visible)
+
+fn begin(ui: DownloadUI):
+    if ui.process.id!=0:
+        return
+    let source=gui::get(ui.source)
+    let dest=gui::get(ui.destination)
+    let cli=companion()
+    if source=="" || !fileExists(source):
+        throw "Choose a readable .torrent file."
+    if dest=="":
+        throw "Choose a destination file or directory."
+    if !fileExists(cli):
+        throw "Build tj-torrent beside the GUI first."
+    let timeout=parseInt(gui::get(ui.timeout))
+    let peers=parseInt(gui::get(ui.peers))
+    let seed=parseInt(gui::get(ui.seed))
+    if timeout<100 || timeout>120000 || peers<1 || peers>256 || seed<0 || seed>86400:
+        throw "Invalid timeout, peer limit, or seeding duration."
+    ui.process=child::start(cli,[]string{"download",source,dest,toString(timeout),toString(peers),toString(seed)})
+    ui.complete=false
+    ui.stopping=false
+    ui.launched=monotonicMillis()
+    ui.stopAt=0
+    ui.result=1
+    ui.pending=bytes.fromhex("")
+    ui.logText=""
+    gui::setProgress(ui.progress,0)
+    gui::set(ui.details,"0 verified bytes")
+    gui::set(ui.status,"Discovering peers / checking resume data")
+    appendLog(ui,"Started: "+source,true)
+    controls(ui,true)
+
+fn stopDownload(ui: DownloadUI,visible: bool):
+    if ui.process.id!=0 && !ui.stopping:
+        ui.stopping=true
+        ui.stopAt=monotonicMillis()
+        child::terminate(ui.process)
+        if visible:
+            gui::set(ui.status,"Stopping downloader...")
+
+fn tick(ui: DownloadUI,visible: bool) -> bool:
+    if ui.process.id==0:
+        return false
+    let output=child::read(ui.process)
+    if len(output)>0:
+        drain(ui,output,visible)
+    let status=child::status(ui.process)
+    if status<0:
+        if ui.stopping && monotonicMillis()-ui.stopAt>=3000:
+            child::kill(ui.process)
+        return false
+    # Drain remaining bytes on subsequent iterations before closing pipe.
+    if len(output)>0:
+        return false
+    if len(ui.pending)>0:
+        processLine(ui,ui.pending.decode(),visible)
+    child::close(ui.process)
+    var message="Download failed. See activity log."
+    ui.result=1
+    if ui.stopping:
+        ui.result=2
+        message="Stopped. Verified resume data may be reused."
+    else:
+        if status==0 && ui.complete:
+            ui.result=0
+            message="Download complete."
+    if visible:
+        gui::set(ui.status,message)
+        controls(ui,false)
+        appendLog(ui,message,true)
+    println("TJ GUI RESULT:",ui.result,"-",message)
+    return true
+
+fn main():
+    let mode=arg(0)
+    let auto=mode=="--test-download" || mode=="--test-cancel"
+    if mode!="" && !auto:
+        throw "Usage: tj-torrent-native-gui (no arguments)"
+    let window=gui::openWindow("TJ Torrent — native",780,640)
+    let layout=gui::column(16,12,748,5)
+    gui::label(layout,"Torrent file")
+    let source=gui::entry(layout,arg(1))
+    let pickSource=gui::button(layout,"Choose torrent…")
+    gui::label(layout,"Destination")
+    let destination=gui::entry(layout,arg(2))
+    let pickDir=gui::button(gui::gridCell(16,layout.y,748,32,8,2,0),"Choose folder…")
+    let pickFile=gui::button(gui::gridCell(16,layout.y,748,32,8,2,1),"Choose file…")
+    layout.y+=37
+    let row=layout.y
+    let timeoutLayout=gui::gridCell(16,row,748,32,8,3,0)
+    let peerLayout=gui::gridCell(16,row,748,32,8,3,1)
+    let seedLayout=gui::gridCell(16,row,748,32,8,3,2)
+    gui::label(timeoutLayout,"Timeout (ms)")
+    gui::label(peerLayout,"Max peers")
+    gui::label(seedLayout,"Seed seconds")
+    let timeout=gui::entry(timeoutLayout,"5000")
+    let peers=gui::entry(peerLayout,"32")
+    let seed=gui::entry(seedLayout,"0")
+    layout.y+=74
+    let start=gui::button(gui::gridCell(16,layout.y,748,32,8,2,0),"Start")
+    let stop=gui::button(gui::gridCell(16,layout.y,748,32,8,2,1),"Stop")
+    layout.y+=37
+    let status=gui::label(layout,"Choose a torrent and destination.")
+    let details=gui::label(layout,"0 verified bytes")
+    let progress=gui::progress(layout,0)
+    let log=gui::logView(layout,"Ready.\n",140)
+    for widget in []gui::Widget{source,destination,status,details,progress.widget,log}:
+        gui::anchorWidth(widget,16)
+    gui::anchorHeight(log,16)
+    gui::shortcut(start,"r")
+    gui::shortcut(stop,"s")
+    let ui=DownloadUI{source:source,destination:destination,timeout:timeout,peers:peers,seed:seed,pickSource:pickSource,pickDir:pickDir,pickFile:pickFile,start:start,stop:stop,status:status,details:details,progress:progress,log:log,process:child::Process{id:0},pending:bytes.fromhex(""),logText:"",complete:false,stopping:false,stopAt:0,launched:0,result:1}
+    var closing=false
+    try:
+        controls(ui,false)
+        if auto:
+            begin(ui)
+        while !closing || ui.process.id!=0:
+            let event=gui::poll()
+            match event.kind:
+                gui::EventKind.Idle:
+                    taskYield()
+                Closed:
+                    closing=true
+                    stopDownload(ui,false)
+                Failed:
+                    throw "GUI event failure"
+                Click:
+                    if !closing:
+                        try:
+                            if event.widget==start.id:
+                                begin(ui)
+                            elif event.widget==stop.id:
+                                stopDownload(ui,true)
+                            elif ui.process.id==0:
+                                var path=""
+                                if event.widget==pickSource.id:
+                                    path=gui::openFile("Choose torrent")
+                                    if path!="":
+                                        gui::set(source,path)
+                                elif event.widget==pickDir.id:
+                                    path=gui::chooseDirectory("Choose destination directory")
+                                    if path!="":
+                                        gui::set(destination,path)
+                                elif event.widget==pickFile.id:
+                                    path=gui::saveFile("Choose destination file")
+                                    if path!="":
+                                        gui::set(destination,path)
+                        catch err:
+                            gui::set(status,toString(err))
+            if mode=="--test-cancel" && ui.process.id!=0 && monotonicMillis()-ui.launched>=300:
+                stopDownload(ui,!closing)
+            if tick(ui,!closing) && auto:
+                closing=true
+    finally:
+        if ui.process.id!=0:
+            child::kill(ui.process)
+        gui::close()
+    if auto:
+        exit(ui.result)

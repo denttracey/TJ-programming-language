@@ -1,0 +1,66 @@
+# Fixed logical chunks and global input indices, independent of worker count.
+# Argument 0: total iterations (default 20000), argument 1: logical tasks (default 4).
+# The scaling harness holds logical tasks fixed at 32 and varies only the OS pool.
+struct Record:
+    name: string
+    payload: []int
+
+fn managedChunk(start: int, end: int) -> int:
+    var i: int = start
+    var checksum: int = 0
+    var window: []int = []int{}
+    let lookup: map[int]int = {0: 0}
+    while i < end:
+        let entry = Record{name: "record-" + intToString(i), payload: []int{i, i + 1, i + 2}}
+        push(window, entry.payload[0])
+        lookup[i % 64] = entry.payload[1]
+        checksum += lookup[i % 64] + len(entry.name)
+        if len(window) == 128:
+            window = []int{}
+        i += 1
+    return checksum
+
+fn managedCompute(encoded: int) -> int:
+    let n = encoded / 1024
+    let workers = (encoded % 1024) / 32 + 1
+    var chunk = encoded % 32
+    var checksum = 0
+    while chunk < 32:
+        checksum += managedChunk(n * chunk / 32, n * (chunk + 1) / 32)
+        chunk += workers
+    return checksum
+
+fn main():
+    var n: int = 20000
+    if len(args()) > 0:
+        n = toInt(arg(0))
+    if n < 32 || n > 1000000:
+        throw "invalid benchmark count"
+    var workers = 4
+    if len(args()) > 1:
+        workers = toInt(arg(1))
+    if workers < 1 || workers > 32:
+        throw "invalid worker count"
+    let base = n * 1024 + (workers - 1) * 32
+    let start = monotonicMillis()
+    var expected = 0
+    var i = 0
+    while i < workers:
+        expected += managedCompute(base + i)
+        i += 1
+    let serial = monotonicMillis() - start
+    let begin = monotonicMillis()
+    let tasks: []int = []int{}
+    i = 0
+    while i < workers:
+        push(tasks, spawn(managedCompute, base + i))
+        i += 1
+    var total = 0
+    i = 0
+    while i < workers:
+        total += join(tasks[i])
+        i += 1
+    let elapsed = monotonicMillis() - begin
+    if total != expected:
+        throw "managed benchmark checksum mismatch"
+    println("serial_ms=" + intToString(serial) + " task_ms=" + intToString(elapsed) + " checksum=" + intToString(total))

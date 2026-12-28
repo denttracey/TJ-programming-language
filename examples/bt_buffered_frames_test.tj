@@ -1,0 +1,31 @@
+import "lib/bt_async"
+fn main():
+    var peer = btPeerSessionCreate(btPeerNew())
+    peer.connected = true
+    var frames = ""
+    var i = 0
+    while i < 130:
+        frames = frames + btKeepAlive()
+        i += 1
+    peer.rxBuffer.extend(bytes.fromhex(frames))
+    var popped = 0
+    var tick = 0
+    while tick < 3:
+        peer = btPeerEventLoopStep(peer, 0)
+        if peer.connected != true:
+            println("unexpected socket poll")
+            exit(1)
+        var n = 0
+        while n < 64:
+            peer = btPeerEventQueuePop(peer)
+            if peer.queueReady != true:
+                break
+            if peer.queuedType != "keepalive":
+                exit(1)
+            popped += 1
+            n += 1
+        tick += 1
+    if popped != 130 || len(peer.rxBuffer) != 0 || len(peer.eventFrames) != 0:
+        println("buffered frame drain failed: " + toString(popped))
+        exit(1)
+    println("buffered frame drain: PASS")

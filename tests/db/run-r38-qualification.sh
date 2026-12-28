@@ -1,0 +1,11 @@
+#!/usr/bin/env sh
+set -eu
+cd "$(dirname "$0")/../.."
+export TJ_PATH="$PWD" TJ_COMPILER_INTERNALS=1 TJ_COMPILER_BACKEND=strict TJ_COMPILER_R25_GRAPH=1
+work=$(mktemp -d "${TMPDIR:-/tmp}/tj-r38.XXXXXX")
+trap 'rm -rf "$work"' EXIT HUP INT TERM
+for compiler in ./tjc ./tjc-stage2-rebuilt; do
+    echo "Qualifying shared WAL with $compiler"
+    "$compiler" build examples/sqlite_shared_test.tj -O3 -o "$work/shared"
+    python3 tests/db/shared_wal_qualification.py "$work/shared"
+done

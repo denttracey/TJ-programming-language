@@ -1,0 +1,95 @@
+# Archive descriptors use bounded buffers and explicit file offsets.
+namespace archiveio
+
+struct Reader:
+    handle: int
+    size: int
+    buffer: bytes
+    base: int
+    cancel: int
+
+fn emptyReader() -> archiveio::Reader:
+    return archiveio::Reader{handle: -1, size: 0, buffer: bytes.fromhex(""), base: 0, cancel: -1}
+
+fn reader(handle: int, cancel: int) -> archiveio::Reader:
+    return archiveio::Reader{handle: handle, size: dbFileSize(handle), buffer: bytes.fromhex(""), base: 0, cancel: cancel}
+
+fn cancelled(flag: int):
+    if flag >= 0 && atomicLoad(flag) != 0:
+        throw "Archive operation cancelled."
+
+fn read(input: archiveio::Reader, offset: int, length: int) -> bytes:
+    archiveio::cancelled(input.cancel)
+    if offset < 0 || length < 0 || offset > input.size || length > input.size - offset || length > 65560:
+        throw "Truncated archive or invalid read size."
+    let data = dbFileRead(input.handle, offset, length)
+    if len(data) != length:
+        throw "Archive input changed during reading."
+    return data
+
+# Metadata reads are usually close together for small TAR members. Bound
+# read-ahead so large members can still be skipped without loading payloads.
+fn metadata(input: archiveio::Reader, offset: int, length: int) -> bytes:
+    archiveio::cancelled(input.cancel)
+    if offset < 0 || length < 0 || offset > input.size || length > input.size - offset || length > 8192:
+        throw "Truncated archive metadata or invalid read size."
+    if offset < input.base || offset - input.base > len(input.buffer) - length:
+        var count = input.size - offset
+        if count > 8192:
+            count = 8192
+        input.buffer = archiveio::read(input, offset, count)
+        input.base = offset
+    return input.buffer.slice(offset - input.base, length)
+
+fn octet(input: archiveio::Reader, offset: int) -> int:
+    if offset < input.base || offset - input.base >= len(input.buffer):
+        var count = input.size - offset
+        if count > 65536:
+            count = 65536
+        input.buffer = archiveio::read(input, offset, count)
+        input.base = offset
+    return input.buffer[offset - input.base]
+
+struct Writer:
+    handle: int
+    offset: int
+    cancel: int
+    progress: int
+
+fn writer(handle: int, cancel: int, progress: int) -> archiveio::Writer:
+    return archiveio::Writer{handle: handle, offset: 0, cancel: cancel, progress: progress}
+
+fn write(output: archiveio::Writer, data: bytes):
+    archiveio::cancelled(output.cancel)
+    var at = 0
+    while at < len(data):
+        var count = len(data) - at
+        if count > 65536:
+            count = 65536
+        if count == len(data):
+            dbFileWrite(output.handle, output.offset, data)
+        else:
+            dbFileWrite(output.handle, output.offset, data.slice(at, count))
+        at += count
+        output.offset += count
+    if output.progress >= 0:
+        atomicAdd(output.progress, len(data))
+
+fn copy(input: archiveio::Reader, offset: int, size: int, output: archiveio::Writer) -> int:
+    var crc = 0
+    var done = 0
+    while done < size:
+        var count = size - done
+        if count > 65536:
+            count = 65536
+        let data = archiveio::read(input, offset + done, count)
+        crc = archiveCRC32(data, 0, count, crc)
+        archiveio::write(output, data)
+        done += count
+    return crc
+
+fn startOutput(path: string) -> int:
+    let handle = dbFileOpen(path, true, true, false)
+    if handle < 0:
+        throw "Cannot create archive output. Check permissions or choose a new name."
+    return handle

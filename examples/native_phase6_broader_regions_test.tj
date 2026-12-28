@@ -1,0 +1,55 @@
+struct RegionBox:
+    text: string
+
+fn branchArray(flag: bool, a: string, b: string) -> string:
+    if flag:
+        let values: []string = [a, b]
+        values[1] = a
+        return values[1]
+    return b
+
+fn sameArray(flag: bool, a: string, b: string) -> []string:
+    let values: []string = [a, b]
+    if flag:
+        values[0] = a
+    else:
+        values[1] = b
+    return values
+
+fn differentArray(flag: bool, a: string, b: string) -> []string:
+    let values: []string = [a, b]
+    if flag:
+        values[0] = b
+    else:
+        values[0] = a
+    return values
+
+fn observeBox(p: RegionBox) -> int:
+    return len(p.text)
+
+fn continuedEscape(flag: bool, a: string) -> int:
+    let p = RegionBox{text: a}
+    var result = 1
+    if flag:
+        result = observeBox(p)
+    return result + 1
+
+fn continuedUse(flag: bool, a: string) -> int:
+    let p = RegionBox{text: a}
+    var result = 1
+    if flag:
+        result = observeBox(p)
+    return result + len(p.text)
+
+fn main():
+    if branchArray(true, "abc", "def") != "abc" || branchArray(false, "abc", "def") != "def":
+        throw "branch-local array"
+    if sameArray(true, "a", "b")[0] != "a" || sameArray(false, "a", "b")[1] != "b":
+        throw "same edge"
+    if differentArray(true, "a", "b")[0] != "b" || differentArray(false, "a", "b")[0] != "a":
+        throw "different edge"
+    if continuedEscape(true, "abc") != 4 || continuedEscape(false, "abc") != 2:
+        throw "continued escape"
+    if continuedUse(true, "abc") != 6 || continuedUse(false, "abc") != 4:
+        throw "continued use"
+    println("Broader regions: PASS")

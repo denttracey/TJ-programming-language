@@ -1,0 +1,58 @@
+import "lib/sqlite"
+import "lib/redis"
+
+fn check(client:redis::Client,db:redis::Database,words:[]string,expected:string):
+    let args=[]bytes{}
+    for word in words:
+        push(args,word.encode())
+    let actual=redis::dispatch(db,client,args)
+    if actual!=expected.encode():
+        throw "Redis R36 reply mismatch for "+words[0]+": "+actual.decode()
+
+fn main():
+    let session=sqlite::newSession()
+    let none=[]sqlite::Value{}
+    sqlite::execute(session,"CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT, score INTEGER)",none)
+    sqlite::execute(session,"INSERT INTO t VALUES (1, 'a', 10)",none)
+    sqlite::execute(session,"INSERT INTO t VALUES (2, 'b', 20)",none)
+    sqlite::execute(session,"INSERT INTO t VALUES (3, 'c', NULL)",none)
+    sqlite::execute(session,"INSERT INTO t VALUES (4, 'd', 20)",none)
+    let rows=sqlite::querySession(session,"SELECT id FROM t WHERE (score >= ? AND score < 30) OR score IS NULL ORDER BY score DESC, id DESC LIMIT ? OFFSET ?",[sqlite::integerValue(20),sqlite::integerValue(2),sqlite::integerValue(1)])
+    if len(rows)!=2 || rows[0].values[0].integer!=2 || rows[1].values[0].integer!=3:
+        throw "SQL predicate/order mismatch"
+    let count=sqlite::querySession(session,"SELECT COUNT(*) FROM t WHERE NOT (score = 10) OR score IS NULL",none)
+    if len(count)!=1 || count[0].values[0].integer!=3:
+        throw "SQL count mismatch"
+    let changed=sqlite::execute(session,"UPDATE t SET score = 25 WHERE score >= 20 AND id != 4",none)
+    if changed!=1:
+        throw "SQL update predicate mismatch"
+    if sqlite::execute(session,"DELETE FROM t WHERE score IS NULL OR score < 15",none)!=2:
+        throw "SQL delete predicate mismatch"
+    let db=redis::new()
+    let a=redis::client(1)
+    let b=redis::client(2)
+    check(a,db,["SET","k","1"],"+OK\r\n")
+    check(a,db,["WATCH","k"],"+OK\r\n")
+    check(b,db,["INCR","k"],":2\r\n")
+    check(a,db,["MULTI"],"+OK\r\n")
+    check(a,db,["SET","k","3"],"+QUEUED\r\n")
+    check(a,db,["EXEC"],"*-1\r\n")
+    check(a,db,["HELLO","3"],"%7\r\n$6\r\nserver\r\n$7\r\ntjredis\r\n$7\r\nversion\r\n$5\r\n0.1.0\r\n$5\r\nproto\r\n:3\r\n$2\r\nid\r\n:1\r\n$4\r\nmode\r\n$10\r\nstandalone\r\n$4\r\nrole\r\n$6\r\nmaster\r\n$7\r\nmodules\r\n*0\r\n")
+    check(a,db,["GET","missing"],"_\r\n")
+    check(a,db,["HSETNX","h","f","5"],":1\r\n")
+    check(a,db,["HINCRBY","h","f","2"],":7\r\n")
+    check(a,db,["HGETALL","h"],"%1\r\n$1\r\nf\r\n$1\r\n7\r\n")
+    check(a,db,["HMGET","h","f","x"],"*2\r\n$1\r\n7\r\n_\r\n")
+    check(a,db,["SADD","s","a"],":1\r\n")
+    check(a,db,["SMEMBERS","s"],"~1\r\n$1\r\na\r\n")
+    check(a,db,["RENAME","s","z"],"+OK\r\n")
+    check(a,db,["RPUSHX","absent","a"],":0\r\n")
+    check(a,db,["SINTER","z","missing"],"~0\r\n")
+    check(a,db,["WATCH","k"],"+OK\r\n")
+    check(b,db,["SET","k","ignored","NX"],"$-1\r\n")
+    check(a,db,["MULTI"],"+OK\r\n")
+    check(a,db,["GET","k"],"+QUEUED\r\n")
+    check(a,db,["EXEC"],"*1\r\n$1\r\n2\r\n")
+    check(a,db,["KEYS","k*"],"*1\r\n$1\r\nk\r\n")
+    check(a,db,["SCAN","0","MATCH","k","COUNT","100"],"*2\r\n$1\r\n0\r\n*1\r\n$1\r\nk\r\n")
+    println("R36 SQL and Redis: PASS")

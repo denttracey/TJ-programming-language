@@ -1,0 +1,21 @@
+import "lib/gui"
+fn main():
+    let window=gui::openWindow("TJ image qualification",240,160)
+    try:
+        let canvas=gui::canvas(gui::column(12,12,210,4),120)
+        if !gui::imageFile(canvas,4,4,32,32,"tests/assets/gui-red.png") || !gui::imageFile(canvas,40,4,32,32,"tests/assets/gui-red.jpg"):
+            throw "PNG/JPEG provider unavailable or image rejected"
+        if gui::imageFile(canvas,0,0,32,32,"tests/assets/gui-malformed.png") || gui::imageFile(canvas,0,0,32,32,"tests/assets/gui-oversized.png") || gui::imageFile(canvas,0,0,32,32,"tests/assets/missing.png"):
+            throw "malformed image accepted"
+        var i=2
+        while i<16:
+            if !gui::imageFile(canvas,4,4,16,16,"tests/assets/gui-red.png"):
+                throw "image capacity"
+            i+=1
+        if gui::imageFile(canvas,4,4,16,16,"tests/assets/gui-red.png"):
+            throw "image capacity exceeded"
+        if !gui::clear(canvas) || !gui::imageFile(canvas,4,4,16,16,"tests/assets/gui-red.png") || !gui::remove(canvas.widget):
+            throw "image cleanup"
+    finally:
+        gui::close()
+    println("Native GUI images: PASS")

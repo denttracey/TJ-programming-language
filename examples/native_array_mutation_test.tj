@@ -1,0 +1,68 @@
+# Supported: contiguous, constant-index private integer-array writes and reads.
+fn mutate(n: int) -> int:
+    let a = [n, n + 2]
+    a[1] = 7
+    return a[0] + a[1]
+fn overwrite(n: int) -> int:
+    let a = [n, n + 2]
+    a[1] = 7
+    a[1] = 9
+    return a[0] + a[1]
+fn aliasMutate(n: int) -> int:
+    let a = [n, n + 2]
+    let b = a
+    let c = b
+    c[0] = 11
+    return c[0] + c[1]
+fn loopMutate(n: int) -> int:
+    var total: int = 0
+    var i: int = 0
+    while i < n:
+        let a = [i, i + 2]
+        a[1] = 7
+        total += a[0] + a[1]
+        i += 1
+    return total
+# Unsupported candidates must retain their arrays and original operations.
+fn dynamicWrite(n: int, k: int) -> int:
+    let a = [n, n + 2]
+    a[k] = 7
+    return a[0] + a[1]
+fn badWrite(n: int) -> int:
+    let a = [n, n + 2]
+    a[8] = 7
+    return a[0] + a[1]
+fn computedWrite(n: int) -> int:
+    let a = [n, n + 2]
+    a[1] = n + 5
+    return a[0] + a[1]
+fn stringWrite() -> string:
+    let a = ["x", "y"]
+    a[1] = "z"
+    return a[0] + a[1]
+fn branchWrite(n: int, yes: bool) -> int:
+    let a = [n, n + 2]
+    if yes:
+        a[1] = 7
+    return a[0] + a[1]
+fn escapeWrite(n: int) -> []int:
+    let a = [n, n + 2]
+    a[1] = 7
+    return a
+fn main():
+    if mutate(40) != 47 || overwrite(40) != 49 || aliasMutate(40) != 53 || loopMutate(30) != 645:
+        throw "private mutation changed result"
+    if dynamicWrite(40, 1) != 47 || computedWrite(40) != 85 || stringWrite() != "xz":
+        throw "unsupported mutation changed result"
+    try:
+        badWrite(40)
+        throw "expected array index error"
+    catch err:
+        if toString(err) != "array index out of range":
+            throw err
+    if branchWrite(40, true) != 47 || branchWrite(40, false) != 82:
+        throw "branch mutation changed result"
+    let a = escapeWrite(40)
+    if a[0] != 40 || a[1] != 7:
+        throw "escaping mutation changed result"
+    println("Private array mutation: PASS")

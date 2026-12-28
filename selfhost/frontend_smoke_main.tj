@@ -1,0 +1,9 @@
+fn main():
+    let ast = astNew()
+    let sample = "struct Point:\n    x: int\n    y: int\nfn add(a: int, b: int) -> int:\n    return a + b\nfn main():\n    var p = Point{x: 1, y: 2}\n    let m = {\"x\": 3}\n    for i := 0; i < 3; i++:\n        if i == 1:\n            continue\n        p.x = p.x + m[\"x\"]\n    let total = add(p.x, p.y)\n    println(total)\n"
+    let tree = parse(ast, lex(sample))
+    println("frontend parse:", astKindName(compilerPackedGet(ast.kinds, tree)), "diagnostic:", astValue(ast, tree))
+    println("checker diagnostic:", checkProgram(ast, tree))
+    let ir = emitLLVM(ast, tree)
+    println("LLVM output starts:", substr(ir, 0, 60))
+    println("LLVM output bytes:", len(ir))

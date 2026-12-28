@@ -1,0 +1,713 @@
+# Native binary64 mathematics; constants are functions (TJ has no module globals).
+namespace math
+
+enum MathError:
+    Domain(message: string)
+    Overflow(message: string)
+
+private fn raiseMath(operation: string, kind: string):
+    if kind == "overflow":
+        throw math::MathError.Overflow(operation)
+    throw math::MathError.Domain(operation)
+
+fn pi() -> float64:
+    return 3.141592653589793
+
+fn e() -> float64:
+    return 2.718281828459045
+
+fn tau() -> float64:
+    return 6.283185307179586
+
+fn inf() -> float64:
+    return mathNativeUnary(29,0.0)
+
+fn nan() -> float64:
+    return mathNativeUnary(30,0.0)
+
+fn fabs(x: float64) -> float64:
+    try:
+        return mathNativeUnary(0,x)
+    catch err: string:
+        math::raiseMath("fabs",err)
+    throw math::MathError.Domain("fabs")
+
+fn sqrt(x: float64) -> float64:
+    try:
+        return mathNativeUnary(1,x)
+    catch err: string:
+        math::raiseMath("sqrt",err)
+    throw math::MathError.Domain("sqrt")
+
+fn cbrt(x: float64) -> float64:
+    try:
+        return mathNativeUnary(2,x)
+    catch err: string:
+        math::raiseMath("cbrt",err)
+    throw math::MathError.Domain("cbrt")
+
+fn exp(x: float64) -> float64:
+    try:
+        return mathNativeUnary(3,x)
+    catch err: string:
+        math::raiseMath("exp",err)
+    throw math::MathError.Domain("exp")
+
+fn expm1(x: float64) -> float64:
+    try:
+        return mathNativeUnary(4,x)
+    catch err: string:
+        math::raiseMath("expm1",err)
+    throw math::MathError.Domain("expm1")
+
+fn log(x: float64) -> float64:
+    try:
+        return mathNativeUnary(5,x)
+    catch err: string:
+        math::raiseMath("log",err)
+    throw math::MathError.Domain("log")
+
+fn log2(x: float64) -> float64:
+    try:
+        return mathNativeUnary(6,x)
+    catch err: string:
+        math::raiseMath("log2",err)
+    throw math::MathError.Domain("log2")
+
+fn log10(x: float64) -> float64:
+    try:
+        return mathNativeUnary(7,x)
+    catch err: string:
+        math::raiseMath("log10",err)
+    throw math::MathError.Domain("log10")
+
+fn log1p(x: float64) -> float64:
+    try:
+        return mathNativeUnary(8,x)
+    catch err: string:
+        math::raiseMath("log1p",err)
+    throw math::MathError.Domain("log1p")
+
+fn sin(x: float64) -> float64:
+    try:
+        return mathNativeUnary(9,x)
+    catch err: string:
+        math::raiseMath("sin",err)
+    throw math::MathError.Domain("sin")
+
+fn cos(x: float64) -> float64:
+    try:
+        return mathNativeUnary(10,x)
+    catch err: string:
+        math::raiseMath("cos",err)
+    throw math::MathError.Domain("cos")
+
+fn tan(x: float64) -> float64:
+    try:
+        return mathNativeUnary(11,x)
+    catch err: string:
+        math::raiseMath("tan",err)
+    throw math::MathError.Domain("tan")
+
+fn asin(x: float64) -> float64:
+    try:
+        return mathNativeUnary(12,x)
+    catch err: string:
+        math::raiseMath("asin",err)
+    throw math::MathError.Domain("asin")
+
+fn acos(x: float64) -> float64:
+    try:
+        return mathNativeUnary(13,x)
+    catch err: string:
+        math::raiseMath("acos",err)
+    throw math::MathError.Domain("acos")
+
+fn atan(x: float64) -> float64:
+    try:
+        return mathNativeUnary(14,x)
+    catch err: string:
+        math::raiseMath("atan",err)
+    throw math::MathError.Domain("atan")
+
+fn sinh(x: float64) -> float64:
+    try:
+        return mathNativeUnary(15,x)
+    catch err: string:
+        math::raiseMath("sinh",err)
+    throw math::MathError.Domain("sinh")
+
+fn cosh(x: float64) -> float64:
+    try:
+        return mathNativeUnary(16,x)
+    catch err: string:
+        math::raiseMath("cosh",err)
+    throw math::MathError.Domain("cosh")
+
+fn tanh(x: float64) -> float64:
+    try:
+        return mathNativeUnary(17,x)
+    catch err: string:
+        math::raiseMath("tanh",err)
+    throw math::MathError.Domain("tanh")
+
+fn asinh(x: float64) -> float64:
+    try:
+        return mathNativeUnary(18,x)
+    catch err: string:
+        math::raiseMath("asinh",err)
+    throw math::MathError.Domain("asinh")
+
+fn acosh(x: float64) -> float64:
+    try:
+        return mathNativeUnary(19,x)
+    catch err: string:
+        math::raiseMath("acosh",err)
+    throw math::MathError.Domain("acosh")
+
+fn atanh(x: float64) -> float64:
+    try:
+        return mathNativeUnary(20,x)
+    catch err: string:
+        math::raiseMath("atanh",err)
+    throw math::MathError.Domain("atanh")
+
+fn gamma(x: float64) -> float64:
+    try:
+        return mathNativeUnary(21,x)
+    catch err: string:
+        math::raiseMath("gamma",err)
+    throw math::MathError.Domain("gamma")
+
+fn lgamma(x: float64) -> float64:
+    try:
+        return mathNativeUnary(22,x)
+    catch err: string:
+        math::raiseMath("lgamma",err)
+    throw math::MathError.Domain("lgamma")
+
+fn erf(x: float64) -> float64:
+    try:
+        return mathNativeUnary(23,x)
+    catch err: string:
+        math::raiseMath("erf",err)
+    throw math::MathError.Domain("erf")
+
+fn erfc(x: float64) -> float64:
+    try:
+        return mathNativeUnary(24,x)
+    catch err: string:
+        math::raiseMath("erfc",err)
+    throw math::MathError.Domain("erfc")
+
+fn pow(x: float64, y: float64) -> float64:
+    try:
+        return mathNativeBinary(0,x,y)
+    catch err: string:
+        math::raiseMath("pow",err)
+    throw math::MathError.Domain("pow")
+
+fn atan2(x: float64, y: float64) -> float64:
+    try:
+        return mathNativeBinary(1,x,y)
+    catch err: string:
+        math::raiseMath("atan2",err)
+    throw math::MathError.Domain("atan2")
+
+fn hypot(x: float64, y: float64) -> float64:
+    try:
+        return mathNativeBinary(2,x,y)
+    catch err: string:
+        math::raiseMath("hypot",err)
+    throw math::MathError.Domain("hypot")
+
+fn fmod(x: float64, y: float64) -> float64:
+    try:
+        return mathNativeBinary(3,x,y)
+    catch err: string:
+        math::raiseMath("fmod",err)
+    throw math::MathError.Domain("fmod")
+
+fn remainder(x: float64, y: float64) -> float64:
+    try:
+        return mathNativeBinary(4,x,y)
+    catch err: string:
+        math::raiseMath("remainder",err)
+    throw math::MathError.Domain("remainder")
+
+fn copysign(x: float64, y: float64) -> float64:
+    try:
+        return mathNativeBinary(5,x,y)
+    catch err: string:
+        math::raiseMath("copysign",err)
+    throw math::MathError.Domain("copysign")
+
+fn nextafter(x: float64, y: float64) -> float64:
+    try:
+        return mathNativeBinary(6,x,y)
+    catch err: string:
+        math::raiseMath("nextafter",err)
+    throw math::MathError.Domain("nextafter")
+
+fn min(x: float64, y: float64) -> float64:
+    try:
+        return mathNativeBinary(7,x,y)
+    catch err: string:
+        math::raiseMath("min",err)
+    throw math::MathError.Domain("min")
+
+fn max(x: float64, y: float64) -> float64:
+    try:
+        return mathNativeBinary(8,x,y)
+    catch err: string:
+        math::raiseMath("max",err)
+    throw math::MathError.Domain("max")
+
+fn ceil(x: float64) -> int:
+    try:
+        return mathNativeRound(0,x)
+    catch err: string:
+        math::raiseMath("ceil",err)
+    throw math::MathError.Domain("ceil")
+
+fn floor(x: float64) -> int:
+    try:
+        return mathNativeRound(1,x)
+    catch err: string:
+        math::raiseMath("floor",err)
+    throw math::MathError.Domain("floor")
+
+fn trunc(x: float64) -> int:
+    try:
+        return mathNativeRound(2,x)
+    catch err: string:
+        math::raiseMath("trunc",err)
+    throw math::MathError.Domain("trunc")
+
+fn round(x: float64) -> int:
+    try:
+        return mathNativeRound(3,x)
+    catch err: string:
+        math::raiseMath("round",err)
+    throw math::MathError.Domain("round")
+
+fn isfinite(x: float64) -> bool:
+    try:
+        return mathNativePredicate(0,x)
+    catch err: string:
+        math::raiseMath("isfinite",err)
+    throw math::MathError.Domain("isfinite")
+
+fn isnan(x: float64) -> bool:
+    try:
+        return mathNativePredicate(1,x)
+    catch err: string:
+        math::raiseMath("isnan",err)
+    throw math::MathError.Domain("isnan")
+
+fn isinf(x: float64) -> bool:
+    try:
+        return mathNativePredicate(2,x)
+    catch err: string:
+        math::raiseMath("isinf",err)
+    throw math::MathError.Domain("isinf")
+
+fn signbit(x: float64) -> bool:
+    try:
+        return mathNativePredicate(3,x)
+    catch err: string:
+        math::raiseMath("signbit",err)
+    throw math::MathError.Domain("signbit")
+
+fn gcd(n: int, k: int) -> int:
+    try:
+        return mathNativeInteger(0,n,k)
+    catch err: string:
+        math::raiseMath("gcd",err)
+    throw math::MathError.Domain("gcd")
+
+fn lcm(n: int, k: int) -> int:
+    try:
+        return mathNativeInteger(1,n,k)
+    catch err: string:
+        math::raiseMath("lcm",err)
+    throw math::MathError.Domain("lcm")
+
+fn factorial(n: int) -> int:
+    if n<0:
+        throw math::MathError.Domain("factorial")
+    if n>20:
+        throw math::MathError.Overflow("factorial")
+    var value = 1
+    var i = 2
+    while i<=n:
+        value *= i
+        i+=1
+    return value
+
+fn isqrt(n: int) -> int:
+    if n<0:
+        throw math::MathError.Domain("isqrt")
+    var lo = 0
+    var hi = 3037000500
+    while lo+1<hi:
+        let mid = (lo+hi)/2
+        if mid<=n/mid:
+            lo = mid
+        else:
+            hi = mid
+    return lo
+
+fn comb(n: int, k: int) -> int:
+    try:
+        return mathNativeInteger(4,n,k)
+    catch err: string:
+        math::raiseMath("comb",err)
+    throw math::MathError.Domain("comb")
+
+fn perm(n: int, k: int) -> int:
+    try:
+        return mathNativeInteger(5,n,k)
+    catch err: string:
+        math::raiseMath("perm",err)
+    throw math::MathError.Domain("perm")
+
+fn abs(n: int) -> int:
+    if n == -9223372036854775807-1:
+        throw math::MathError.Overflow("abs")
+    if n<0:
+        return -n
+    return n
+
+fn exp2(x: float64) -> float64:
+    try:
+        return mathNativeUnary(31,x)
+    catch err: string:
+        math::raiseMath("exp2",err)
+    throw math::MathError.Domain("exp2")
+
+fn ulp(x: float64) -> float64:
+    try:
+        return mathNativeUnary(28,x)
+    catch err: string:
+        math::raiseMath("ulp",err)
+    throw math::MathError.Domain("ulp")
+
+fn ldexp(x: float64, n: int) -> float64:
+    try:
+        return mathNativeLdexp(x,n)
+    catch err: string:
+        math::raiseMath("ldexp",err)
+    throw math::MathError.Domain("ldexp")
+
+fn fma(x: float64, y: float64, z: float64) -> float64:
+    try:
+        return mathNativeFma(x,y,z)
+    catch err: string:
+        math::raiseMath("fma",err)
+    throw math::MathError.Domain("fma")
+
+fn fsum(items: []float64) -> float64:
+    try:
+        return mathNativeFsum(items)
+    catch err: string:
+        math::raiseMath("fsum",err)
+    throw math::MathError.Domain("fsum")
+
+fn modf(x: float64) -> (float64,float64):
+    return mathNativeUnary(25,x),mathNativeUnary(26,x)
+
+fn frexp(x: float64) -> (float64,int):
+    return mathNativeUnary(27,x),mathNativeRound(4,x)
+
+fn degrees(x: float64) -> float64:
+    return x*(180.0/math::pi())
+
+fn radians(x: float64) -> float64:
+    return x*(math::pi()/180.0)
+
+fn clamp(x: float64, low: float64, high: float64) -> float64:
+    if math::isnan(low) || math::isnan(high) || low>high:
+        throw math::MathError.Domain("clamp")
+    if x<low:
+        return low
+    if x>high:
+        return high
+    return x
+
+fn isclose(x: float64, y: float64, relative: float64, absolute: float64) -> bool:
+    if relative<0.0 || absolute<0.0 || math::isnan(relative) || math::isnan(absolute):
+        throw math::MathError.Domain("isclose")
+    if x==y:
+        return true
+    if !math::isfinite(x) || !math::isfinite(y):
+        return false
+    let difference = math::fabs(x-y)
+    # Opposite-sign extreme values can overflow both the subtraction and
+    # tolerance product. Compare in a half-scaled domain only in that case.
+    if math::isinf(difference):
+        let halfDifference=math::fabs(x*0.5-y*0.5)
+        return halfDifference<=absolute*0.5 || halfDifference<=relative*math::fabs(x*0.5) || halfDifference<=relative*math::fabs(y*0.5)
+    return difference<=absolute || difference<=math::fabs(relative*x) || difference<=math::fabs(relative*y)
+
+fn prod(items: []float64) -> float64:
+    var result: float64 = 1.0
+    for x in items:
+        result *= x
+    return result
+
+# Fixed-base exact accumulator for finite binary64 values. Limbs are 16-bit
+# nonnegative integers; no overflow-prone signed shifts or floating intermediate
+# sums. 136 limbs cover binary64 sums and 272 cover products, including the
+# maximum native array count. Only the final result is rounded to binary64.
+private fn limbs(count: int) -> []int:
+    let out: []int = []int{}
+    var i = 0
+    while i<count:
+        push(out,0)
+        i+=1
+    return out
+
+private fn power2(bits: int) -> int:
+    var out = 1
+    var i = 0
+    while i<bits:
+        out*=2
+        i+=1
+    return out
+
+private fn parts(x: float64) -> (int,int):
+    let fraction,exponent = math::frexp(math::fabs(x))
+    var mantissa = math::trunc(math::ldexp(fraction,53))
+    var shift = exponent+1021
+    while shift<0:
+        mantissa=mantissa/2
+        shift+=1
+    return mantissa,shift
+
+private fn accumulate(out: []int, value: int, shift: int):
+    if value==0:
+        return
+    var n = value
+    var at = shift/16
+    let scale = math::power2(shift%16)
+    var carry = 0
+    while n>0 || carry>0:
+        if at>=len(out):
+            throw math::MathError.Overflow("accumulator")
+        let total = out[at]+(n%65536)*scale+carry
+        out[at]=total%65536
+        carry=total/65536
+        n=n/65536
+        at+=1
+
+private fn bitAt(limbs: []int, bit: int) -> int:
+    if bit<0 || bit/16>=len(limbs):
+        return 0
+    return (limbs[bit/16]/math::power2(bit%16))%2
+
+# Divide exact magnitude by count and round once, ties-to-even. Unit is -1074
+# for values, -2148 for products. Subnormal rounding includes the division
+# remainder, so tiny cancellation residuals are not lost by scaling.
+private fn rounded(pos: []int, neg: []int, count: int, unit: int) -> float64:
+    var top = len(pos)-1
+    while top>=0 && pos[top]==neg[top]:
+        top-=1
+    if top<0:
+        return 0.0
+    var large = pos
+    var small = neg
+    let negative = pos[top]<neg[top]
+    if negative:
+        large=neg
+        small=pos
+    var borrow = 0
+    var i = 0
+    while i<=top:
+        var n = large[i]-small[i]-borrow
+        borrow=0
+        if n<0:
+            n+=65536
+            borrow=1
+        large[i]=n
+        i+=1
+    var remainder = 0
+    i=top
+    while i>=0:
+        let n = remainder*65536+large[i]
+        large[i]=n/count
+        remainder=n%count
+        i-=1
+    while top>=0 && large[top]==0:
+        top-=1
+    var bits = 0
+    if top>=0:
+        var digit = large[top]
+        bits=top*16
+        while digit>0:
+            bits+=1
+            digit=digit/2
+    var shift = bits-53
+    if shift< -1074-unit:
+        shift= -1074-unit
+    var mantissa = 0
+    i=bits-1
+    while i>=shift:
+        mantissa=mantissa*2+math::bitAt(large,i)
+        i-=1
+    var up = false
+    if shift==0:
+        up=remainder*2>count || (remainder*2==count && mantissa%2!=0)
+    elif math::bitAt(large,shift-1)!=0:
+        var sticky = remainder!=0
+        i=0
+        while i<(shift-1)/16 && !sticky:
+            sticky=large[i]!=0
+            i+=1
+        i=((shift-1)/16)*16
+        while i<shift-1 && !sticky:
+            sticky=math::bitAt(large,i)!=0
+            i+=1
+        up=sticky || mantissa%2!=0
+    if up:
+        mantissa+=1
+    let result = math::ldexp(mantissa/1.0,shift+unit)
+    if negative:
+        return -result
+    return result
+
+fn mean(items: []float64) -> float64:
+    if len(items)==0:
+        throw math::MathError.Domain("mean")
+    let positive = math::limbs(136)
+    let negative = math::limbs(136)
+    for x in items:
+        if !math::isfinite(x):
+            return math::fsum(items)/len(items)
+        if x!=0.0:
+            let mantissa,shift = math::parts(x)
+            if x<0.0:
+                math::accumulate(negative,mantissa,shift)
+            else:
+                math::accumulate(positive,mantissa,shift)
+    return math::rounded(positive,negative,len(items),-1074)
+
+fn dot(a: []float64, b: []float64) -> float64:
+    if len(a)!=len(b):
+        throw math::MathError.Domain("dot")
+    let products: []float64 = []float64{}
+    var i = 0
+    while i<len(a):
+        push(products,a[i]*b[i])
+        i+=1
+    return math::fsum(products)
+
+fn sumprod(a: []float64,b: []float64) -> float64:
+    if len(a)!=len(b):
+        throw math::MathError.Domain("sumprod")
+    let positive = math::limbs(272)
+    let negative = math::limbs(272)
+    var i = 0
+    while i<len(a):
+        let x = a[i]
+        let y = b[i]
+        if !math::isfinite(x) || !math::isfinite(y):
+            # Nonfinite behavior follows the original product/fsum policy.
+            return math::dot(a,b)
+        if x!=0.0 && y!=0.0:
+            let ma,sa = math::parts(x)
+            let mb,sb = math::parts(y)
+            var target = positive
+            if (x<0.0)!=(y<0.0):
+                target=negative
+            var left = ma
+            var leftShift = sa+sb
+            while left>0:
+                var right = mb
+                var shift = leftShift
+                while right>0:
+                    math::accumulate(target,(left%65536)*(right%65536),shift)
+                    right=right/65536
+                    shift+=16
+                left=left/65536
+                leftShift+=16
+        i+=1
+    return math::rounded(positive,negative,1,-2148)
+
+fn dist(a: []float64,b: []float64) -> float64:
+    if len(a)!=len(b):
+        throw math::MathError.Domain("dist")
+    var result: float64 = 0.0
+    var i = 0
+    while i<len(a):
+        result = math::hypot(result,a[i]-b[i])
+        i+=1
+    return result
+
+# Explicit independent seeded PRNG state; Park-Miller (48271, modulus 2^31-1).
+# Reproducible, not cryptographically secure. Do not concurrently mutate a generator.
+struct RandomGenerator:
+    state: int
+
+fn seededRandom(seed: int) -> math::RandomGenerator:
+    var normalized = seed % 2147483646
+    if normalized < 0:
+        normalized += 2147483646
+    if normalized == 0:
+        normalized = 2147483646
+    return math::RandomGenerator{state: normalized}
+
+fn nextRandomInt(generator: math::RandomGenerator) -> int:
+    if generator.state <= 0 || generator.state >= 2147483647:
+        throw math::MathError.Domain("random generator state")
+    generator.state = (generator.state * 48271) % 2147483647
+    return generator.state
+
+fn nextRandom(generator: math::RandomGenerator) -> float64:
+    return (math::nextRandomInt(generator) - 1) / 2147483646.0
+
+# Uniform on [0, upper); rejection avoids modulo bias.
+fn nextRandomBelow(generator: math::RandomGenerator, upper: int) -> int:
+    if upper < 1 || upper > 2147483646:
+        throw math::MathError.Domain("random upper bound")
+    let limit = 2147483646 - 2147483646 % upper
+    while true:
+        let n = math::nextRandomInt(generator) - 1
+        if n < limit:
+            return n % upper
+    return 0
+
+# Unseeded: 53 random bits from the operating system; no global PRNG state.
+private fn randomBits53() -> int:
+    let data = secureRandom(7)
+    var value = data[0] % 32
+    var i = 1
+    while i < 7:
+        value = value * 256 + data[i]
+        i += 1
+    return value
+
+fn random() -> float64:
+    return math::randomBits53() / 9007199254740992.0
+
+fn randomBelow(upper: int) -> int:
+    if upper < 1 || upper > 9007199254740992:
+        throw math::MathError.Domain("random upper bound")
+    let limit = 9007199254740992 - 9007199254740992 % upper
+    while true:
+        let n = math::randomBits53()
+        if n < limit:
+            return n % upper
+    return 0
+
+# Inclusive interval; check cross-zero bounds before signed subtraction.
+fn randint(low: int, high: int) -> int:
+    if high < low:
+        throw math::MathError.Domain("random interval")
+    if low < 0 && high >= 0:
+        if low < -9007199254740991 || high > 9007199254740991:
+            throw math::MathError.Domain("random interval too wide")
+    let delta = high - low
+    if delta < 0 || delta >= 9007199254740992:
+        throw math::MathError.Domain("random interval too wide")
+    return low + math::randomBelow(delta + 1)

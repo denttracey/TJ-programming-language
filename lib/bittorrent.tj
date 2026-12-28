@@ -1,0 +1,1322 @@
+# BitTorrent v1 peer-wire, tracker, magnet, DHT, peer discovery, and piece-selection API.
+import "bencode"
+# Protocol payloads are represented as hexadecimal strings so TJ strings can
+# safely carry arbitrary binary bytes, including zero bytes.
+
+# Protocol parse errors are represented by a deliberate invalid sentinel, not zero.
+fn btDecimalOrInvalid(text: string) -> int:
+    try:
+        return parseInt(text)
+    catch err:
+        return -1
+
+fn btU32(value: int) -> string:
+    let digits = "0123456789abcdef"
+    var n = value
+    var out = ""
+    var i = 0
+    while i < 8:
+        let d = n % 16
+        out = charAt(digits, d) + out
+        n = n / 16
+        i = i + 1
+    return out
+
+fn btHandshake(infoHashHex: string, peerIdHex: string) -> string:
+    if len(infoHashHex) != 40:
+        return ""
+    if len(peerIdHex) != 40:
+        return ""
+    # pstrlen(19), "BitTorrent protocol", 8 reserved bytes,
+    # 20-byte info hash, and 20-byte peer ID.
+    return "13426974546f7272656e742070726f746f636f6c" + "0000000000100000" + infoHashHex + peerIdHex
+
+fn btMessage(messageId: int, payloadHex: string) -> string:
+    if messageId < 0 || messageId > 255 || len(payloadHex) % 2 != 0:
+        return ""
+    return btU32(len(payloadHex) / 2 + 1) + substr(btU32(messageId), 6, 2) + payloadHex
+
+fn btKeepAlive() -> string:
+    return "00000000"
+
+fn btInterested() -> string:
+    return btMessage(2, "")
+
+fn btNotInterested() -> string:
+    return btMessage(3, "")
+
+fn btHave(pieceIndex: int) -> string:
+    return btMessage(4, btU32(pieceIndex))
+
+fn btRequest(pieceIndex: int, begin: int, blockLength: int) -> string:
+    if pieceIndex < 0 || begin < 0 || blockLength < 1 || blockLength > 16384:
+        return ""
+    return btMessage(6, btU32(pieceIndex) + btU32(begin) + btU32(blockLength))
+
+fn btCancel(pieceIndex: int, begin: int, blockLength: int) -> string:
+    return btMessage(8, btU32(pieceIndex) + btU32(begin) + btU32(blockLength))
+
+fn btSha1(infoBytesHex: string) -> string:
+    return sha1Hex(infoBytesHex)
+
+fn btNetU32(value: int) -> string:
+    let digits = "0123456789abcdef"
+    var n = value
+    var out = ""
+    var i = 0
+    while i < 8:
+        let d = n % 16
+        out = charAt(digits, d) + out
+        n = n / 16
+        i += 1
+    return out
+
+# BEP 15 counters are unsigned 64-bit network-order values, not 32-bit.
+fn btNetU64(value: int) -> string:
+    let digits = "0123456789abcdef"
+    var n = value
+    var out = ""
+    var i = 0
+    while i < 16:
+        let d = n % 16
+        out = charAt(digits, d) + out
+        n = n / 16
+        i += 1
+    return out
+
+# Hexadecimal encoding remains a wire/legacy transport representation. Bulk piece data uses bytes.
+
+fn btTextHex(text: string) -> string:
+    return text.encode().hex()
+
+fn btUrlDecode(value: string) -> string:
+    var out = ""
+    var i = 0
+    while i < len(value):
+        if charAt(value, i) == "+":
+            out = out + " "
+            i += 1
+        elif charAt(value, i) == "%" && i + 2 < len(value):
+            out = out + hexToText(substr(value, i + 1, 2))
+            i += 3
+        else:
+            out = out + charAt(value, i)
+            i += 1
+    return out
+
+# Linear byte-oriented URL encoding; no per-character string concatenation.
+fn btPercentHex(dataHex: string) -> string:
+    let data = beTryHex(dataHex)
+    let digits = "0123456789ABCDEF".encode()
+    let out = bytearray()
+    for n in data:
+        if (n >= 48 && n <= 57) || (n >= 65 && n <= 90) || (n >= 97 && n <= 122) || n == 45 || n == 46 || n == 95 || n == 126:
+            out.append(n)
+        else:
+            out.append(37)
+            out.append(digits[n / 16])
+            out.append(digits[n % 16])
+    return out.freeze().decode()
+
+fn btReadU32(dataHex: string, at: int) -> int:
+    if at < 0 || at + 8 > len(dataHex):
+        return -1
+    return beHexByte(dataHex, at) * 16777216 + beHexByte(dataHex, at + 2) * 65536 + beHexByte(dataHex, at + 4) * 256 + beHexByte(dataHex, at + 6)
+
+fn btReadU16(dataHex: string, at: int) -> int:
+    if at < 0 || at + 4 > len(dataHex):
+        return -1
+    return beHexByte(dataHex, at) * 256 + beHexByte(dataHex, at + 2)
+
+fn btEncodeInt(value: int) -> string:
+    return btTextHex("i" + toString(value) + "e")
+
+fn btEncodeBytesHex(bytesHex: string) -> string:
+    if len(bytesHex) % 2 != 0:
+        return ""
+    return btTextHex(toString(len(bytesHex) / 2) + ":") + toLower(bytesHex)
+
+fn btEncodeText(text: string) -> string:
+    return btEncodeBytesHex(btTextHex(text))
+
+# Supports the common hexadecimal and base32 magnet btih forms.
+fn btPow2(power: int) -> int:
+    var result = 1
+    var i = 0
+    while i < power:
+        result = result * 2
+        i += 1
+    return result
+
+fn btBase32Hex(encoded: string) -> string:
+    let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+    let digits = "0123456789abcdef"
+    var buffer = 0
+    var bits = 0
+    var out = ""
+    var i = 0
+    let value = toUpper(encoded)
+    while i < len(value):
+        let c = charAt(value, i)
+        var v = -1
+        var j = 0
+        while j < 32:
+            if charAt(alphabet, j) == c:
+                v = j
+            j += 1
+        if v < 0:
+            return ""
+        buffer = buffer * 32 + v
+        bits += 5
+        if bits >= 8:
+            bits -= 8
+            let b = (buffer / btPow2(bits)) % 256
+            out = out + charAt(digits, b / 16) + charAt(digits, b % 16)
+            buffer = buffer % btPow2(bits)
+        i += 1
+    if len(out) != 40:
+        return ""
+    return out
+
+struct MagnetInfo:
+    ok: bool
+    error: string
+    infoHashHex: string
+    name: string
+    trackers: []string
+
+fn magnetParse(uri: string) -> MagnetInfo:
+    if !uri.startswith("magnet:?"):
+        return MagnetInfo{ok:false,error:"not a magnet URI",infoHashHex:"",name:"",trackers:[]string{}}
+    var infoHash = ""
+    var displayName = ""
+    var trackers = []string{}
+    var start = 8
+    while start < len(uri):
+        var end = start
+        while end < len(uri) && charAt(uri, end) != "&":
+            end += 1
+        let part = substr(uri, start, end - start)
+        if part.startswith("xt=urn:btih:"):
+            let xt = substr(part, 12, len(part) - 12)
+            if len(xt) == 40:
+                infoHash = toLower(xt)
+            elif len(xt) == 32:
+                infoHash = btBase32Hex(xt)
+        elif part.startswith("dn="):
+            displayName = btUrlDecode(substr(part, 3, len(part) - 3))
+        elif part.startswith("tr="):
+            push(trackers, btUrlDecode(substr(part, 3, len(part) - 3)))
+        start = end + 1
+    if len(infoHash) != 40 || len(beTryHex(infoHash)) != 20:
+        return MagnetInfo{ok:false,error:"magnet URI has no valid btih exact-topic",infoHashHex:"",name:"",trackers:[]string{}}
+    return MagnetInfo{ok:true,error:"",infoHashHex:infoHash,name:displayName,trackers:trackers}
+
+# Parses compact IPv4 peer records (6 bytes each) into host:port strings.
+fn btCompactPeers(peersHex: string) -> []string:
+    var peers = []string{}
+    if len(peersHex) % 12 != 0:
+        return peers
+    var i = 0
+    while i + 12 <= len(peersHex):
+        let a = beHexByte(peersHex, i)
+        let b = beHexByte(peersHex, i + 2)
+        let c = beHexByte(peersHex, i + 4)
+        let d = beHexByte(peersHex, i + 6)
+        let port = btReadU16(peersHex, i + 8)
+        if btCompactIPv4Usable(a, b, c, d, port):
+            push(peers, toString(a) + "." + toString(b) + "." + toString(c) + "." + toString(d) + ":" + toString(port))
+        i += 12
+    return peers
+
+# Typed tracker boundary. Every field is initialized on both success and failure.
+struct TrackerUrl:
+    ok: bool
+    error: string
+    scheme: string
+    host: string
+    port: int
+    path: string
+
+struct TrackerRequest:
+    ok: bool
+    error: string
+    url: string
+
+struct TrackerReply:
+    ok: bool
+    error: string
+    interval: int
+    complete: int
+    incomplete: int
+    peersHex: string
+    peers6Hex: string
+    peers: []string
+
+fn btTrackerError(message: string) -> TrackerReply:
+    return TrackerReply{ok: false, error: message, interval: 0, complete: 0, incomplete: 0, peersHex: "", peers6Hex: "", peers: []string{}}
+
+fn btTrackerSuccess(interval: int, complete: int, incomplete: int, peersHex: string, peers6Hex: string) -> TrackerReply:
+    return TrackerReply{ok: true, error: "", interval: interval, complete: complete, incomplete: incomplete, peersHex: peersHex, peers6Hex: peers6Hex, peers: btCompactPeers(peersHex)}
+
+fn btTrackerUrlError(message: string) -> TrackerUrl:
+    return TrackerUrl{ok: false, error: message, scheme: "", host: "", port: 0, path: ""}
+
+fn btHttpSplitUrl(url: string) -> TrackerUrl:
+    if url.find("\0") >= 0:
+        return btTrackerUrlError("invalid tracker URL")
+    var scheme = ""
+    var rest = ""
+    var defaultPort = 0
+    if url.startswith("http://"):
+        scheme = "http"
+        rest = substr(url, 7, len(url) - 7)
+        defaultPort = 80
+    else if url.startswith("https://"):
+        scheme = "https"
+        rest = substr(url, 8, len(url) - 8)
+        defaultPort = 443
+    else:
+        return btTrackerUrlError("unsupported tracker URL scheme (expected http:// or https://)")
+    var slash = 0
+    while slash < len(rest) && charAt(rest, slash) != "/" && charAt(rest, slash) != "?":
+        slash += 1
+    let authority = substr(rest, 0, slash)
+    var host = authority
+    var trackerPort = defaultPort
+    var colon = -1
+    var i = 0
+    while i < len(authority):
+        if charAt(authority, i) == ":":
+            colon = i
+        i += 1
+    if authority.startswith("["):
+        let bracket = authority.find("]")
+        if bracket < 2:
+            return btTrackerUrlError("invalid tracker IPv6 authority")
+        host = substr(authority, 0, bracket + 1)
+        if bracket + 1 < len(authority):
+            if charAt(authority, bracket + 1) != ":":
+                return btTrackerUrlError("invalid tracker IPv6 authority")
+            trackerPort = btDecimalOrInvalid(substr(authority, bracket + 2, len(authority) - bracket - 2))
+    elif colon >= 0:
+        host = substr(authority, 0, colon)
+        trackerPort = btDecimalOrInvalid(substr(authority, colon + 1, len(authority) - colon - 1))
+    var path = substr(rest, slash, len(rest) - slash)
+    if path == "":
+        path = "/"
+    if charAt(path, 0) == "?":
+        path = "/" + path
+    if host == "" || trackerPort < 1 || trackerPort > 65535:
+        return btTrackerUrlError("invalid tracker authority")
+    return TrackerUrl{ok: true, error: "", scheme: scheme, host: host, port: trackerPort, path: path}
+
+fn btHttpTrackerRequest(url: string, infoHashHex: string, peerIdHex: string, port: int, uploaded: int, downloaded: int, left: int) -> TrackerRequest:
+    if len(infoHashHex) != 40 || len(peerIdHex) != 40 || port < 1 || port > 65535:
+        return TrackerRequest{ok: false, error: "invalid announce arguments", url: ""}
+    let parsed = btHttpSplitUrl(url)
+    if parsed.ok != true:
+        return TrackerRequest{ok: false, error: parsed.error, url: ""}
+    let query = "?info_hash=" + btPercentHex(infoHashHex) + "&peer_id=" + btPercentHex(peerIdHex) + "&port=" + toString(port) + "&uploaded=" + toString(uploaded) + "&downloaded=" + toString(downloaded) + "&left=" + toString(left) + "&compact=1&numwant=50"
+    let path = parsed.path
+    let trackerHost = parsed.host
+    let trackerPort = parsed.port
+    var hasQuery = false
+    var pathIndex = 0
+    while pathIndex < len(path):
+        if charAt(path, pathIndex) == "?":
+            hasQuery = true
+        pathIndex += 1
+    var requestPath = path + query
+    if hasQuery:
+        requestPath = path + "&" + substr(query, 1, len(query) - 1)
+    # Use the bounded libcurl transport for both HTTP and HTTPS. It handles
+    # Content-Length, chunked responses, and persistent connections.
+    let scheme = parsed.scheme
+    return TrackerRequest{ok: true, error: "", url: scheme + "://" + trackerHost + ":" + toString(trackerPort) + requestPath}
+
+fn btHttpTrackerResponse(result: string) -> TrackerReply:
+    if result == "":
+        return btTrackerError("tracker transport failed or timed out")
+    let separator = result.find("|")
+    if separator < 0:
+        return btTrackerError("invalid tracker transport response")
+    let status = btDecimalOrInvalid(substr(result, 0, separator))
+    let body = substr(result, separator + 1, len(result) - separator - 1)
+    if status == 0:
+        return btTrackerError("tracker transport error: " + hexToText(body))
+    return btHttpTrackerBody(status,body)
+
+fn btHttpTrackerBody(status:int, body:string) -> TrackerReply:
+    if status != 200:
+        return btTrackerError("tracker returned HTTP status " + toString(status))
+    if !bencodeIsValid(body):
+        return btTrackerError("tracker body is not valid bencode")
+    let failure = bencodeGetString(body, "failure reason")
+    if failure != "":
+        return btTrackerError(failure)
+    let peersHex = bencodeGetBytesHex(body, "peers")
+    let peers6Hex = bencodeGetBytesHex(body, "peers6")
+    if len(peersHex) % 12 != 0 || len(peers6Hex) % 36 != 0:
+        return btTrackerError("malformed compact tracker peer data")
+    return btTrackerSuccess(bencodeGetIntOr(body, "interval", 0), bencodeGetIntOr(body, "complete", 0), bencodeGetIntOr(body, "incomplete", 0), peersHex, peers6Hex)
+
+fn btHttpTrackerAnnounce(url: string, infoHashHex: string, peerIdHex: string, port: int, uploaded: int, downloaded: int, left: int) -> TrackerReply:
+    let request = btHttpTrackerRequest(url, infoHashHex, peerIdHex, port, uploaded, downloaded, left)
+    if request.ok != true:
+        return btTrackerError(request.error)
+    try:
+        let raw = httpsGetRaw(request.url, "TJ-BitTorrent/1.0")
+        return btHttpTrackerBody(asInt(raw[0]),asBytes(raw[1]).hex())
+    catch error:
+        return btTrackerError("tracker transport error: "+toString(error))
+
+# Reject non-routable/reserved IPv4 endpoints before attempting TCP. Tracker
+# compact records are untrusted network input; 0/8, private, loopback,
+# link-local, documentation, benchmarking, multicast and reserved ranges are
+# not useful public BitTorrent peers.
+fn btCompactIPv4Usable(a: int, b: int, c: int, d: int, port: int) -> bool:
+    # Private and loopback addresses are allowed for LAN/private swarms.
+    # Reject only unspecified, multicast, and reserved high address space.
+    if port < 1 || a < 1 || a > 223:
+        return false
+    if a == 192 && b == 0 && c == 2:
+        return false
+    if a == 198 && b == 51 && c == 100:
+        return false
+    if a == 203 && b == 0 && c == 113:
+        return false
+    if a == 198 && (b == 18 || b == 19):
+        return false
+    if a == 192 && b == 88 && c == 99:
+        return false
+    return true
+
+fn btCompactPeerCount(peersHex: string) -> int:
+    if len(peersHex) % 12 != 0:
+        return 0
+    var count = 0
+    var i = 0
+    while i + 12 <= len(peersHex):
+        if btCompactPeerAt(peersHex, i / 12) != "":
+            count += 1
+        i += 12
+    return count
+
+fn btCompactPeerAt(peersHex: string, index: int) -> string:
+    if index < 0 || (index + 1) * 12 > len(peersHex) || len(peersHex) % 12 != 0:
+        return ""
+    let at = index * 12
+    let a = beHexByte(peersHex, at)
+    let b = beHexByte(peersHex, at + 2)
+    let c = beHexByte(peersHex, at + 4)
+    let d = beHexByte(peersHex, at + 6)
+    let port = btReadU16(peersHex, at + 8)
+    if !btCompactIPv4Usable(a, b, c, d, port):
+        return ""
+    return toString(a) + "." + toString(b) + "." + toString(c) + "." + toString(d) + ":" + toString(port)
+
+# BEP 7 compact IPv6 peer records are 16 address bytes plus a 2-byte port.
+fn btCompactPeer6Count(peersHex: string) -> int:
+    if len(peersHex) % 36 != 0:
+        return 0
+    return len(peersHex) / 36
+
+fn btCompactPeer6At(peersHex: string, index: int) -> string:
+    if index < 0 || (index + 1) * 36 > len(peersHex) || len(peersHex) % 36 != 0:
+        return ""
+    let at = index * 36
+    var address = ""
+    var group = 0
+    while group < 8:
+        if group > 0:
+            address = address + ":"
+        address = address + substr(peersHex, at + group * 4, 4)
+        group += 1
+    let port = btReadU16(peersHex, at + 32)
+    if port < 1:
+        return ""
+    return "[" + address + "]:" + toString(port)
+
+# BEP 15 UDP tracker connect and announce. One datagram exchange per request.
+fn btUdpTrackerAnnounceFamily(host: string, port: int, infoHashHex: string, peerIdHex: string, listenPort: int, uploaded: int, downloaded: int, left: int, timeoutMs: int, ipv6: bool) -> TrackerReply:
+    if len(infoHashHex) != 40 || len(peerIdHex) != 40 || listenPort < 1 || listenPort > 65535:
+        return btTrackerError("invalid UDP announce arguments")
+    var familyHost = "4:" + host
+    if ipv6:
+        familyHost = "6:" + host
+    let tx = "544a0001"
+    let connectReq = "0000041727101980" + "00000000" + tx
+    let connectResp = udpExchangeHex(familyHost, port, connectReq, timeoutMs)
+    if len(connectResp) < 32 || btReadU32(connectResp, 0) != 0 || substr(connectResp, 8, 8) != tx:
+        return btTrackerError("UDP tracker connect timed out or returned invalid response")
+    let connectionId = substr(connectResp, 16, 16)
+    let announceTx = "544a0002"
+    let announceReq = connectionId + "00000001" + announceTx + infoHashHex + peerIdHex + btNetU64(downloaded) + btNetU64(left) + btNetU64(uploaded) + "00000000" + "00000000" + "ffffffff" + "00000000" + substr(btNetU32(listenPort), 4, 4)
+    let announceResp = udpExchangeHex(familyHost, port, announceReq, timeoutMs)
+    if len(announceResp) < 40 || btReadU32(announceResp, 0) != 1 || substr(announceResp, 8, 8) != announceTx:
+        return btTrackerError("UDP tracker announce timed out or returned invalid response")
+    let peersHex = substr(announceResp, 40, len(announceResp) - 40)
+    if ipv6:
+        if len(peersHex) % 36 != 0:
+            return btTrackerError("UDP tracker returned malformed compact IPv6 peer data")
+        return btTrackerSuccess(btReadU32(announceResp, 16), btReadU32(announceResp, 32), btReadU32(announceResp, 24), "", peersHex)
+    if len(peersHex) % 12 != 0:
+        return btTrackerError("UDP tracker returned malformed compact IPv4 peer data")
+    return btTrackerSuccess(btReadU32(announceResp, 16), btReadU32(announceResp, 32), btReadU32(announceResp, 24), peersHex, "")
+
+fn btUdpTrackerAnnounce(host: string, port: int, infoHashHex: string, peerIdHex: string, listenPort: int, uploaded: int, downloaded: int, left: int, timeoutMs: int) -> TrackerReply:
+    let v4 = btUdpTrackerAnnounceFamily(host, port, infoHashHex, peerIdHex, listenPort, uploaded, downloaded, left, timeoutMs, false)
+    if v4.ok == true:
+        return v4
+    return btUdpTrackerAnnounceFamily(host, port, infoHashHex, peerIdHex, listenPort, uploaded, downloaded, left, timeoutMs, true)
+
+# Decode the list-of-compact-peer byte strings used by DHT get_peers replies.
+fn btListBytesConcat(encodedListHex: string) -> string:
+    if len(encodedListHex) < 4 || beHexByte(encodedListHex, 0) != 108:
+        return ""
+    var cursor = 2
+    var out = ""
+    while cursor + 2 <= len(encodedListHex) && beHexByte(encodedListHex, cursor) != 101:
+        let next = beSkipValue(encodedListHex, cursor, 1)
+        if next <= cursor:
+            return ""
+        out = out + beStringHex(substr(encodedListHex, cursor, next - cursor))
+        cursor = next
+    return out
+
+# BEP 5 DHT query constructors. nodeIdHex is a 20-byte hex node ID.
+fn dhtPingQuery(nodeIdHex: string, transactionHex: string) -> string:
+    if len(nodeIdHex) != 40 || len(transactionHex) != 4:
+        return ""
+    return btTextHex("d1:ad2:id20:") + nodeIdHex + btTextHex("e1:q4:ping1:t") + btEncodeBytesHex(transactionHex) + btTextHex("1:y1:qe")
+
+fn dhtGetPeersQuery(nodeIdHex: string, infoHashHex: string, transactionHex: string) -> string:
+    if len(nodeIdHex) != 40 || len(infoHashHex) != 40 || len(transactionHex) != 4:
+        return ""
+    return btTextHex("d1:ad2:id20:") + nodeIdHex + btTextHex("9:info_hash20:") + infoHashHex + btTextHex("e1:q9:get_peers1:t") + btEncodeBytesHex(transactionHex) + btTextHex("1:y1:qe")
+
+fn dhtAnnouncePeerQuery(nodeIdHex: string, infoHashHex: string, tokenHex: string, listenPort: int, transactionHex: string) -> string:
+    if len(nodeIdHex) != 40 || len(infoHashHex) != 40 || len(tokenHex) == 0 || listenPort < 1 || listenPort > 65535 || len(transactionHex) != 4:
+        return ""
+    return btTextHex("d1:ad2:id20:") + nodeIdHex + btTextHex("9:info_hash20:") + infoHashHex + btTextHex("4:porti" + toString(listenPort) + "e5:token") + btEncodeBytesHex(tokenHex) + btTextHex("e1:q13:announce_peer1:t") + btEncodeBytesHex(transactionHex) + btTextHex("1:y1:qe")
+
+fn dhtPing(host: string, port: int, nodeIdHex: string, transactionHex: string, timeoutMs: int) -> bool:
+    let query = dhtPingQuery(nodeIdHex, transactionHex)
+    if query == "":
+        return false
+    let response = udpExchangeHex(host, port, query, timeoutMs)
+    if !bencodeIsValid(response):
+        return false
+    return bencodeGetString(response, "y") == "r" && bencodeGetBytesHex(response, "t") == transactionHex && len(bencodeGetBytesHex(bencodeGetHex(response, "r"), "id")) == 40
+
+struct DhtReply:
+    ok: bool
+    error: string
+    valuesHex: string
+    values6Hex: string
+    nodesHex: string
+    nodes6Hex: string
+    tokenHex: string
+    nodeIdHex: string
+    responseHex: string
+    peers: []string
+
+fn btDhtReplyError(message: string) -> DhtReply:
+    return DhtReply{ok:false,error:message,valuesHex:"",values6Hex:"",nodesHex:"",nodes6Hex:"",tokenHex:"",nodeIdHex:"",responseHex:"",peers:[]string{}}
+
+fn dhtGetPeers(host: string, port: int, nodeIdHex: string, infoHashHex: string, transactionHex: string, timeoutMs: int) -> DhtReply:
+    let query = dhtGetPeersQuery(nodeIdHex, infoHashHex, transactionHex)
+    if query == "":
+        return btDhtReplyError("invalid DHT query arguments")
+    let response = udpExchangeHex(host, port, query, timeoutMs)
+    return dhtParseReply(response, transactionHex)
+
+fn dhtParseReply(response: string, transactionHex: string) -> DhtReply:
+    if len(transactionHex) != 4 || len(response) > 131070 || !bencodeIsValid(response):
+        return btDhtReplyError("DHT timeout or malformed response")
+    if bencodeGetString(response, "y") != "r" || bencodeGetBytesHex(response, "t") != transactionHex:
+        return btDhtReplyError("DHT response transaction or message type mismatch")
+    let responseDict = bencodeGetHex(response, "r")
+    if len(bencodeGetBytesHex(responseDict, "id")) != 40:
+        return btDhtReplyError("DHT response missing valid node ID")
+    let valuesEncoded = bencodeGetEncoded(beTryHex(responseDict), "values")
+    var values = ""
+    var values6 = ""
+    if len(valuesEncoded) >= 2 && beByte(valuesEncoded, 0) == 108:
+        var cursor = 1
+        while cursor < len(valuesEncoded) && beByte(valuesEncoded, cursor) != 101:
+            let end = beSkipBytes(valuesEncoded, cursor, 1)
+            if end <= cursor:
+                break
+            let item = beStringBytes(valuesEncoded.slice(cursor, end - cursor))
+            if len(item) == 6:
+                values = values + item.hex()
+            elif len(item) == 18:
+                values6 = values6 + item.hex()
+            cursor = end
+    let nodes = bencodeGetBytesHex(responseDict, "nodes")
+    let nodes6 = bencodeGetBytesHex(responseDict, "nodes6")
+    if len(nodes) % 52 != 0 || len(nodes6) % 76 != 0:
+        return btDhtReplyError("malformed DHT compact node records")
+    let token = bencodeGetBytesHex(responseDict, "token")
+    return DhtReply{ok:true, error:"", valuesHex:values, values6Hex:values6, peers:btCompactPeers(values), nodesHex:nodes, nodes6Hex:nodes6, tokenHex:token, nodeIdHex:bencodeGetBytesHex(responseDict,"id"), responseHex:response}
+
+fn dhtAnnouncePeer(host: string, port: int, nodeIdHex: string, infoHashHex: string, tokenHex: string, listenPort: int, transactionHex: string, timeoutMs: int) -> bool:
+    let query = dhtAnnouncePeerQuery(nodeIdHex, infoHashHex, tokenHex, listenPort, transactionHex)
+    if query == "":
+        return false
+    let response = udpExchangeHex(host, port, query, timeoutMs)
+    if !bencodeIsValid(response):
+        return false
+    return bencodeGetString(response, "y") == "r" && bencodeGetBytesHex(response, "t") == transactionHex && len(bencodeGetBytesHex(bencodeGetHex(response, "r"), "id")) == 40
+
+# Bitfield payload helpers. Bits are MSB-first as specified by BEP 3.
+fn btBitfieldHas(bitfieldHex: string, pieceIndex: int) -> bool:
+    if pieceIndex < 0 || pieceIndex / 8 >= len(bitfieldHex) / 2:
+        return false
+    let byte = beHexByte(bitfieldHex, (pieceIndex / 8) * 2)
+    let mask = 128 / btPow2(pieceIndex % 8)
+    return (byte / mask) % 2 == 1
+
+fn btBitfieldCount(bitfieldHex: string, pieceCount: int) -> int:
+    var count = 0
+    var i = 0
+    while i < pieceCount:
+        if btBitfieldHas(bitfieldHex, i):
+            count += 1
+        i += 1
+    return count
+
+# Returns the rarest available piece index; completedPieces is a bitfield hex.
+fn btSelectRarestPiece(peerBitfields: []string, pieceCount: int, completedPieces: string) -> int:
+    var best = -1
+    var bestAvailability = 2147483647
+    var piece = 0
+    while piece < pieceCount:
+        if !btBitfieldHas(completedPieces, piece):
+            var availability = 0
+            var peer = 0
+            while peer < len(peerBitfields):
+                if btBitfieldHas(peerBitfields[peer], piece):
+                    availability += 1
+                peer += 1
+            if availability > 0 && availability < bestAvailability:
+                best = piece
+                bestAvailability = availability
+        piece += 1
+    return best
+
+fn btParsePeerMessageLength(frameHex: string) -> int:
+    if len(frameHex) < 8:
+        return -1
+    let n = btReadU32(frameHex, 0)
+    if n < 0 || n > 1048576 || len(frameHex) < (n + 4) * 2:
+        return -1
+    return n
+
+fn btParseBitfieldMessage(frameHex: string) -> string:
+    if btParsePeerMessageLength(frameHex) < 1 || beHexByte(frameHex, 8) != 5:
+        return ""
+    return substr(frameHex, 10, len(frameHex) - 10)
+
+# ---------------------------------------------------------------------------
+# Complete BitTorrent v1 peer-wire message codec and synchronous peer manager.
+# TCP streams are read incrementally; all binary payloads remain hex strings.
+# ---------------------------------------------------------------------------
+
+fn btPeerRecvExactBytes(fd: int, byteCount: int) -> bytes:
+    let empty = bytesFromHex("")
+    if byteCount < 0 || byteCount > 1048576:
+        return empty
+    var out: bytes = empty
+    let deadline = monotonicMillis() + 5000
+    while len(out) < byteCount:
+        let remaining = deadline - monotonicMillis()
+        if remaining <= 0 || tcpPollReadable(fd, remaining) != 1:
+            return empty
+        let part: bytes = tcpRecvBytes(fd, byteCount - len(out))
+        if len(part) == 0:
+            return empty
+        out = out.concat(part)
+    return out
+
+fn btPeerRecvExactHex(fd: int, byteCount: int) -> string:
+    return bytesHex(btPeerRecvExactBytes(fd, byteCount))
+
+fn btReadU32Bytes(data: bytes, at: int) -> int:
+    if at < 0 || at + 4 > len(data):
+        return -1
+    return data[at] * 16777216 + data[at + 1] * 65536 + data[at + 2] * 256 + data[at + 3]
+
+struct PeerHandshake:
+    ok: bool
+    error: string
+    reserved: string
+    peerId: string
+    infoHash: string
+
+fn btPeerReadHandshake(fd: int, infoHashHex: string, peerIdHex: string) -> PeerHandshake:
+    if len(infoHashHex) != 40 || len(peerIdHex) != 40:
+        return PeerHandshake{ok:false,error:"invalid local info hash or peer ID",reserved:"",peerId:"",infoHash:""}
+    if !tcpSendBytes(fd, bytesFromHex(btHandshake(infoHashHex, peerIdHex))):
+        return PeerHandshake{ok:false,error:"could not send handshake",reserved:"",peerId:"",infoHash:""}
+    let response = btPeerRecvExactHex(fd, 68)
+    if len(response) != 136:
+        return PeerHandshake{ok:false,error:"peer closed or handshake was incomplete",reserved:"",peerId:"",infoHash:""}
+    if beHexByte(response, 0) != 19 || substr(response, 2, 38) != "426974546f7272656e742070726f746f636f6c":
+        return PeerHandshake{ok:false,error:"invalid BitTorrent protocol handshake",reserved:"",peerId:"",infoHash:""}
+    if substr(response, 56, 40) != toLower(infoHashHex):
+        return PeerHandshake{ok:false,error:"peer info hash does not match",reserved:"",peerId:"",infoHash:""}
+    return PeerHandshake{ok:true,error:"",reserved:substr(response,40,16),peerId:substr(response,96,40),infoHash:substr(response,56,40)}
+
+struct PeerSession:
+    connected: bool
+    choked: bool
+    bitfield: string
+    asyncTransport: bool
+    txBuffer: bytearray
+    txDeadline: int
+    reserved: string
+    pexId: int
+    pexEnabled: bool
+    host: string
+    port: int
+    pexLastSent: int
+    pexSent4: string
+    pexSent6: string
+    pexLastReceived: int
+    rxBuffer: bytearray
+    eventFrames: bytearray
+    eventOffset: int
+    eventError: string
+    peerInterested: bool
+    amInterested: bool
+    amChoking: bool
+    peerHasAll: bool
+    peerHasNone: bool
+    lastActivityTicks: int
+    ticksSinceKeepAlive: int
+    lastMessage: string
+    msg_choke: int
+    msg_unchoke: int
+    msg_bitfield: int
+    msg_have: int
+    msg_have_all: int
+    msg_have_none: int
+    msg_piece: int
+    msg_reject_request: int
+    msg_keepalive: int
+    ok: bool
+    state: string
+    fd: int
+    error: string
+    deadline: int
+    handshakeOut: bytes
+    handshakeIn: bytearray
+    handshakeSent: int
+    infoHash: string
+    peerId: string
+    pieceCountExpected: int
+    peerIndex: int
+    eventCount: int
+    queueReady: bool
+    queuedType: string
+    queuedPiece: int
+    queuedBegin: int
+    queuedBlockLength: int
+    queuedBlockBytes: bytes
+    queuedBitfield: string
+    queuedExtensionId: int
+    queuedExtensionPayload: string
+    msg_interested: int
+    msg_not_interested: int
+    msg_request: int
+    msg_cancel: int
+    msg_port: int
+    msg_suggest: int
+    msg_allowed_fast: int
+    msg_extended: int
+    msg_unknown: int
+
+fn btPeerNew() -> PeerSession:
+    return PeerSession{connected: false, choked: true, bitfield: "", asyncTransport: false, txBuffer: bytearray(), txDeadline: 0, reserved: "", pexId: 0, pexEnabled: false, host: "", port: 0, pexLastSent: 0, pexSent4: "", pexSent6: "", pexLastReceived: 0, rxBuffer: bytearray(), eventFrames: bytearray(), eventOffset: 0, eventError: "", peerInterested: false, amInterested: false, amChoking: true, peerHasAll: false, peerHasNone: false, lastActivityTicks: 0, ticksSinceKeepAlive: 0, lastMessage: "", msg_choke: 0, msg_unchoke: 0, msg_bitfield: 0, msg_have: 0, msg_have_all: 0, msg_have_none: 0, msg_piece: 0, msg_reject_request: 0, msg_keepalive: 0, ok: false, state: "none", fd: -1, error: "", deadline: 0, handshakeOut: bytesFromHex(""), handshakeIn: bytearray(), handshakeSent: 0, infoHash: "", peerId: "", pieceCountExpected: 0, peerIndex: 0, eventCount: 0, queueReady: false, queuedType: "", queuedPiece: 0, queuedBegin: 0, queuedBlockLength: 0, queuedBlockBytes: bytesFromHex(""), queuedBitfield: "", queuedExtensionId: 0, queuedExtensionPayload: "", msg_interested: 0, msg_not_interested: 0, msg_request: 0, msg_cancel: 0, msg_port: 0, msg_suggest: 0, msg_allowed_fast: 0, msg_extended: 0, msg_unknown: 0}
+
+fn btPeerFailure(reason: string) -> PeerSession:
+    let peer = btPeerNew()
+    peer.state = "failed"
+    peer.error = reason
+    return peer
+
+fn btPeerConnectWithTimeout(host: string, port: int, infoHashHex: string, peerIdHex: string, timeoutMs: int) -> PeerSession:
+    if port < 1 || port > 65535:
+        return btPeerFailure("invalid peer port")
+    let fd = tcpConnectTimeout(host, port, timeoutMs)
+    if fd < 0:
+        return btPeerFailure("TCP connection failed or timed out")
+    let handshake = btPeerReadHandshake(fd, infoHashHex, peerIdHex)
+    if handshake.ok != true:
+        tcpClose(fd)
+        return btPeerFailure(asString(handshake.error))
+    let peer = btPeerNew()
+    peer.ok = true
+    peer.state = "ready"
+    peer.fd = fd
+    peer.host = host
+    peer.port = port
+    peer.peerId = asString(handshake.peerId)
+    peer.reserved = asString(handshake.reserved)
+    peer.connected = true
+    return peer
+
+fn btPeerConnect(host: string, port: int, infoHashHex: string, peerIdHex: string) -> PeerSession:
+    return btPeerConnectWithTimeout(host, port, infoHashHex, peerIdHex, 5000)
+
+fn btPeerClose(peer: PeerSession) -> bool:
+    if peer.connected != true:
+        return false
+    return tcpClose(peer.fd)
+
+fn btPeerSend(peer: PeerSession, messageHex: string) -> bool:
+    if peer.connected != true || messageHex == "":
+        return false
+    return btPeerSendBinary(peer, bytesFromHex(messageHex))
+
+fn btPeerSendKeepAlive(peer: PeerSession) -> bool:
+    return btPeerSend(peer, btKeepAlive())
+
+fn btPeerSendChoke(peer: PeerSession) -> bool:
+    return btPeerSend(peer, btMessage(0, ""))
+
+fn btPeerSendUnchoke(peer: PeerSession) -> bool:
+    return btPeerSend(peer, btMessage(1, ""))
+
+fn btPeerSendInterested(peer: PeerSession) -> bool:
+    return btPeerSend(peer, btInterested())
+
+fn btPeerSendNotInterested(peer: PeerSession) -> bool:
+    return btPeerSend(peer, btNotInterested())
+
+fn btPeerSendHave(peer: PeerSession, pieceIndex: int) -> bool:
+    if pieceIndex < 0:
+        return false
+    return btPeerSend(peer, btHave(pieceIndex))
+
+fn btPeerSendBitfield(peer: PeerSession, bitfieldHex: string) -> bool:
+    if len(bitfieldHex) % 2 != 0:
+        return false
+    return btPeerSend(peer, btMessage(5, bitfieldHex))
+
+fn btPeerSendRequest(peer: PeerSession, pieceIndex: int, begin: int, blockLength: int) -> bool:
+    return btPeerSend(peer, btRequest(pieceIndex, begin, blockLength))
+
+fn btPeerSendPiece(peer: PeerSession, pieceIndex: int, begin: int, blockHex: string) -> bool:
+    if pieceIndex < 0 || begin < 0 || len(blockHex) == 0 || len(blockHex) % 2 != 0 || len(blockHex) / 2 > 16384:
+        return false
+    return btPeerSend(peer, btMessage(7, btU32(pieceIndex) + btU32(begin) + blockHex))
+
+fn btPeerSendCancel(peer: PeerSession, pieceIndex: int, begin: int, blockLength: int) -> bool:
+    return btPeerSend(peer, btCancel(pieceIndex, begin, blockLength))
+
+fn btPeerSendPort(peer: PeerSession, listenPort: int) -> bool:
+    if listenPort < 1 || listenPort > 65535:
+        return false
+    let digits = "0123456789abcdef"
+    let hi = listenPort / 256
+    let lo = listenPort % 256
+    let payload = charAt(digits, hi / 16) + charAt(digits, hi % 16) + charAt(digits, lo / 16) + charAt(digits, lo % 16)
+    return btPeerSend(peer, btMessage(9, payload))
+
+# A single typed decoder feeds both synchronous and asynchronous consumers.
+# Binary payloads stay bytes; bitfield hex is retained for the scheduler.
+struct PeerMessage:
+    ok: bool
+    error: string
+    closed: bool
+    kind: string
+    id: int
+    piece: int
+    begin: int
+    blockLength: int
+    port: int
+    extensionId: int
+    bitfield: string
+    blockBytes: bytes
+    extensionPayloadBytes: bytes
+    payloadBytes: bytes
+
+fn btPeerMessage(kind: string, id: int) -> PeerMessage:
+    let empty = bytes.fromhex("")
+    return PeerMessage{ok: true, error: "", closed: false, kind: kind, id: id, piece: 0, begin: 0, blockLength: 0, port: 0, extensionId: 0, bitfield: "", blockBytes: empty, extensionPayloadBytes: empty, payloadBytes: empty}
+
+fn btPeerMessageError(error: string, closed: bool) -> PeerMessage:
+    let message = btPeerMessage("invalid", -1)
+    message.ok = false
+    message.error = error
+    message.closed = closed
+    return message
+
+fn btPeerDecodeFrame(frameHex: string) -> PeerMessage:
+    if len(frameHex) > 2097160 || len(frameHex) % 2 != 0:
+        return btPeerMessageError("invalid hex frame length", false)
+    try:
+        return btPeerDecodeFrameBytes(bytes.fromhex(frameHex))
+    catch err:
+        return btPeerMessageError("invalid hex frame", false)
+
+# Binary decoder for both transport paths.
+fn btPeerFrameShape(length: int, id: int) -> bool:
+    if length == 0:
+        return true
+    if id == 0 || id == 1 || id == 2 || id == 3 || id == 14 || id == 15:
+        return length == 1
+    if id == 4 || id == 13 || id == 17:
+        return length == 5
+    if id == 6 || id == 8 || id == 16:
+        return length == 13
+    if id == 7:
+        return length >= 10
+    if id == 9:
+        return length == 3
+    if id == 20:
+        return length >= 2
+    return true
+
+fn btPeerDecodeFrameBytes(frame: bytes) -> PeerMessage:
+    let length = btReadU32Bytes(frame, 0)
+    if length < 0 || length > 1048576 || len(frame) != length + 4:
+        return btPeerMessageError("incomplete or invalid peer frame", false)
+    if length == 0:
+        return btPeerMessage("keepalive", -1)
+    let id = frame[4]
+    if !btPeerFrameShape(length, id):
+        return btPeerMessageError("invalid peer message length", false)
+    if id == 0:
+        return btPeerMessage("choke", id)
+    if id == 1:
+        return btPeerMessage("unchoke", id)
+    if id == 2:
+        return btPeerMessage("interested", id)
+    if id == 3:
+        return btPeerMessage("not_interested", id)
+    if id == 14:
+        return btPeerMessage("have_all", id)
+    if id == 15:
+        return btPeerMessage("have_none", id)
+    if id == 4:
+        let message = btPeerMessage("have", id)
+        message.piece = btReadU32Bytes(frame, 5)
+        return message
+    if id == 5:
+        let bits: bytes = frame.slice(5, length - 1)
+        let message = btPeerMessage("bitfield", id)
+        message.bitfield = bits.hex()
+        return message
+    if id == 6 || id == 8 || id == 16:
+        var kind = "request"
+        if id == 8:
+            kind = "cancel"
+        if id == 16:
+            kind = "reject_request"
+        let message = btPeerMessage(kind, id)
+        message.piece = btReadU32Bytes(frame, 5)
+        message.begin = btReadU32Bytes(frame, 9)
+        message.blockLength = btReadU32Bytes(frame, 13)
+        return message
+    if id == 7:
+        let message = btPeerMessage("piece", id)
+        message.piece = btReadU32Bytes(frame, 5)
+        message.begin = btReadU32Bytes(frame, 9)
+        message.blockBytes = frame.slice(13, length - 9)
+        message.blockLength = length - 9
+        return message
+    if id == 9:
+        let message = btPeerMessage("port", id)
+        message.port = frame[5] * 256 + frame[6]
+        return message
+    if id == 13 || id == 17:
+        var kind = "suggest_piece"
+        if id == 17:
+            kind = "allowed_fast"
+        let message = btPeerMessage(kind, id)
+        message.piece = btReadU32Bytes(frame, 5)
+        return message
+    if id == 20:
+        let message = btPeerMessage("extended", id)
+        message.extensionId = frame[5]
+        message.extensionPayloadBytes = frame.slice(6, length - 2)
+        return message
+    let message = btPeerMessage("unknown", id)
+    message.payloadBytes = frame.slice(5, length - 1)
+    return message
+
+
+# Build an upload header directly in network byte order.
+fn btBufferU32(buffer: bytearray, value: int) -> bool:
+    if value < 0 || value > 4294967295:
+        return false
+    buffer.append(value / 16777216 % 256)
+    buffer.append(value / 65536 % 256)
+    buffer.append(value / 256 % 256)
+    buffer.append(value % 256)
+    return true
+
+fn btPeerSendPieceBytes(peer: PeerSession, pieceIndex: int, begin: int, block: bytes) -> bool:
+    if peer.connected != true || pieceIndex < 0 || begin < 0 || len(block) < 1 || len(block) > 16384:
+        return false
+    let frame = bytearray()
+    frame.reserve(len(block) + 13)
+    if !btBufferU32(frame, len(block) + 9):
+        return false
+    frame.append(7)
+    if !btBufferU32(frame, pieceIndex) || !btBufferU32(frame, begin):
+        return false
+    frame.extend(block)
+    return btPeerSendBinary(peer, frame.freeze())
+
+# Read and decode one complete message from an established connection.
+fn btPeerReceive(peer: PeerSession) -> PeerMessage:
+    if peer.connected != true:
+        return btPeerMessageError("peer is not connected", true)
+    let prefix = btPeerRecvExactBytes(peer.fd,4)
+    if len(prefix) != 4:
+        return btPeerMessageError("peer closed while reading message length",true)
+    let length = btReadU32Bytes(prefix,0)
+    if length < 0 || length > 1048576:
+        return btPeerMessageError("peer message length exceeds limit",false)
+    if length == 0:
+        return btPeerMessage("keepalive",-1)
+    let body = btPeerRecvExactBytes(peer.fd,length)
+    if len(body) != length:
+        return btPeerMessageError("peer closed during message",true)
+    return btPeerDecodeFrameBytes(prefix.concat(body))
+
+# The protocol's maximum accepted frame bounds unknown-metadata bitfields.
+# With torrent metadata, reject out-of-range HAVE before any allocation.
+fn btPeerHaveAllowed(peer: PeerSession, index: int) -> bool:
+    if index < 0 || index >= 8388600:
+        return false
+    if peer.pieceCountExpected > 0 && index >= peer.pieceCountExpected:
+        return false
+    return true
+
+# State transition helper. Caller stores the returned typed session.
+fn btPeerApplyMessage(peer: PeerSession, message: PeerMessage) -> PeerSession:
+    if message.ok != true:
+        return peer
+    let kind = message.kind
+    if kind == "have" && !btPeerHaveAllowed(peer,message.piece):
+        peer.connected = false
+        peer.eventError = "HAVE piece index exceeds torrent or protocol limit"
+        return peer
+    if kind == "choke":
+        peer.msg_choke += 1
+    elif kind == "unchoke":
+        peer.msg_unchoke += 1
+    elif kind == "bitfield":
+        peer.msg_bitfield += 1
+    elif kind == "have":
+        peer.msg_have += 1
+    elif kind == "have_all":
+        peer.msg_have_all += 1
+    elif kind == "have_none":
+        peer.msg_have_none += 1
+    elif kind == "piece":
+        peer.msg_piece += 1
+    elif kind == "reject_request":
+        peer.msg_reject_request += 1
+    elif kind == "keepalive":
+        peer.msg_keepalive += 1
+    elif kind == "interested":
+        peer.msg_interested += 1
+    elif kind == "not_interested":
+        peer.msg_not_interested += 1
+    elif kind == "request":
+        peer.msg_request += 1
+    elif kind == "cancel":
+        peer.msg_cancel += 1
+    elif kind == "port":
+        peer.msg_port += 1
+    elif kind == "suggest_piece":
+        peer.msg_suggest += 1
+    elif kind == "allowed_fast":
+        peer.msg_allowed_fast += 1
+    elif kind == "extended":
+        peer.msg_extended += 1
+    elif kind == "unknown":
+        peer.msg_unknown += 1
+    if kind == "choke":
+        peer.choked = true
+    elif kind == "unchoke":
+        peer.choked = false
+    elif kind == "interested":
+        peer.peerInterested = true
+    elif kind == "not_interested":
+        peer.peerInterested = false
+    elif kind == "bitfield":
+        peer.bitfield = message.bitfield
+        peer.peerHasAll = false
+        peer.peerHasNone = false
+    elif kind == "have_all":
+        peer.peerHasAll = true
+        peer.peerHasNone = false
+    elif kind == "have_none":
+        peer.peerHasAll = false
+        peer.peerHasNone = true
+        peer.bitfield = ""
+    elif kind == "have":
+        peer.peerHasNone = false
+        let index = message.piece
+        var bits = peer.bitfield
+        if index >= 0:
+            let byteAt = (index / 8) * 2
+            var required = byteAt + 2
+            if peer.pieceCountExpected > 0 && peer.pieceCountExpected <= 8388600 && bits == "":
+                required = ((peer.pieceCountExpected + 7) / 8) * 2
+            if len(bits) < required:
+                let padded = bytearray(required / 2)
+                if bits != "":
+                    padded.writeAt(0,bytes.fromhex(bits))
+                bits = padded.hex()
+            let oldByte = beHexByte(bits, byteAt)
+            let mask = 128 / btPow2(index % 8)
+            var nextByte = oldByte
+            if oldByte / mask % 2 == 0:
+                nextByte = oldByte + mask
+            let encodedByte = substr(btNetU32(nextByte), 6, 2)
+            bits = substr(bits, 0, byteAt) + encodedByte + substr(bits, byteAt + 2, len(bits) - byteAt - 2)
+            peer.bitfield = bits
+    return peer
+
+fn btPeerSetInterested(peer: PeerSession, interested: bool) -> PeerSession:
+    if interested:
+        if btPeerSendInterested(peer):
+            peer.amInterested = true
+    else:
+        if btPeerSendNotInterested(peer):
+            peer.amInterested = false
+    return peer
+
+fn btPeerSetChoking(peer: PeerSession, choking: bool) -> PeerSession:
+    if choking:
+        if btPeerSendChoke(peer):
+            peer.amChoking = true
+    else:
+        if btPeerSendUnchoke(peer):
+            peer.amChoking = false
+    return peer
+
+fn btPeerSupportsExtension(peer: PeerSession) -> bool:
+    let reserved = peer.reserved
+    if len(reserved) != 16:
+        return false
+    return (beHexByte(reserved, 10) / 16) % 2 == 1
+
+fn btPeerSupportsFastExtension(peer: PeerSession) -> bool:
+    let reserved = peer.reserved
+    if len(reserved) != 16:
+        return false
+    return (beHexByte(reserved, 14) / 4) % 2 == 1
+
+fn btPeerSendExtended(peer: PeerSession, extensionId: int, payloadHex: string) -> bool:
+    if extensionId < 0 || extensionId > 255 || len(payloadHex) % 2 != 0:
+        return false
+    let digits = "0123456789abcdef"
+    let idHex = charAt(digits, extensionId / 16) + charAt(digits, extensionId % 16)
+    return btPeerSend(peer, btMessage(20, idHex + payloadHex))
+
+# Advertise the local receive ID independently of the remote peer's ID.
+# Private torrents never advertise or consume peer exchange.
+fn btPeerPexHandshake(peer: PeerSession, privateTorrent: bool) -> bool:
+    if privateTorrent || !btPeerSupportsExtension(peer):
+        return false
+    return btPeerSendExtended(peer, 0, btTextHex("d1:md6:ut_pexi1eee"))
+
+# Parse a bounded BEP 10/11 message, keeping unknown extensions isolated.
+struct PexReply:
+    ok: bool
+    error: string
+    handshake: bool
+    pexId: int
+    peersHex: string
+    peers6Hex: string
+    droppedHex: string
+    dropped6Hex: string
+
+fn btPeerPexDecode(id: int, payload: string, privateTorrent: bool) -> PexReply:
+    if privateTorrent:
+        return PexReply{ok:false,error:"invalid or disabled PEX",handshake:false,pexId:0,peersHex:"",peers6Hex:"",droppedHex:"",dropped6Hex:""}
+    if len(payload) > 8192 || !bencodeIsValid(payload):
+        return PexReply{ok:false,error:"invalid or disabled PEX",handshake:false,pexId:0,peersHex:"",peers6Hex:"",droppedHex:"",dropped6Hex:""}
+    if id == 0:
+        let mapping = bencodeGetHex(payload, "m")
+        let pexId = bencodeGetIntOr(mapping, "ut_pex", 0)
+        if pexId < 0 || pexId > 255:
+            return PexReply{ok:false,error:"invalid or disabled PEX",handshake:false,pexId:0,peersHex:"",peers6Hex:"",droppedHex:"",dropped6Hex:""}
+        return PexReply{ok:true,error:"",handshake:true,pexId:pexId,peersHex:"",peers6Hex:"",droppedHex:"",dropped6Hex:""}
+    if id != 1:
+        return PexReply{ok:false,error:"invalid or disabled PEX",handshake:false,pexId:0,peersHex:"",peers6Hex:"",droppedHex:"",dropped6Hex:""}
+    let added = bencodeGetBytesHex(payload, "added")
+    let added6 = bencodeGetBytesHex(payload, "added6")
+    let flags = bencodeGetBytesHex(payload, "added.f")
+    let flags6 = bencodeGetBytesHex(payload, "added6.f")
+    let dropped = bencodeGetBytesHex(payload, "dropped")
+    let dropped6 = bencodeGetBytesHex(payload, "dropped6")
+    if len(added) % 12 != 0 || len(added6) % 36 != 0 || len(dropped) % 12 != 0 || len(dropped6) % 36 != 0:
+        return PexReply{ok:false,error:"invalid or disabled PEX",handshake:false,pexId:0,peersHex:"",peers6Hex:"",droppedHex:"",dropped6Hex:""}
+    if len(added) / 12 + len(added6) / 36 > 50 || len(dropped) / 12 + len(dropped6) / 36 > 50:
+        return PexReply{ok:false,error:"invalid or disabled PEX",handshake:false,pexId:0,peersHex:"",peers6Hex:"",droppedHex:"",dropped6Hex:""}
+    if (len(flags) != 0 && len(flags) != len(added) / 6) || (len(flags6) != 0 && len(flags6) != len(added6) / 18):
+        return PexReply{ok:false,error:"invalid or disabled PEX",handshake:false,pexId:0,peersHex:"",peers6Hex:"",droppedHex:"",dropped6Hex:""}
+    return PexReply{ok:true,error:"",handshake:false,pexId:0,peersHex:added,peers6Hex:added6,droppedHex:dropped,dropped6Hex:dropped6}
+
+# Encode a bounded BEP 11 delta. Flags advertise no unverified capabilities.
+fn btPeerPexFlags(records: string, width: int) -> string:
+    var flags = ""
+    var i = 0
+    while i < len(records) / (width * 2):
+        flags = flags + "00"
+        i += 1
+    return flags
+
+fn btPeerPexDifference(current: string, previous: string, width: int) -> string:
+    var out = ""
+    let stride = width * 2
+    var i = 0
+    while i + stride <= len(current):
+        let record = substr(current, i, stride)
+        var found = false
+        var j = 0
+        while j + stride <= len(previous):
+            if record == substr(previous, j, stride):
+                found = true
+            j += stride
+        if !found:
+            out = out + record
+        i += stride
+    return out
+
+fn btPeerPexPayload(added: string, added6: string, dropped: string, dropped6: string) -> string:
+    if len(added) % 12 != 0 || len(added6) % 36 != 0 || len(dropped) % 12 != 0 || len(dropped6) % 36 != 0:
+        return ""
+    if len(added) / 12 + len(added6) / 36 > 50 || len(dropped) / 12 + len(dropped6) / 36 > 50:
+        return ""
+    return btTextHex("d5:added") + btEncodeBytesHex(added) + btTextHex("7:added.f") + btEncodeBytesHex(btPeerPexFlags(added, 6)) + btTextHex("6:added6") + btEncodeBytesHex(added6) + btTextHex("8:added6.f") + btEncodeBytesHex(btPeerPexFlags(added6, 18)) + btTextHex("7:dropped") + btEncodeBytesHex(dropped) + btTextHex("8:dropped6") + btEncodeBytesHex(dropped6) + btTextHex("e")
+
+fn btPeerSendReject(peer: PeerSession, pieceIndex: int, begin: int, blockLength: int) -> bool:
+    if pieceIndex < 0 || begin < 0 || blockLength < 1:
+        return false
+    return btPeerSend(peer, btMessage(16, btU32(pieceIndex) + btU32(begin) + btU32(blockLength)))
+
+# A nonblocking connection owns its descriptor until it is transferred to an
+# established session. Each step does bounded work; no TJ object escapes into C.
+fn btPeerStartConnection(host: string, port: int, infoHashHex: string, peerIdHex: string, timeoutMs: int) -> PeerSession:
+    let request = btHandshake(infoHashHex, peerIdHex)
+    if request == "" || timeoutMs < 1:
+        return btPeerFailure("invalid handshake arguments")
+    let fd = tcpConnectStart(host, port)
+    if fd < 0:
+        return btPeerFailure("could not initiate TCP connection")
+    let peer = btPeerNew()
+    peer.state = "connecting"
+    peer.fd = fd
+    peer.host = host
+    peer.port = port
+    peer.deadline = monotonicMillis() + timeoutMs
+    peer.handshakeOut = bytes.fromhex(request)
+    peer.infoHash = infoHashHex
+    return peer
+
+fn btPeerFailConnection(peer: PeerSession, reason: string) -> PeerSession:
+    let fd = peer.fd
+    if fd >= 0:
+        tcpClose(fd)
+    peer.fd = -1
+    peer.state = "failed"
+    peer.ok = false
+    peer.connected = false
+    peer.error = reason
+    return peer
+
+fn btPeerAdvanceConnection(peer: PeerSession) -> PeerSession:
+    var state = peer.state
+    if state == "ready" || state == "failed":
+        return peer
+    if monotonicMillis() >= peer.deadline:
+        return btPeerFailConnection(peer, "TCP connect or handshake deadline exceeded")
+    let fd = peer.fd
+    if state == "connecting":
+        let status = tcpConnectStatus(fd)
+        if status < 0:
+            return btPeerFailConnection(peer, "TCP connection failed")
+        if status == 0:
+            return peer
+        state = "sending"
+        peer.state = state
+    if state == "sending":
+        let request = peer.handshakeOut
+        let sent = peer.handshakeSent
+        let count = tcpSendSomeBytes(fd, request, sent)
+        if count < 0:
+            return btPeerFailConnection(peer, "handshake send failed")
+        peer.handshakeSent = sent + count
+        if sent + count < len(request):
+            return peer
+        state = "receiving"
+        peer.state = state
+    if state == "receiving":
+        let buffer = peer.handshakeIn
+        let count = tcpRecvInto(fd, buffer, 68 - len(buffer))
+        if count < 0:
+            return btPeerFailConnection(peer, "peer closed during handshake")
+        if len(buffer) < 68:
+            return peer
+        let response = buffer.freeze()
+        if response.slice(0, 20).hex() != "13426974546f7272656e742070726f746f636f6c" || response.slice(28, 20).hex() != toLower(peer.infoHash):
+            return btPeerFailConnection(peer, "invalid peer handshake or info hash")
+        peer.reserved = response.slice(20, 8).hex()
+        peer.peerId = response.slice(48, 20).hex()
+        peer.state = "ready"
+        peer.ok = true
+        peer.connected = true
+        peer.choked = true
+        peer.bitfield = ""
+        peer.asyncTransport = true
+    return peer
+
+# Preserve wire ordering on partial sends. A queued request is owned by its
+# session until sent or the connection is failed and its requests released.
+fn btPeerFlushTx(peer: PeerSession) -> bool:
+    if peer.asyncTransport != true:
+        return true
+    let buffer = peer.txBuffer
+    if len(buffer) == 0:
+        return true
+    if monotonicMillis() >= peer.txDeadline:
+        peer.connected = false
+        peer.eventError = "peer write deadline exceeded"
+        return false
+    let count = tcpSendSomeBytes(peer.fd, buffer, 0)
+    if count < 0:
+        peer.connected = false
+        peer.eventError = "peer write failed"
+        return false
+    if count > 0:
+        buffer.consume(count)
+        peer.txDeadline = monotonicMillis() + 10000
+    return true
+
+fn btPeerSendBinary(peer: PeerSession, frame: bytes) -> bool:
+    if peer.connected != true || len(frame) == 0:
+        return false
+    if peer.asyncTransport != true:
+        return tcpSendBytes(peer.fd, frame)
+    let buffer = peer.txBuffer
+    if len(buffer) + len(frame) > 1048576:
+        peer.connected = false
+        peer.eventError = "peer send queue limit exceeded"
+        return false
+    if len(buffer) == 0:
+        peer.txDeadline = monotonicMillis() + 10000
+    buffer.extend(frame)
+    return btPeerFlushTx(peer)

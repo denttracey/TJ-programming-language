@@ -1,0 +1,28 @@
+import "lib/bt_client"
+fn main():
+    let pool = btClientNewConnectionPool(2)
+    pool.history = []string{"failed-1","good-1","failed-2","good-2","failed-3"}
+    pool.successful["good-1"] = true
+    pool.successful["good-2"] = true
+    pool.next4 = 1
+    pool.next6 = 0
+    btClientPrepareRetry(pool,2,monotonicMillis())
+    if len(pool.retry)!=4 || pool.retry[0]!="good-1" || pool.retry[1]!="good-2" || pool.retry[2]!="failed-1" || pool.retry[3]!="failed-2":
+        throw "retry ranking or limit"
+    if pool.next4!=1 || btClientPoolExhausted(pool,1,0):
+        throw "fresh cursor or retry exhaustion"
+    let fresh = btClientNextEndpoint(pool,"7f0000011ae17f0000011ae2","")
+    if fresh!="127.0.0.1:6882" || pool.retryIndex!=0:
+        throw "fresh endpoint not preferred"
+    pool.retryNotBefore = monotonicMillis()-1
+    if btClientNextEndpoint(pool,"7f0000011ae17f0000011ae2","")!="good-1":
+        throw "retry did not prefer successful peer"
+    println("retry policy: PASS")
+    pool.sessionEndpoints = []string{"good-1","good-2"}
+    btClientRecordPeerPenalty(pool,0,4)
+    btClientRecordPeerPenalty(pool,0,1000000)
+    if pool.retryPenalty["good-1"]!=1000:
+        throw "peer penalty saturation"
+    btClientPrepareRetry(pool,3,monotonicMillis())
+    if len(pool.retry)!=5 || pool.retry[0]!="good-2" || pool.retry[1]!="failed-1" || pool.retry[4]!="good-1":
+        throw "peer reputation retry order"

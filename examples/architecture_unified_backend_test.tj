@@ -1,0 +1,87 @@
+# Opt-in verified instruction coverage across runtime calls, class bodies,
+# raw packed storage, scalar unboxing and structured exceptional CFG edges.
+class Counter:
+    value: int
+    fn init(self, initial: int):
+        self.value = initial
+    fn add(self, amount: int) -> int:
+        self.value = self.value + amount
+        return self.value
+    fn describe(self)->string:
+        return "count" + "er"
+
+fn report(xs:[]int):
+    push(xs,7)
+    println(xs[0],xs[1])
+
+fn sizeAndName(s:string,xs:[]int)->int:
+    let stripped=s.strip()
+    return len(xs)+len(stripped)
+
+fn useAny(x:any)->any:
+    return x
+
+fn boxed()->any:
+    return 9
+
+fn chooseBuffer()->int:
+    let b=bytearray()
+    b.append(65)
+    let data=b.freeze()
+    return len(data)
+
+fn packed()->int:
+    let b=bytearray()
+    compilerPackedPush(b,7)
+    compilerPackedPush(b,9)
+    compilerPackedSet(b,1,11)
+    return compilerPackedGet(b,0)+compilerPackedGet(b,1)+compilerPackedLen(b)
+
+fn divide(a:int,b:int)->int:
+    return a/b
+
+fn caught(n:int)->int:
+    try:
+        let a=[]int{3,5}
+        if n==0:
+            throw "manual"
+        return divide(a[1],n)
+    catch err:string:
+        println(err)
+        return -7
+
+fn nested(n:int)->int:
+    try:
+        try:
+            return divide(8,n)
+        catch err:string:
+            throw "again"
+    catch err:
+        return -9
+
+fn mismatch()->int:
+    try:
+        try:
+            throw 123
+        catch err:string:
+            return -1
+    catch err:
+        return asType(err,"int")
+
+fn branchPhi(n:int)->bool:
+    try:
+        return n!=0 && divide(4,n)>0
+    catch err:
+        return false
+
+fn main():
+    let c=Counter(40)
+    println(c.add(2),c.describe())
+    var xs:[]int=[]int{3}
+    report(xs)
+    println(sizeAndName("  abc ",xs))
+    println(useAny(42),boxed())
+    println(chooseBuffer(),packed())
+    println(caught(1),caught(0),nested(0),nested(2),mismatch())
+    println(branchPhi(0),branchPhi(2))
+    println("a"<"b", "a"+"b"=="ab")

@@ -1,0 +1,47 @@
+import "lib/yaml"
+
+fn main():
+    let config=yaml::safe_load("server:\n  host: localhost\n  ports: [80, 443]\n  enabled: true\n  note: null\n".encode())
+    let server=yaml::get(config,"server")
+    let ports=yaml::get(server,"ports")
+    if yaml::kind(server)!="mapping" || yaml::kind(ports)!="sequence" || yaml::int_value(yaml::at(ports,1))!=443:
+        throw "YAML mapping or sequence access failed"
+    if !yaml::bool_value(yaml::get(server,"enabled")) || !yaml::has(server,"note") || yaml::has(server,"missing"):
+        throw "YAML boolean or presence check failed"
+    if yaml::kind(yaml::get_or(server,"note",yaml::from_int(7)))!="null":
+        throw "YAML null value was replaced by fallback"
+    if yaml::int_value(yaml::get_or(server,"missing",yaml::from_int(7)))!=7:
+        throw "YAML missing value fallback failed"
+    let values=yaml::documents()
+    push(values,yaml::from_string(yaml::string_value(yaml::get(server,"host"))))
+    push(values,yaml::from_float(2.5))
+    push(values,yaml::from_bool(false))
+    push(values,yaml::null_value())
+    let built=yaml::mapping([yaml::field("output",yaml::sequence(values))])
+    let decoded=yaml::safe_load(yaml::safe_dump(built))
+    let members=yaml::fields(decoded)
+    if len(members)!=1 || members[0].key!="output":
+        throw "YAML mapping construction failed"
+    let items=yaml::items(members[0].value)
+    if len(items)!=4 || yaml::string_value(items[0])!="localhost" || yaml::number_text(items[1])!="2.5" || yaml::bool_value(items[2]) || yaml::kind(items[3])!="null":
+        throw "YAML round trip failed"
+    var rejected=0
+    try:
+        yaml::get(server,"missing")
+    catch err:
+        rejected+=1
+    try:
+        yaml::at(ports,2)
+    catch err:
+        rejected+=1
+    try:
+        yaml::int_value(items[1])
+    catch err:
+        rejected+=1
+    try:
+        yaml::mapping([yaml::field("duplicate",items[0]),yaml::field("duplicate",items[1])])
+    catch err:
+        rejected+=1
+    if rejected!=4:
+        throw "YAML failed to reject invalid access or construction"
+    println("YAML-only API: PASS")

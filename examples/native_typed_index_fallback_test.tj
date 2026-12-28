@@ -1,0 +1,22 @@
+struct Row:
+    values: []int
+struct Graph:
+    edges: []Row
+fn probe(n: int) -> Graph:
+    var result = Graph{edges: []Row{}}
+    var i = 0
+    while i < n:
+        push(result.edges, Row{values: []int{}})
+        i += 1
+    i = 0
+    while i < n:
+        let seen: map[int]int = {-1: 0}
+        let j = (i + 1) % n
+        if !mapHas(seen, j):
+            seen[j] = 1
+            push(result.edges[i].values, j)
+        i += 1
+    return result
+fn main():
+    let g = probe(3)
+    println(len(g.edges[0].values), len(g.edges[1].values), len(g.edges[2].values))

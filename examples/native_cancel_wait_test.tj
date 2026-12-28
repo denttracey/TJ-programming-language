@@ -1,0 +1,27 @@
+struct CancelWait:
+    ready: int
+    blocker: int
+fn waiting(job: CancelWait) -> int:
+    let saved = []string{"retained"}
+    channelSend(job.ready, 1)
+    try:
+        channelReceiveInt(job.blocker)
+    catch err:
+        if !taskCancelled() || saved[0] != "retained":
+            throw "cancelled wait state lost"
+        return 17
+    throw "cancelled wait did not unwind"
+    return 0
+fn main():
+    let ready = channelCreate(1)
+    let blocker = channelCreate(0)
+    let t = spawn(waiting, CancelWait{ready: ready, blocker: blocker})
+    channelReceiveInt(ready)
+    taskYield()
+    if !taskCancel(t) || join(t) != 17:
+        throw "blocked task cancellation failed"
+    channelClose(ready)
+    channelDestroy(ready)
+    channelClose(blocker)
+    channelDestroy(blocker)
+    println("Cancellation wakes blocked channel and preserves roots: PASS")

@@ -1,0 +1,43 @@
+# Typed result/option transforms with a first-class callable. Errors and absence
+# are preserved without conversions, and callbacks run only for success.
+fn optionMap[A,B](value: Option[A], transform: Callable[A,B]) -> Option[B]:
+    match value:
+        Option[A].Some(item):
+            return Option[B].Some(transform.call(item))
+        Option[A].None:
+            return Option[B].None
+
+fn resultMap[A,B,E](value: Result[A,E], transform: Callable[A,B]) -> Result[B,E]:
+    match value:
+        Result[A,E].Ok(item):
+            return Result[B,E].Ok(transform.call(item))
+        Result[A,E].Err(error):
+            return Result[B,E].Err(error)
+
+# Transform only the error branch, keeping success values intact.
+fn resultMapErr[A,E,F](value: Result[A,E], transform: Callable[E,F]) -> Result[A,F]:
+    match value:
+        Result[A,E].Ok(item):
+            return Result[A,F].Ok(item)
+        Err(error):
+            return Result[A,F].Err(transform.call(error))
+
+# Compose operations without producing nested Result/Option values.
+fn resultAndThen[A,B,E](value: Result[A,E], transform: Callable[A,Result[B,E]]) -> Result[B,E]:
+    match value:
+        Result[A,E].Ok(item):
+            return transform.call(item)
+        Err(error):
+            return Result[B,E].Err(error)
+
+fn optionAndThen[A,B](value: Option[A], transform: Callable[A,Option[B]]) -> Option[B]:
+    match value:
+        Option[A].Some(item):
+            return transform.call(item)
+        None:
+            return Option[B].None
+
+# Explicit GC-managed shared capture cell. Use one cell per logical binding;
+# synchronization is required if conflicting operations cross task boundaries.
+struct CaptureCell[T]:
+    value: T

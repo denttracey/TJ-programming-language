@@ -1,0 +1,80 @@
+import "../selfhost/ir/model"
+
+fn checkIndex()->bool:
+    let f=sirNew("index",["i64"],"i64",sirEmptyRegistry())
+    let one=sirEmit(f,0,"i64","const","1",[]int{})
+    let sum=sirEmit(f,0,"i64","add","",[0,one])
+    f.blocks[0].end=SIRTerminator{kind:"ret",value:sum,targets:[]int{}}
+    if !sirVerifyFast(f).ok || len(f.cfgCache)==0:
+        return false
+    # Admit only graphs that have already been verified once.
+    if !sirVerifyFast(f).ok:
+        return false
+    let cached=f.cfgCache[0].graphIndex
+    if !cached.valid || !sirGraphIndexMatches(f,cached):
+        return false
+    if !sirVerifyFast(f).ok || !sirGraphIndexMatches(f,f.cfgCache[0].graphIndex):
+        return false
+    let row=compilerPackedGet(f.blocks[0].instructions,1)
+    let original=sirInstOp(f.typeArena,row)
+    sirInstSetOp(f.typeArena,row,sirOpSub())
+    if sirGraphIndexMatches(f,cached):
+        return false
+    sirInstSetOp(f.typeArena,row,original)
+    if !sirGraphIndexMatches(f,cached):
+        return false
+    compilerPackedSet(f.typeArena.words,sirInstArgStart(f.typeArena,row),one)
+    if sirGraphIndexMatches(f,cached):
+        return false
+    compilerPackedSet(f.typeArena.words,sirInstArgStart(f.typeArena,row),0)
+    f.blocks[0].end.value=one
+    return !sirGraphIndexMatches(f,cached)
+
+fn checkIntegerForward()->bool:
+    let f=sirNew("forward",["i64"],"i64",sirEmptyRegistry())
+    let box=sirEmit1(f,0,"box.i64",sirOpBox(),"",0)
+    sirEmit1(f,0,"void",sirOpRoot(),"",box)
+    let wide=sirEmit1(f,0,"any",sirOpWiden(),"",box)
+    sirEmit1(f,0,"void",sirOpRoot(),"",wide)
+    let value=sirEmit1(f,0,"i64",sirOpUnbox(),"",wide)
+    sirEmit1(f,0,"void",sirOpRootClear(),"",wide)
+    sirEmit1(f,0,"void",sirOpRootClear(),"",box)
+    f.blocks[0].end=SIRTerminator{kind:"ret",value:value,targets:[]int{}}
+    if !sirVerifyFast(f).ok || compilerPackedGet(sirIntegerBoxForwards(f),box)!=1:
+        return false
+    if compilerPackedGet(sirIntegerBoxForwards(f),wide)!=1:
+        return false
+    let layout=sirOmitIntegerRootSlots(f,sirRootSlotLayout(f,2),sirIntegerBoxForwards(f))
+    if layout.count!=0:
+        return false
+    let lines=sirLowerBody(f)
+    var forwarded=false
+    for line in lines:
+        if line.find("TJ integer box forwarded")>=0:
+            forwarded=true
+        if line.find("@tj_unbox_int(")>=0 || line.find("@tj_int(")>=0:
+            return false
+    return forwarded
+
+fn checkWidenRoots(early:bool)->bool:
+    let f=sirNew("widen_roots",[]string{},"i64",sirEmptyRegistry())
+    let source=sirEmit0(f,0,"string",sirOpStringNew(),"hello")
+    sirEmit1(f,0,"void",sirOpRoot(),"",source)
+    let alias=sirEmit1(f,0,"any",sirOpWiden(),"",source)
+    sirEmit1(f,0,"void",sirOpRoot(),"",alias)
+    if early:
+        sirEmit1(f,0,"void",sirOpRootClear(),"",source)
+    sirEmit1(f,0,"void",sirOpRootClear(),"",alias)
+    if !early:
+        sirEmit1(f,0,"void",sirOpRootClear(),"",source)
+    let result=sirEmit0(f,0,"i64",sirOpConst(),"1")
+    f.blocks[0].end=SIRTerminator{kind:"ret",value:result,targets:[]int{}}
+    if !sirVerifyFast(f).ok:
+        return false
+    let omitted=sirOmittedWidenRoots(f,bytearray())
+    return (compilerPackedGet(omitted,alias)!=0)==!early
+
+fn main():
+    if !checkIndex() || !checkIntegerForward() || !checkWidenRoots(false) || !checkWidenRoots(true):
+        throw "persistent index mismatch"
+    println("Persistent graph index: PASS")

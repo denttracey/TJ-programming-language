@@ -1,0 +1,22 @@
+import "lib/redis"
+
+fn main():
+    let path=arg(0)
+    if path=="":
+        throw "Pass a private AOF output path"
+    let db=redis::new()
+    redis::execute(db,["SET".encode(),"key".encode(),bytesFromHex("00ff")])
+    redis::execute(db,["HSET".encode(),"hash".encode(),"field".encode(),"value".encode()])
+    redis::execute(db,["RPUSH".encode(),"list".encode(),"one".encode(),"two".encode()])
+    redis::execute(db,["SADD".encode(),"set".encode(),"one".encode()])
+    redis::saveAof(db,path)
+    let loaded=redis::loadAof(path)
+    if redis::execute(loaded,["GET".encode(),"key".encode()]).hex()!="24320d0a00ff0d0a":
+        throw "AOF string mismatch"
+    if redis::execute(loaded,["HGET".encode(),"hash".encode(),"field".encode()])!="$5\r\nvalue\r\n".encode():
+        throw "AOF hash mismatch"
+    if redis::execute(loaded,["LRANGE".encode(),"list".encode(),"0".encode(),"-1".encode()])!="*2\r\n$3\r\none\r\n$3\r\ntwo\r\n".encode():
+        throw "AOF list mismatch"
+    if redis::execute(loaded,["SISMEMBER".encode(),"set".encode(),"one".encode()])!=":1\r\n".encode():
+        throw "AOF set mismatch"
+    println("Redis AOF roundtrip: PASS")

@@ -1,0 +1,339 @@
+# Typed interprocedural effects. First-level field names denote subtrees;
+# wildcard covers collections and ambiguous aliases. This is not an object
+# stack-allocation proof or an assertion that distinct parameters cannot alias.
+struct SIRParamEffects:
+    reads: []string
+    writes: []string
+    retain: bool
+    returnPath: string
+
+struct SIRFunctionEffects:
+    name: string
+    params: []SIRParamEffects
+    opaque: bool
+
+struct SIRModuleEffects:
+    ok: bool
+    functions: []SIRFunctionEffects
+    edges: []SIRIntRow
+    components: []SIRIntRow
+
+fn sirEffectAdd(set: []string, field: string):
+    var i = 0
+    while i < len(set):
+        if set[i] == field:
+            return
+        i += 1
+    push(set, field)
+
+fn sirEffectPath(origin: string, field: string) -> string:
+    if origin == "-":
+        return field
+    return origin
+
+fn sirEffectMerge(a: string, b: string) -> string:
+    if a == "":
+        return b
+    if b == "" || a == b:
+        return a
+    return "*"
+
+fn sirEffectMark(arena:SIRTypeArena,origins: []string, ins: int, origin: string) -> bool:
+    if !sirManagedType(sirInstType(arena,ins)) || origin == "":
+        return false
+    let next = sirEffectMerge(origins[sirInstId(arena,ins)], origin)
+    if next == origins[sirInstId(arena,ins)]:
+        return false
+    origins[sirInstId(arena,ins)] = next
+    return true
+
+# Iterative Kosaraju, no native recursion proportional to graph size.
+fn sirEffectComponents(edges: []SIRIntRow) -> []SIRIntRow:
+    let n = len(edges)
+    var reverse: []SIRIntRow = []SIRIntRow{}
+    var seen: []int = []int{}
+    var stack: []int = []int{}
+    var cursor: []int = []int{}
+    var order: []int = []int{}
+    var i = 0
+    while i < n:
+        push(reverse, SIRIntRow{values: []int{}})
+        push(seen, 0)
+        push(stack, 0)
+        push(cursor, 0)
+        i += 1
+    i = 0
+    while i < n:
+        var e = 0
+        while e < len(edges[i].values):
+            push(reverse[edges[i].values[e]].values, i)
+            e += 1
+        i += 1
+    i = 0
+    while i < n:
+        if seen[i] == 0:
+            seen[i] = 1
+            var depth = 1
+            stack[0] = i
+            cursor[0] = 0
+            while depth > 0:
+                let top = depth - 1
+                let node = stack[top]
+                if cursor[top] < len(edges[node].values):
+                    let child = edges[node].values[cursor[top]]
+                    cursor[top] += 1
+                    if seen[child] == 0:
+                        seen[child] = 1
+                        stack[depth] = child
+                        cursor[depth] = 0
+                        depth += 1
+                else:
+                    push(order, node)
+                    depth -= 1
+        i += 1
+    i = 0
+    while i < n:
+        seen[i] = 0
+        i += 1
+    var groups: []SIRIntRow = []SIRIntRow{}
+    var oi = len(order) - 1
+    while oi >= 0:
+        let start = order[oi]
+        if seen[start] == 0:
+            seen[start] = 1
+            var depth = 1
+            stack[0] = start
+            var group: []int = []int{}
+            while depth > 0:
+                depth -= 1
+                let node = stack[depth]
+                push(group, node)
+                var e = 0
+                while e < len(reverse[node].values):
+                    let child = reverse[node].values[e]
+                    if seen[child] == 0:
+                        seen[child] = 1
+                        stack[depth] = child
+                        depth += 1
+                    e += 1
+            push(groups, SIRIntRow{values: group})
+        oi -= 1
+    var result: []SIRIntRow = []SIRIntRow{}
+    i = len(groups) - 1
+    while i >= 0:
+        push(result, groups[i])
+        i -= 1
+    return result
+
+fn sirEffectParam(f: SIRFunction, p: int, effect: SIRParamEffects, summaries: []SIRFunctionEffects, names: map[string]int, opaque: bool) -> bool:
+    let oldReads = len(effect.reads)
+    let oldWrites = len(effect.writes)
+    let oldCapture = effect.retain
+    let oldReturn = effect.returnPath
+    if opaque:
+        sirEffectAdd(effect.reads, "*")
+        sirEffectAdd(effect.writes, "*")
+        effect.retain = true
+        if sirManagedType(sirSignatureResult(f.signature)):
+            effect.returnPath = "*"
+    else:
+        var origins: []string = []string{}
+        var v = 0
+        while v < f.nextID:
+            push(origins, "")
+            v += 1
+        origins[p] = "-"
+        var again = true
+        while again:
+            again = false
+            var bi = 0
+            while bi < len(f.blocks):
+                let block = f.blocks[bi]
+                var ii = 0
+                while ii < compilerPackedLen(block.instructions):
+                    let ins = compilerPackedGet(block.instructions,ii)
+                    if sirInstOp(f.typeArena,ins) == sirOpFieldRead() || sirInstOp(f.typeArena,ins) == sirOpArrayRead() || sirInstOp(f.typeArena,ins) == sirOpMapRead():
+                        var field = sirInstLiteral(f.typeArena,ins)
+                        if sirInstOp(f.typeArena,ins) != sirOpFieldRead():
+                            field = "*"
+                        let origin = origins[sirInstArgGet(f.typeArena,ins,0)]
+                        if origin != "":
+                            let path = sirEffectPath(origin, field)
+                            sirEffectAdd(effect.reads, path)
+                            if sirEffectMark(f.typeArena,origins, ins, path):
+                                again = true
+                        if sirInstOp(f.typeArena,ins) != sirOpFieldRead() && origins[sirInstArgGet(f.typeArena,ins,1)] != "":
+                            sirEffectAdd(effect.reads, sirEffectPath(origins[sirInstArgGet(f.typeArena,ins,1)], "*"))
+                            if sirEffectMark(f.typeArena,origins, ins, "*"):
+                                again = true
+                        if effect.retain && sirEffectMark(f.typeArena,origins, ins, "*"):
+                            again = true
+                    else if sirInstOp(f.typeArena,ins) == sirOpFieldWrite() || sirInstOp(f.typeArena,ins) == sirOpScalarFieldWrite() || sirInstOp(f.typeArena,ins) == sirOpArrayWrite() || sirInstOp(f.typeArena,ins) == sirOpMapWrite():
+                        var field = sirInstLiteral(f.typeArena,ins)
+                        if sirInstOp(f.typeArena,ins) != sirOpFieldWrite() && sirInstOp(f.typeArena,ins) != sirOpScalarFieldWrite():
+                            field = "*"
+                        let origin = origins[sirInstArgGet(f.typeArena,ins,0)]
+                        if origin != "":
+                            sirEffectAdd(effect.writes, sirEffectPath(origin, field))
+                        if sirInstOp(f.typeArena,ins) != sirOpFieldWrite() && sirInstOp(f.typeArena,ins) != sirOpScalarFieldWrite() && origins[sirInstArgGet(f.typeArena,ins,1)] != "":
+                            sirEffectAdd(effect.reads, sirEffectPath(origins[sirInstArgGet(f.typeArena,ins,1)], "*"))
+                        var a = 1
+                        while a < sirInstArgCount(f.typeArena,ins):
+                            if origins[sirInstArgGet(f.typeArena,ins,a)] != "" && !effect.retain:
+                                effect.retain = true
+                                again = true
+                            a += 1
+                    else if sirInstOp(f.typeArena,ins) == sirOpObjectNew() || sirInstOp(f.typeArena,ins) == sirOpScalarObjectNew() || sirInstOp(f.typeArena,ins) == sirOpClassNew() || sirInstOp(f.typeArena,ins) == sirOpArrayNew() || sirInstOp(f.typeArena,ins) == sirOpMapNew():
+                        var a = 0
+                        while a < sirInstArgCount(f.typeArena,ins):
+                            if origins[sirInstArgGet(f.typeArena,ins,a)] != "":
+                                if !effect.retain:
+                                    effect.retain = true
+                                    again = true
+                                if sirEffectMark(f.typeArena,origins, ins, "*"):
+                                    again = true
+                            a += 1
+                    else if sirInstOp(f.typeArena,ins) == sirOpCall():
+                        let callee = summaries[names[sirInstLiteral(f.typeArena,ins)] - 1]
+                        var a = 0
+                        while a < sirInstArgCount(f.typeArena,ins):
+                            let origin = origins[sirInstArgGet(f.typeArena,ins,a)]
+                            if origin != "":
+                                let e = callee.params[a]
+                                var j = 0
+                                while j < len(e.reads):
+                                    sirEffectAdd(effect.reads, sirEffectPath(origin, e.reads[j]))
+                                    j += 1
+                                j = 0
+                                while j < len(e.writes):
+                                    sirEffectAdd(effect.writes, sirEffectPath(origin, e.writes[j]))
+                                    j += 1
+                                if e.retain && !effect.retain:
+                                    effect.retain = true
+                                    again = true
+                                if e.returnPath != "" && sirEffectMark(f.typeArena,origins, ins, sirEffectPath(origin, e.returnPath)):
+                                    again = true
+                            a += 1
+                        if effect.retain && sirEffectMark(f.typeArena,origins, ins, "*"):
+                            again = true
+                    ii += 1
+                if block.end.kind == "ret" && sirManagedType(sirSignatureResult(f.signature)):
+                    if effect.retain:
+                        effect.returnPath = "*"
+                    else:
+                        effect.returnPath = sirEffectMerge(effect.returnPath, origins[block.end.value])
+                bi += 1
+    if effect.retain:
+        sirEffectAdd(effect.reads, "*")
+        sirEffectAdd(effect.writes, "*")
+    return oldReads != len(effect.reads) || oldWrites != len(effect.writes) || oldCapture != effect.retain || oldReturn != effect.returnPath
+
+fn sirAnalyzeEffects(functions: []SIRFunction) -> SIRModuleEffects:
+    var result = SIRModuleEffects{ok: false, functions: []SIRFunctionEffects{}, edges: []SIRIntRow{}, components: []SIRIntRow{}}
+    let names: map[string]int = {"": 0}
+    var i = 0
+    while i < len(functions):
+        let f = functions[i]
+        if !sirVerifyFast(f).ok || sirCount(names, f.name) != 0:
+            return result
+        names[f.name] = i + 1
+        var params: []SIRParamEffects = []SIRParamEffects{}
+        var p = 0
+        while p < sirVectorLen(f.signature.paramIDs):
+            push(params, SIRParamEffects{reads: []string{}, writes: []string{}, retain: false, returnPath: ""})
+            p += 1
+        push(result.functions, SIRFunctionEffects{name: f.name, params: params, opaque: false})
+        push(result.edges, SIRIntRow{values: []int{}})
+        i += 1
+    i = 0
+    while i < len(functions):
+        let f = functions[i]
+        let seen: map[int]int = {-1: 0}
+        var bi = 0
+        while bi < len(f.blocks):
+            var ii = 0
+            while ii < compilerPackedLen(f.blocks[bi].instructions):
+                let ins = compilerPackedGet(f.blocks[bi].instructions,ii)
+                if sirInstOp(f.typeArena,ins) == sirOpMethodCall() || sirInstOp(f.typeArena,ins) == sirOpClassInit() || sirInstOp(f.typeArena,ins) == sirOpRootLoad() || sirInstOp(f.typeArena,ins) == sirOpRootStore() || (sirRuntimeOperation(sirInstOp(f.typeArena,ins))):
+                    result.functions[i].opaque = true
+                else if sirInstOp(f.typeArena,ins) == sirOpCall():
+                    let j = sirCount(names, sirInstLiteral(f.typeArena,ins)) - 1
+                    if j < 0:
+                        result.functions[i].opaque = true
+                    else:
+                        let target = functions[j]
+                        let sig = sirRegistryEntry(f.signatures,sirRegistryFind(f.signatures,sirInstLiteral(f.typeArena,ins)) - 1)
+                        if sirSignatureResult(target.signature) != sirSignatureResult(sig) || sirVectorLen(target.signature.paramIDs) != sirVectorLen(sig.paramIDs):
+                            return result
+                        var p = 0
+                        while p < sirVectorLen(sig.paramIDs):
+                            if sirSignatureParam(target.signature,p) != sirSignatureParam(sig,p):
+                                return result
+                            p += 1
+                        let prior: int = mapGet(seen, j, 0)
+                        if prior == 0:
+                            seen[j] = 1
+                            push(result.edges[i].values, j)
+                ii += 1
+            bi += 1
+        i += 1
+    result.components = sirEffectComponents(result.edges)
+    var c = 0
+    while c < len(result.components):
+        let group = result.components[c].values
+        var changed = true
+        while changed:
+            changed = false
+            var g = 0
+            while g < len(group):
+                i = group[g]
+                let f = functions[i]
+                let summary = result.functions[i]
+                var e = 0
+                while e < len(result.edges[i].values):
+                    if result.functions[result.edges[i].values[e]].opaque && !summary.opaque:
+                        summary.opaque = true
+                        changed = true
+                    e += 1
+                var p = 0
+                while p < sirVectorLen(f.signature.paramIDs):
+                    if sirManagedType(sirSignatureParam(f.signature,p)) && sirEffectParam(f, p, summary.params[p], result.functions, names, summary.opaque):
+                        changed = true
+                    p += 1
+                g += 1
+        c += 1
+    result.ok = true
+    return result
+
+fn sirEffectBool(value: bool) -> string:
+    if value:
+        return "true"
+    return "false"
+
+fn sirEffectReport(m: SIRModuleEffects) -> []string:
+    var lines: []string = []string{}
+    var i = 0
+    while i < len(m.components):
+        let group = m.components[i].values
+        var names: []string = []string{}
+        var g = 0
+        while g < len(group):
+            push(names, m.functions[group[g]].name)
+            g += 1
+        push(lines, "TJ effects SCC: " + joinStrings(names, ","))
+        i += 1
+    i = 0
+    while i < len(m.functions):
+        let f = m.functions[i]
+        var j = 0
+        while j < len(m.edges[i].values):
+            push(lines, "TJ effects call: " + f.name + " -> " + m.functions[m.edges[i].values[j]].name)
+            j += 1
+        push(lines, "TJ effects function: " + f.name + " opaque=" + sirEffectBool(f.opaque))
+        var p = 0
+        while p < len(f.params):
+            let e = f.params[p]
+            push(lines, "TJ effects param: " + f.name + " " + intToString(p) + " reads=" + joinStrings(e.reads, ",") + " writes=" + joinStrings(e.writes, ",") + " retain=" + sirEffectBool(e.retain) + " return=" + e.returnPath)
+            p += 1
+        i += 1
+    return lines

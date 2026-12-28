@@ -1,0 +1,22 @@
+fn cancellable(ready: int) -> int:
+    let retained = []string{"live"}
+    channelSend(ready, 1)
+    while !taskCancelled():
+        taskYield()
+    if retained[0] != "live":
+        throw "cancelled task lost its roots"
+    return 42
+
+fn main():
+    let ready = channelCreate(1)
+    let t = spawn(cancellable, ready)
+    channelReceiveInt(ready)
+    if !taskCancel(t):
+        throw "cancel request rejected"
+    if join(t) != 42:
+        throw "cancel cleanup failed"
+    if taskCancel(t) || taskCancelled():
+        throw "invalid cancellation state"
+    channelClose(ready)
+    channelDestroy(ready)
+    println("Cooperative task cancellation: PASS")

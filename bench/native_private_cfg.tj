@@ -1,0 +1,32 @@
+struct BenchPair:
+    x: int
+    y: int
+
+fn readPair(p: BenchPair) -> int:
+    return p.x + p.y
+
+fn cfgProbe(n: int, index: int, escape: bool) -> int:
+    let p = BenchPair{x: n, y: 2}
+    let a = [n, n + 1, n + 2]
+    p.x = n + 5
+    a[index] = n + 7
+    var j = 0
+    var total = 0
+    while j < 3:
+        total += a[j]
+        j += 1
+    if escape:
+        return readPair(p) + total
+    return p.x + p.y + total
+
+fn runWork(start: int) -> int:
+    var i = start
+    var sum = 0
+    while i < 100000:
+        sum += cfgProbe(i % 251, i % 3, i % 8 == 0)
+        i += 1
+    return sum
+
+fn main():
+    let task = spawn(runWork, 0)
+    println(join(task))

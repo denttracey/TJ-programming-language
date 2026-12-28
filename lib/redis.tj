@@ -1,0 +1,1309 @@
+# Experimental Redis-compatible in-memory engine and RESP2 framing.
+# Single-owner database. Keys and values are binary safe.
+namespace redis
+
+struct Frame:
+    status: int
+    consumed: int
+    args: []bytes
+
+struct Entry:
+    kind: string
+    value: bytes
+    items: []bytes
+    fields: map[string]bytes
+    expires: int
+    live: bool
+
+struct Database:
+    entries: map[string]redis::Entry
+    versions: map[string]int
+
+fn new()->redis::Database:
+    return redis::Database{entries:{},versions:{}}
+
+private fn empty()->redis::Entry:
+    return redis::Entry{kind:"",value:bytesFromHex(""),items:[]bytes{},fields:{},expires:0,live:false}
+
+private fn fresh(kind:string)->redis::Entry:
+    return redis::Entry{kind:kind,value:bytesFromHex(""),items:[]bytes{},fields:{},expires:0,live:true}
+
+# Only RESP arrays of non-null bulk strings are accepted as requests.
+# status 0 means more input is required, -1 is malformed, 1 is complete.
+private fn lineNumber(data:bytes,start:int)->[]int:
+    var i=start
+    var n=0
+    if i>=len(data):
+        return [0,0,0]
+    while i<len(data):
+        let c=data[i]
+        if c==13:
+            if i+1>=len(data):
+                return [0,0,0]
+            if data[i+1]!=10 || i==start:
+                return [-1,0,0]
+            return [1,n,i+2]
+        if c<48 || c>57 || n>838860:
+            return [-1,0,0]
+        n=n*10+c-48
+        if n>8388608 || i-start>=8:
+            return [-1,0,0]
+        i+=1
+    return [0,0,0]
+
+fn parse(data:bytes)->redis::Frame:
+    let args=[]bytes{}
+    if len(data)==0:
+        return redis::Frame{status:0,consumed:0,args:args}
+    if data[0]!=42:
+        return redis::Frame{status:-1,consumed:0,args:args}
+    let count=redis::lineNumber(data,1)
+    if count[0]!=1:
+        return redis::Frame{status:count[0],consumed:0,args:args}
+    if count[1]<1 || count[1]>1024:
+        return redis::Frame{status:-1,consumed:0,args:args}
+    var pos=count[2]
+    var i=0
+    while i<count[1]:
+        if pos>=len(data):
+            return redis::Frame{status:0,consumed:0,args:[]bytes{}}
+        if data[pos]!=36:
+            return redis::Frame{status:-1,consumed:0,args:[]bytes{}}
+        let size=redis::lineNumber(data,pos+1)
+        if size[0]!=1:
+            return redis::Frame{status:size[0],consumed:0,args:[]bytes{}}
+        pos=size[2]
+        if size[1]>len(data)-pos || len(data)-pos-size[1]<2:
+            return redis::Frame{status:0,consumed:0,args:[]bytes{}}
+        if data[pos+size[1]]!=13 || data[pos+size[1]+1]!=10:
+            return redis::Frame{status:-1,consumed:0,args:[]bytes{}}
+        push(args,bytesSlice(data,pos,size[1]))
+        pos+=size[1]+2
+        i+=1
+    return redis::Frame{status:1,consumed:pos,args:args}
+
+private fn bulk(value:bytes)->bytes:
+    let out=bytearray()
+    out.extend(("$"+toString(len(value))+"\r\n").encode())
+    out.extend(value)
+    out.extend("\r\n".encode())
+    return out.freeze()
+
+private fn arrayReply(values:[]bytes)->bytes:
+    let out=bytearray()
+    out.extend(("*"+toString(len(values))+"\r\n").encode())
+    for value in values:
+        out.extend(redis::bulk(value))
+    return out.freeze()
+
+private fn number(n:int)->bytes:
+    return (":"+toString(n)+"\r\n").encode()
+
+private fn wrong()->bytes:
+    return "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n".encode()
+
+private fn arity(command:string)->bytes:
+    return ("-ERR wrong number of arguments for '"+command+"' command\r\n").encode()
+
+private fn commandName(value:bytes)->string:
+    for c in value:
+        if (c<65 || c>90) && (c<97 || c>122) && c!=46 && c!=45:
+            return ""
+    return value.decode().lower()
+
+# Expiration is evaluated lazily using a monotonic clock.
+private fn lookup(db:redis::Database,key:string)->redis::Entry:
+    if !mapHas(db.entries,key):
+        return redis::empty()
+    let entry=db.entries[key]
+    if !entry.live:
+        return redis::empty()
+    if entry.expires!=0 && entry.expires<=unixMillis():
+        redis::forget(db,key)
+        return redis::empty()
+    return entry
+
+private fn forget(db:redis::Database,key:string):
+    redis::touch(db,key)
+    let remaining:map[string]redis::Entry={}
+    for k in mapKeys(db.entries):
+        if k!=key:
+            remaining[k]=db.entries[k]
+    db.entries=remaining
+
+private fn touch(db:redis::Database,key:string):
+    var version=0
+    if mapHas(db.versions,key):
+        version=db.versions[key]
+    db.versions[key]=version+1
+
+private fn version(db:redis::Database,key:string)->int:
+    redis::lookup(db,key)
+    if mapHas(db.versions,key):
+        return db.versions[key]
+    return 0
+
+private fn erase(db:redis::Database,key:string)->bool:
+    let entry=redis::lookup(db,key)
+    if !entry.live:
+        return false
+    redis::forget(db,key)
+    return true
+
+# Redis integer syntax accepts signed decimal integers in the int64 range.
+private fn maxInteger()->int:
+    return 9223372036*1000000000+854775807
+
+private fn integer(value:bytes)->[]int:
+    if len(value)==0 || len(value)>20:
+        return [0,0]
+    var i=0
+    if value[0]==45:
+        i=1
+    if i>=len(value) || (value[i]==48 && (i!=0 || len(value)!=1)):
+        return [0,0]
+    while i<len(value):
+        if value[i]<48 || value[i]>57:
+            return [0,0]
+        i+=1
+    try:
+        return [1,parseInt(value.decode())]
+    catch err:
+        return [0,0]
+
+# Match Redis-style byte globs without decoding binary keys.
+private fn globAtom(pattern:bytes,at:int,c:int)->[]int:
+    let p=pattern[at]
+    if p==63:
+        return [1,at+1]
+    if p==92 && at+1<len(pattern):
+        if pattern[at+1]==c:
+            return [1,at+2]
+        return [0,at+2]
+    if p==91:
+        var i=at+1
+        var negate=false
+        if i<len(pattern) && pattern[i]==94:
+            negate=true
+            i+=1
+        var matched=false
+        while i<len(pattern) && pattern[i]!=93:
+            var lo=pattern[i]
+            if lo==92 && i+1<len(pattern):
+                i+=1
+                lo=pattern[i]
+            i+=1
+            var hi=lo
+            if i+1<len(pattern) && pattern[i]==45 && pattern[i+1]!=93:
+                hi=pattern[i+1]
+                i+=2
+                if hi<lo:
+                    let swap=lo
+                    lo=hi
+                    hi=swap
+            if c>=lo && c<=hi:
+                matched=true
+        if i<len(pattern):
+            if negate:
+                matched=!matched
+            if matched:
+                return [1,i+1]
+            return [0,i+1]
+    if p==c:
+        return [1,at+1]
+    return [0,at+1]
+
+private fn glob(pattern:bytes,key:bytes)->bool:
+    var p=0
+    var k=0
+    var star=-1
+    var resume=0
+    while k<len(key):
+        if p<len(pattern) && pattern[p]==42:
+            star=p
+            p+=1
+            resume=k
+            continue
+        if p<len(pattern):
+            let atom=redis::globAtom(pattern,p,key[k])
+            if atom[0]==1:
+                p=atom[1]
+                k+=1
+                continue
+        if star<0:
+            return false
+        resume+=1
+        k=resume
+        p=star+1
+    while p<len(pattern) && pattern[p]==42:
+        p+=1
+    return p==len(pattern)
+
+private fn liveKeys(db:redis::Database)->[]string:
+    let keys=[]string{}
+    for key in mapKeys(db.entries):
+        if redis::lookup(db,key).live:
+            push(keys,key)
+    return redis::sortedKeys(keys)
+
+private fn sortedKeys(keys:[]string)->[]string:
+    # Stable cursor order for a database that has not changed between scans.
+    var i=1
+    while i<len(keys):
+        let item=keys[i]
+        var j=i
+        while j>0 && keys[j-1]>item:
+            keys[j]=keys[j-1]
+            j-=1
+        keys[j]=item
+        i+=1
+    return keys
+
+private fn executeCore(db:redis::Database,args:[]bytes)->bytes:
+    if len(args)==0:
+        return "-ERR empty command\r\n".encode()
+    let cmd=redis::commandName(args[0])
+    if cmd=="info":
+        if len(args)>2:
+            return redis::arity(cmd)
+        var section="all"
+        if len(args)==2:
+            section=redis::commandName(args[1])
+        var report=""
+        if section=="all" || section=="default" || section=="server":
+            report+="# Server\r\ntjredis_version:0.1.0\r\nredis_mode:standalone\r\n"
+        if section=="all" || section=="default" || section=="keyspace":
+            var count=0
+            var expires=0
+            for key in redis::liveKeys(db):
+                count+=1
+                if db.entries[key].expires!=0:
+                    expires+=1
+            report+="# Keyspace\r\ndb0:keys="+toString(count)+",expires="+toString(expires)+",avg_ttl=0\r\n"
+        return redis::bulk(report.encode())
+    if cmd=="hscan" || cmd=="sscan":
+        if len(args)<3:
+            return redis::arity(cmd)
+        let cursor=redis::integer(args[2])
+        if cursor[0]==0 || cursor[1]<0:
+            return "-ERR invalid cursor\r\n".encode()
+        var pattern="*".encode()
+        var count=10
+        var noValues=false
+        var at=3
+        while at<len(args):
+            let option=redis::commandName(args[at])
+            if option=="novalues" && cmd=="hscan":
+                noValues=true
+                at+=1
+            elif (option=="match" || option=="count") && at+1<len(args):
+                if option=="match":
+                    pattern=args[at+1]
+                else:
+                    let n=redis::integer(args[at+1])
+                    if n[0]==0 || n[1]<1 || n[1]>1000000:
+                        return "-ERR syntax error\r\n".encode()
+                    count=n[1]
+                at+=2
+            else:
+                return "-ERR syntax error\r\n".encode()
+        let entry=redis::lookup(db,args[1].hex())
+        if entry.live && ((cmd=="hscan" && entry.kind!="hash") || (cmd=="sscan" && entry.kind!="set")):
+            return redis::wrong()
+        let keys=redis::sortedKeys(mapKeys(entry.fields))
+        let values=[]bytes{}
+        var pos=cursor[1]
+        var scanned=0
+        while pos<len(keys) && scanned<count:
+            let field=bytesFromHex(keys[pos])
+            if redis::glob(pattern,field):
+                push(values,field)
+                if cmd=="hscan" && !noValues:
+                    push(values,entry.fields[keys[pos]])
+            pos+=1
+            scanned+=1
+        if pos>=len(keys):
+            pos=0
+        return "*2\r\n".encode().concat(redis::bulk(toString(pos).encode())).concat(redis::arrayReply(values))
+    if cmd=="getex":
+        if len(args)!=2 && len(args)!=3 && len(args)!=4:
+            return redis::arity(cmd)
+        var option=""
+        if len(args)>2:
+            option=redis::commandName(args[2])
+            if (option=="persist" && len(args)!=3) || (option!="persist" && len(args)!=4) || (option!="persist" && option!="ex" && option!="px" && option!="exat" && option!="pxat"):
+                return "-ERR syntax error\r\n".encode()
+            if option!="persist":
+                let n=redis::integer(args[3])
+                if n[0]==0 || n[1]<=0 || ((option=="ex" || option=="exat") && n[1]>redis::maxInteger()/1000):
+                    return "-ERR invalid expire time in 'getex' command\r\n".encode()
+        let entry=redis::lookup(db,args[1].hex())
+        if !entry.live:
+            return "$-1\r\n".encode()
+        if entry.kind!="string":
+            return redis::wrong()
+        if option=="persist":
+            redis::execute(db,["PERSIST".encode(),args[1]])
+        elif option!="":
+            var command="PEXPIRE"
+            if option=="ex":
+                command="EXPIRE"
+            elif option=="exat":
+                command="EXPIREAT"
+            elif option=="pxat":
+                command="PEXPIREAT"
+            let reply=redis::execute(db,[command.encode(),args[1],args[3]])
+            if reply[0]==45:
+                return reply
+        return redis::bulk(entry.value)
+    if cmd=="keys":
+        if len(args)!=2:
+            return redis::arity(cmd)
+        let values=[]bytes{}
+        for key in redis::liveKeys(db):
+            let raw=bytesFromHex(key)
+            if redis::glob(args[1],raw):
+                push(values,raw)
+        return redis::arrayReply(values)
+    if cmd=="scan":
+        if len(args)<2:
+            return redis::arity(cmd)
+        let cursor=redis::integer(args[1])
+        if cursor[0]==0 || cursor[1]<0:
+            return "-ERR invalid cursor\r\n".encode()
+        var pattern="*".encode()
+        var count=10
+        var arg=2
+        while arg<len(args):
+            if arg+1>=len(args):
+                return "-ERR syntax error\r\n".encode()
+            let option=redis::commandName(args[arg])
+            if option=="match":
+                pattern=args[arg+1]
+            elif option=="count":
+                let n=redis::integer(args[arg+1])
+                if n[0]==0 || n[1]<1 || n[1]>1000000:
+                    return "-ERR syntax error\r\n".encode()
+                count=n[1]
+            else:
+                return "-ERR syntax error\r\n".encode()
+            arg+=2
+        let keys=redis::liveKeys(db)
+        var pos=cursor[1]
+        let values=[]bytes{}
+        var scanned=0
+        while pos<len(keys) && scanned<count:
+            let raw=bytesFromHex(keys[pos])
+            if redis::glob(pattern,raw):
+                push(values,raw)
+            pos+=1
+            scanned+=1
+        if pos>=len(keys):
+            pos=0
+        return "*2\r\n".encode().concat(redis::bulk(toString(pos).encode())).concat(redis::arrayReply(values))
+    if cmd=="unlink":
+        let translated=[]bytes{}
+        push(translated,"DEL".encode())
+        var i=1
+        while i<len(args):
+            push(translated,args[i])
+            i+=1
+        return redis::executeCore(db,translated)
+    if cmd=="rename" || cmd=="renamenx":
+        if len(args)!=3:
+            return redis::arity(cmd)
+        let src=args[1].hex()
+        let dst=args[2].hex()
+        let entry=redis::lookup(db,src)
+        if !entry.live:
+            return "-ERR no such key\r\n".encode()
+        if cmd=="renamenx" && redis::lookup(db,dst).live:
+            return redis::number(0)
+        if src!=dst:
+            redis::forget(db,src)
+            db.entries[dst]=entry
+        if cmd=="renamenx":
+            return redis::number(1)
+        return "+OK\r\n".encode()
+    if cmd=="hmget" || cmd=="hsetnx" || cmd=="hincrby":
+        if (cmd=="hmget" && len(args)<3) || (cmd=="hsetnx" && len(args)!=4) || (cmd=="hincrby" && len(args)!=4):
+            return redis::arity(cmd)
+        let key=args[1].hex()
+        var entry=redis::lookup(db,key)
+        if entry.live && entry.kind!="hash":
+            return redis::wrong()
+        if !entry.live:
+            entry=redis::fresh("hash")
+        if cmd=="hmget":
+            let out=bytearray()
+            out.extend(("*"+toString(len(args)-2)+"\r\n").encode())
+            var i=2
+            while i<len(args):
+                let field=args[i].hex()
+                if mapHas(entry.fields,field):
+                    out.extend(redis::bulk(entry.fields[field]))
+                else:
+                    out.extend("$-1\r\n".encode())
+                i+=1
+            return out.freeze()
+        let field=args[2].hex()
+        if cmd=="hsetnx":
+            if mapHas(entry.fields,field):
+                return redis::number(0)
+            entry.fields[field]=args[3]
+            db.entries[key]=entry
+            return redis::number(1)
+        let delta=redis::integer(args[3])
+        var current=0
+        if mapHas(entry.fields,field):
+            let old=redis::integer(entry.fields[field])
+            if old[0]==0:
+                return "-ERR hash value is not an integer\r\n".encode()
+            current=old[1]
+        if delta[0]==0:
+            return "-ERR value is not an integer or out of range\r\n".encode()
+        if (delta[1]>0 && current>redis::maxInteger()-delta[1]) || (delta[1]<0 && current<(-redis::maxInteger()-1)-delta[1]):
+            return "-ERR increment or decrement would overflow\r\n".encode()
+        current+=delta[1]
+        entry.fields[field]=toString(current).encode()
+        db.entries[key]=entry
+        return redis::number(current)
+    if cmd=="lpushx" || cmd=="rpushx":
+        if len(args)<3:
+            return redis::arity(cmd)
+        let entry=redis::lookup(db,args[1].hex())
+        if !entry.live:
+            return redis::number(0)
+        let translated=[]bytes{}
+        if cmd=="lpushx":
+            push(translated,"LPUSH".encode())
+        else:
+            push(translated,"RPUSH".encode())
+        var i=1
+        while i<len(args):
+            push(translated,args[i])
+            i+=1
+        return redis::executeCore(db,translated)
+    if cmd=="sunion" || cmd=="sinter" || cmd=="sdiff":
+        if len(args)<2:
+            return redis::arity(cmd)
+        var result:map[string]bytes={}
+        var i=1
+        while i<len(args):
+            let entry=redis::lookup(db,args[i].hex())
+            if entry.live && entry.kind!="set":
+                return redis::wrong()
+            if cmd=="sunion" || i==1:
+                for field in mapKeys(entry.fields):
+                    result[field]=entry.fields[field]
+            else:
+                let remaining:map[string]bytes={}
+                for field in mapKeys(result):
+                    let present=mapHas(entry.fields,field)
+                    if (cmd=="sinter" && present) || (cmd=="sdiff" && !present):
+                        remaining[field]=result[field]
+                result=remaining
+            i+=1
+        let values=[]bytes{}
+        for field in mapKeys(result):
+            push(values,bytesFromHex(field))
+        return redis::arrayReply(values)
+    if cmd=="ping":
+        if len(args)==1:
+            return "+PONG\r\n".encode()
+        if len(args)==2:
+            return redis::bulk(args[1])
+        return redis::arity(cmd)
+    if cmd=="echo":
+        if len(args)!=2:
+            return redis::arity(cmd)
+        return redis::bulk(args[1])
+    if cmd=="select":
+        if len(args)!=2:
+            return redis::arity(cmd)
+        if args[1].hex()!="30":
+            return "-ERR DB index is out of range\r\n".encode()
+        return "+OK\r\n".encode()
+    if cmd=="flushdb" || cmd=="flushall":
+        if len(args)!=1:
+            return redis::arity(cmd)
+        db.entries={}
+        return "+OK\r\n".encode()
+    if cmd=="del" || cmd=="exists":
+        if len(args)<2:
+            return redis::arity(cmd)
+        var n=0
+        var i=1
+        while i<len(args):
+            let key=args[i].hex()
+            if cmd=="del":
+                if redis::erase(db,key):
+                    n+=1
+            elif redis::lookup(db,key).live:
+                n+=1
+            i+=1
+        return redis::number(n)
+    if cmd=="mget":
+        if len(args)<2:
+            return redis::arity(cmd)
+        let out=bytearray()
+        out.extend(("*"+toString(len(args)-1)+"\r\n").encode())
+        var i=1
+        while i<len(args):
+            let entry=redis::lookup(db,args[i].hex())
+            if entry.live && entry.kind=="string":
+                out.extend(redis::bulk(entry.value))
+            else:
+                out.extend("$-1\r\n".encode())
+            i+=1
+        return out.freeze()
+    if cmd=="mset":
+        if len(args)<3 || len(args)%2!=1:
+            return redis::arity(cmd)
+        var i=1
+        while i<len(args):
+            let entry=redis::fresh("string")
+            entry.value=args[i+1]
+            db.entries[args[i].hex()]=entry
+            i+=2
+        return "+OK\r\n".encode()
+    if cmd=="msetnx":
+        if len(args)<3 || len(args)%2!=1:
+            return redis::arity(cmd)
+        var i=1
+        while i<len(args):
+            if redis::lookup(db,args[i].hex()).live:
+                return redis::number(0)
+            i+=2
+        let write=[]bytes{}
+        push(write,"MSET".encode())
+        i=1
+        while i<len(args):
+            push(write,args[i])
+            i+=1
+        redis::execute(db,write)
+        return redis::number(1)
+    if cmd=="setnx" || cmd=="setex" || cmd=="psetex":
+        if (cmd=="setnx" && len(args)!=3) || (cmd!="setnx" && len(args)!=4):
+            return redis::arity(cmd)
+        if cmd=="setnx":
+            let reply=redis::execute(db,["SET".encode(),args[1],args[2],"NX".encode()])
+            if reply=="$-1\r\n".encode():
+                return redis::number(0)
+            return redis::number(1)
+        var unit="EX"
+        if cmd=="psetex":
+            unit="PX"
+        return redis::execute(db,["SET".encode(),args[1],args[3],unit.encode(),args[2]])
+    if cmd=="strlen" || cmd=="getdel" || cmd=="getset" || cmd=="append":
+        if ((cmd=="strlen" || cmd=="getdel") && len(args)!=2) || ((cmd=="getset" || cmd=="append") && len(args)!=3):
+            return redis::arity(cmd)
+        let key=args[1].hex()
+        var entry=redis::lookup(db,key)
+        if entry.live && entry.kind!="string":
+            return redis::wrong()
+        if cmd=="strlen":
+            if entry.live:
+                return redis::number(len(entry.value))
+            return redis::number(0)
+        if cmd=="getdel" || cmd=="getset":
+            var reply="$-1\r\n".encode()
+            if entry.live:
+                reply=redis::bulk(entry.value)
+            if cmd=="getdel":
+                redis::erase(db,key)
+            else:
+                let replacement=redis::fresh("string")
+                replacement.value=args[2]
+                db.entries[key]=replacement
+            return reply
+        if !entry.live:
+            entry=redis::fresh("string")
+        if len(args[2])>8388608-len(entry.value):
+            return "-ERR string exceeds preview size limit\r\n".encode()
+        entry.value=entry.value.concat(args[2])
+        db.entries[key]=entry
+        return redis::number(len(entry.value))
+    if cmd=="get" || cmd=="type" || cmd=="ttl" || cmd=="pttl" || cmd=="persist" || cmd=="expiretime" || cmd=="pexpiretime":
+        if len(args)!=2:
+            return redis::arity(cmd)
+        let key=args[1].hex()
+        let entry=redis::lookup(db,key)
+        if cmd=="type":
+            if !entry.live:
+                return "+none\r\n".encode()
+            return ("+"+entry.kind+"\r\n").encode()
+        if cmd=="get":
+            if !entry.live:
+                return "$-1\r\n".encode()
+            if entry.kind!="string":
+                return redis::wrong()
+            return redis::bulk(entry.value)
+        if !entry.live:
+            if cmd=="persist":
+                return redis::number(0)
+            return redis::number(-2)
+        if cmd=="persist":
+            if entry.expires==0:
+                return redis::number(0)
+            entry.expires=0
+            db.entries[key]=entry
+            return redis::number(1)
+        if entry.expires==0:
+            return redis::number(-1)
+        if cmd=="expiretime":
+            return redis::number(entry.expires/1000)
+        if cmd=="pexpiretime":
+            return redis::number(entry.expires)
+        let remaining=entry.expires-unixMillis()
+        if remaining<=0:
+            redis::erase(db,key)
+            return redis::number(-2)
+        if cmd=="ttl":
+            return redis::number((remaining+500)/1000)
+        return redis::number(remaining)
+    if cmd=="expire" || cmd=="pexpire" || cmd=="expireat" || cmd=="pexpireat":
+        if len(args)!=3 && len(args)!=4:
+            return redis::arity(cmd)
+        let duration=redis::integer(args[2])
+        if duration[0]==0:
+            return "-ERR value is not an integer or out of range\r\n".encode()
+        let key=args[1].hex()
+        let entry=redis::lookup(db,key)
+        if !entry.live:
+            return redis::number(0)
+        var ms=duration[1]
+        if cmd=="expire" || cmd=="expireat":
+            if ms>(redis::maxInteger()/1000):
+                return "-ERR invalid expire time\r\n".encode()
+            if ms<0:
+                ms=0
+            ms*=1000
+        let now=unixMillis()
+        if cmd=="expire" || cmd=="pexpire":
+            if ms>redis::maxInteger()-now:
+                return "-ERR invalid expire time\r\n".encode()
+            if ms>0:
+                ms+=now
+        if len(args)==4:
+            let option=redis::commandName(args[3])
+            if option!="nx" && option!="xx" && option!="gt" && option!="lt":
+                return "-ERR syntax error\r\n".encode()
+            if (option=="nx" && entry.expires!=0) || (option=="xx" && entry.expires==0):
+                return redis::number(0)
+            if option=="gt" && (entry.expires==0 || ms<=entry.expires):
+                return redis::number(0)
+            if option=="lt" && entry.expires!=0 && ms>=entry.expires:
+                return redis::number(0)
+        if ms<=now:
+            redis::erase(db,key)
+            return redis::number(1)
+        entry.expires=ms
+        db.entries[key]=entry
+        return redis::number(1)
+    if cmd=="set":
+        if len(args)<3:
+            return redis::arity(cmd)
+        var mode=""
+        var ttl=0
+        var absolute=0
+        var keep=false
+        var i=3
+        while i<len(args):
+            let option=redis::commandName(args[i])
+            if (option=="nx" || option=="xx") && mode=="":
+                mode=option
+                i+=1
+            elif option=="keepttl" && ttl==0 && absolute==0 && !keep:
+                keep=true
+                i+=1
+            elif (option=="ex" || option=="px" || option=="exat" || option=="pxat") && ttl==0 && absolute==0 && !keep && i+1<len(args):
+                let value=redis::integer(args[i+1])
+                if value[0]==0 || value[1]<=0 || ((option=="ex" || option=="exat") && value[1]>(redis::maxInteger()/1000)):
+                    return "-ERR invalid expire time in 'set' command\r\n".encode()
+                ttl=value[1]
+                if option=="ex" || option=="exat":
+                    ttl*=1000
+                if option=="exat" || option=="pxat":
+                    absolute=ttl
+                    ttl=0
+                i+=2
+            else:
+                return "-ERR syntax error\r\n".encode()
+        let key=args[1].hex()
+        let previous=redis::lookup(db,key)
+        if (mode=="nx" && previous.live) || (mode=="xx" && !previous.live):
+            return "$-1\r\n".encode()
+        let entry=redis::fresh("string")
+        entry.value=args[2]
+        entry.expires=absolute
+        if keep && previous.live:
+            entry.expires=previous.expires
+        if ttl>0:
+            let now=unixMillis()
+            if ttl>redis::maxInteger()-now:
+                return "-ERR invalid expire time in 'set' command\r\n".encode()
+            entry.expires=now+ttl
+        db.entries[key]=entry
+        return "+OK\r\n".encode()
+    if cmd=="incr" || cmd=="decr" || cmd=="incrby" || cmd=="decrby":
+        if ((cmd=="incr" || cmd=="decr") && len(args)!=2) || ((cmd=="incrby" || cmd=="decrby") && len(args)!=3):
+            return redis::arity(cmd)
+        var delta=1
+        if len(args)==3:
+            let parsed=redis::integer(args[2])
+            if parsed[0]==0:
+                return "-ERR value is not an integer or out of range\r\n".encode()
+            delta=parsed[1]
+        if cmd=="decr" || cmd=="decrby":
+            if delta==(-redis::maxInteger()-1):
+                return "-ERR decrement would overflow\r\n".encode()
+            delta=0-delta
+        let key=args[1].hex()
+        var entry=redis::lookup(db,key)
+        var current=0
+        if entry.live:
+            if entry.kind!="string":
+                return redis::wrong()
+            let parsed=redis::integer(entry.value)
+            if parsed[0]==0:
+                return "-ERR value is not an integer or out of range\r\n".encode()
+            current=parsed[1]
+        else:
+            entry=redis::fresh("string")
+        if (delta>0 && current>redis::maxInteger()-delta) || (delta<0 && current<(-redis::maxInteger()-1)-delta):
+            return "-ERR increment or decrement would overflow\r\n".encode()
+        current+=delta
+        entry.value=toString(current).encode()
+        db.entries[key]=entry
+        return redis::number(current)
+    if cmd=="hset" || cmd=="hget" || cmd=="hdel" || cmd=="hgetall" || cmd=="hkeys" || cmd=="hvals" || cmd=="hexists" || cmd=="hlen" || cmd=="lpush" || cmd=="rpush" || cmd=="lpop" || cmd=="rpop" || cmd=="lrange" || cmd=="lindex" || cmd=="llen" || cmd=="sadd" || cmd=="srem" || cmd=="smembers" || cmd=="sismember" || cmd=="scard":
+        return redis::collection(db,cmd,args)
+    return "-ERR unknown command\r\n".encode()
+
+# Track changes for WATCH. Failed conditional writes leave versions unchanged.
+fn execute(db:redis::Database,args:[]bytes)->bytes:
+    if len(args)>0:
+        let op=redis::commandName(args[0])
+        if (op=="flushdb" || op=="flushall") && len(args)==1:
+            for key in mapKeys(db.entries):
+                redis::touch(db,key)
+    let reply=redis::executeCore(db,args)
+    if len(args)<2 || len(reply)==0 || reply[0]==45:
+        return reply
+    let cmd=redis::commandName(args[0])
+    if cmd=="set" || cmd=="setnx" || cmd=="setex" || cmd=="psetex" || cmd=="getset" || cmd=="append" || cmd=="incr" || cmd=="decr" || cmd=="incrby" || cmd=="decrby" || cmd=="hset" || cmd=="lpush" || cmd=="rpush" || cmd=="hincrby" || cmd=="hsetnx" || cmd=="lpushx" || cmd=="rpushx":
+        if cmd=="hsetnx" && reply==":0\r\n".encode():
+            return reply
+        if (cmd=="set" && reply=="$-1\r\n".encode()) || (cmd=="setnx" && reply==":0\r\n".encode()):
+            return reply
+        redis::touch(db,args[1].hex())
+    elif cmd=="expire" || cmd=="pexpire" || cmd=="expireat" || cmd=="pexpireat" || cmd=="persist" || cmd=="hdel" || cmd=="sadd" || cmd=="srem" || cmd=="lpop" || cmd=="rpop" || cmd=="getdel":
+        if reply!=":0\r\n".encode() && reply!="$-1\r\n".encode():
+            redis::touch(db,args[1].hex())
+    elif cmd=="rename" || cmd=="renamenx":
+        if cmd=="renamenx" && reply==":0\r\n".encode():
+            return reply
+        redis::touch(db,args[1].hex())
+        redis::touch(db,args[2].hex())
+    elif cmd=="del" || cmd=="unlink" || cmd=="mset" || cmd=="msetnx":
+        if cmd=="msetnx" && reply==":0\r\n".encode():
+            return reply
+        var i=1
+        while i<len(args):
+            redis::touch(db,args[i].hex())
+            if cmd=="del" || cmd=="unlink":
+                i+=1
+            else:
+                i+=2
+    elif cmd=="flushdb" || cmd=="flushall":
+        return reply
+    return reply
+
+private fn withoutField(fields:map[string]bytes,key:string)->map[string]bytes:
+    let result:map[string]bytes={}
+    for k in mapKeys(fields):
+        if k!=key:
+            result[k]=fields[k]
+    return result
+
+private fn collection(db:redis::Database,cmd:string,args:[]bytes)->bytes:
+    var kind="hash"
+    if cmd=="lpush" || cmd=="rpush" || cmd=="lpop" || cmd=="rpop" || cmd=="lrange" || cmd=="lindex" || cmd=="llen":
+        kind="list"
+    if cmd=="sadd" || cmd=="srem" || cmd=="smembers" || cmd=="sismember" || cmd=="scard":
+        kind="set"
+    var valid=false
+    if cmd=="hset":
+        valid=len(args)>=4 && len(args)%2==0
+    elif cmd=="hdel" || cmd=="sadd" || cmd=="srem" || cmd=="lpush" || cmd=="rpush":
+        valid=len(args)>=3
+    elif cmd=="hget" || cmd=="hexists" || cmd=="sismember" || cmd=="lindex":
+        valid=len(args)==3
+    elif cmd=="lrange":
+        valid=len(args)==4
+    else:
+        valid=len(args)==2
+    if !valid:
+        return redis::arity(cmd)
+    let key=args[1].hex()
+    var entry=redis::lookup(db,key)
+    if entry.live && entry.kind!=kind:
+        return redis::wrong()
+    if !entry.live:
+        entry=redis::fresh(kind)
+    if cmd=="hget" || cmd=="hexists" || cmd=="sismember":
+        let field=args[2].hex()
+        let exists=mapHas(entry.fields,field)
+        if cmd!="hget":
+            if exists:
+                return redis::number(1)
+            return redis::number(0)
+        if !exists:
+            return "$-1\r\n".encode()
+        return redis::bulk(entry.fields[field])
+    if cmd=="hlen" || cmd=="scard":
+        return redis::number(len(entry.fields))
+    if cmd=="hgetall":
+        let values=[]bytes{}
+        for k in mapKeys(entry.fields):
+            push(values,bytesFromHex(k))
+            push(values,entry.fields[k])
+        return redis::arrayReply(values)
+    if cmd=="hkeys" || cmd=="hvals":
+        let values=[]bytes{}
+        for k in mapKeys(entry.fields):
+            if cmd=="hkeys":
+                push(values,bytesFromHex(k))
+            else:
+                push(values,entry.fields[k])
+        return redis::arrayReply(values)
+    if cmd=="smembers":
+        let values=[]bytes{}
+        for k in mapKeys(entry.fields):
+            push(values,bytesFromHex(k))
+        return redis::arrayReply(values)
+    if cmd=="hset" || cmd=="sadd":
+        var n=0
+        var i=2
+        while i<len(args):
+            let field=args[i].hex()
+            if !mapHas(entry.fields,field):
+                n+=1
+            if cmd=="hset":
+                entry.fields[field]=args[i+1]
+                i+=2
+            else:
+                entry.fields[field]=args[i]
+                i+=1
+        db.entries[key]=entry
+        return redis::number(n)
+    if cmd=="hdel" || cmd=="srem":
+        var n=0
+        var i=2
+        while i<len(args):
+            let field=args[i].hex()
+            if mapHas(entry.fields,field):
+                entry.fields=redis::withoutField(entry.fields,field)
+                n+=1
+            i+=1
+        if len(entry.fields)==0:
+            redis::forget(db,key)
+        else:
+            db.entries[key]=entry
+        return redis::number(n)
+    if cmd=="llen":
+        return redis::number(len(entry.items))
+    if cmd=="lindex":
+        let parsed=redis::integer(args[2])
+        if parsed[0]==0:
+            return "-ERR value is not an integer or out of range\r\n".encode()
+        var index=parsed[1]
+        if index<0:
+            index+=len(entry.items)
+        if index<0 || index>=len(entry.items):
+            return "$-1\r\n".encode()
+        return redis::bulk(entry.items[index])
+    if cmd=="lpush" || cmd=="rpush":
+        var i=2
+        if cmd=="lpush":
+            let items=[]bytes{}
+            var j=len(args)-1
+            while j>=2:
+                push(items,args[j])
+                j-=1
+            for item in entry.items:
+                push(items,item)
+            entry.items=items
+        else:
+            while i<len(args):
+                push(entry.items,args[i])
+                i+=1
+        db.entries[key]=entry
+        return redis::number(len(entry.items))
+    if cmd=="lpop" || cmd=="rpop":
+        if len(entry.items)==0:
+            return "$-1\r\n".encode()
+        var index=0
+        if cmd=="rpop":
+            index=len(entry.items)-1
+        let result=entry.items[index]
+        let items=[]bytes{}
+        var i=0
+        while i<len(entry.items):
+            if i!=index:
+                push(items,entry.items[i])
+            i+=1
+        entry.items=items
+        if len(items)==0:
+            redis::forget(db,key)
+        else:
+            db.entries[key]=entry
+        return redis::bulk(result)
+    if cmd=="lrange":
+        let first=redis::integer(args[2])
+        let last=redis::integer(args[3])
+        if first[0]==0 || last[0]==0:
+            return "-ERR value is not an integer or out of range\r\n".encode()
+        let size=len(entry.items)
+        var lo=first[1]
+        var hi=last[1]
+        if lo<0:
+            lo+=size
+        if hi<0:
+            hi+=size
+        if lo<0:
+            lo=0
+        if hi>=size:
+            hi=size-1
+        let values=[]bytes{}
+        while lo<=hi && lo<size:
+            push(values,entry.items[lo])
+            lo+=1
+        return redis::arrayReply(values)
+    return "-ERR unknown command\r\n".encode()
+
+struct Client:
+    id: int
+    name: bytes
+    multi: bool
+    failed: bool
+    queued: [][]bytes
+    closed: bool
+    protocol: int
+    watched: map[string]int
+
+fn client(id:int)->redis::Client:
+    return redis::Client{id:id,name:bytesFromHex(""),multi:false,failed:false,queued:[][]bytes{},closed:false,protocol:2,watched:{}}
+
+private fn known(cmd:string)->bool:
+    if cmd=="info":
+        return true
+    if cmd=="hscan" || cmd=="sscan":
+        return true
+    if cmd=="getex":
+        return true
+    if cmd=="expireat" || cmd=="pexpireat" || cmd=="expiretime" || cmd=="pexpiretime":
+        return true
+    if cmd=="keys" || cmd=="scan":
+        return true
+    if cmd=="unlink" || cmd=="rename" || cmd=="renamenx" || cmd=="hmget" || cmd=="hsetnx" || cmd=="hincrby" || cmd=="lpushx" || cmd=="rpushx" || cmd=="sunion" || cmd=="sinter" || cmd=="sdiff":
+        return true
+    if cmd=="msetnx" || cmd=="setnx" || cmd=="setex" || cmd=="psetex" || cmd=="strlen" || cmd=="getdel" || cmd=="getset" || cmd=="append" || cmd=="hkeys" || cmd=="hvals" || cmd=="lindex":
+        return true
+    return cmd=="ping" || cmd=="echo" || cmd=="select" || cmd=="flushdb" || cmd=="flushall" || cmd=="del" || cmd=="exists" || cmd=="mget" || cmd=="mset" || cmd=="get" || cmd=="type" || cmd=="ttl" || cmd=="pttl" || cmd=="persist" || cmd=="expire" || cmd=="pexpire" || cmd=="set" || cmd=="incr" || cmd=="decr" || cmd=="incrby" || cmd=="decrby" || cmd=="hset" || cmd=="hget" || cmd=="hdel" || cmd=="hgetall" || cmd=="hexists" || cmd=="hlen" || cmd=="lpush" || cmd=="rpush" || cmd=="lpop" || cmd=="rpop" || cmd=="lrange" || cmd=="llen" || cmd=="sadd" || cmd=="srem" || cmd=="smembers" || cmd=="sismember" || cmd=="scard"
+
+private fn validArity(cmd:string,n:int)->bool:
+    if cmd=="info":
+        return n==1 || n==2
+    if cmd=="hscan" || cmd=="sscan":
+        return n>=3
+    if cmd=="getex":
+        return n>=2 && n<=4
+    if cmd=="expireat" || cmd=="pexpireat" || cmd=="expire" || cmd=="pexpire":
+        return n==3 || n==4
+    if cmd=="expiretime" || cmd=="pexpiretime":
+        return n==2
+    if cmd=="keys":
+        return n==2
+    if cmd=="scan":
+        return n>=2
+    if cmd=="rename" || cmd=="renamenx":
+        return n==3
+    if cmd=="hsetnx" || cmd=="hincrby":
+        return n==4
+    if cmd=="hmget" || cmd=="lpushx" || cmd=="rpushx":
+        return n>=3
+    if cmd=="unlink" || cmd=="sunion" || cmd=="sinter" || cmd=="sdiff":
+        return n>=2
+    if cmd=="ping":
+        return n==1 || n==2
+    if cmd=="flushdb" || cmd=="flushall":
+        return n==1
+    if cmd=="select" || cmd=="echo" || cmd=="get" || cmd=="type" || cmd=="ttl" || cmd=="pttl" || cmd=="persist" || cmd=="incr" || cmd=="decr" || cmd=="hgetall" || cmd=="hkeys" || cmd=="hvals" || cmd=="hlen" || cmd=="llen" || cmd=="smembers" || cmd=="scard" || cmd=="strlen" || cmd=="getdel":
+        return n==2
+    if cmd=="expire" || cmd=="pexpire" || cmd=="incrby" || cmd=="decrby" || cmd=="setnx" || cmd=="getset" || cmd=="append" || cmd=="hget" || cmd=="hexists" || cmd=="sismember" || cmd=="lindex":
+        return n==3
+    if cmd=="setex" || cmd=="psetex" || cmd=="lrange":
+        return n==4
+    if cmd=="mset" || cmd=="msetnx":
+        return n>=3 && n%2==1
+    if cmd=="hset":
+        return n>=4 && n%2==0
+    if cmd=="set":
+        return n>=3
+    if cmd=="lpop" || cmd=="rpop":
+        return n==2
+    return n>=2 && (cmd=="del" || cmd=="exists" || cmd=="mget") || n>=3 && (cmd=="hdel" || cmd=="lpush" || cmd=="rpush" || cmd=="sadd" || cmd=="srem")
+
+# Convert nulls inside nested RESP2 replies as well as top-level replies.
+private fn resp3Part(reply:bytes,start:int,depth:int)->[]bytes:
+    if depth>16 || start>=len(reply):
+        throw "Invalid internal Redis reply"
+    var end=start
+    while end+1<len(reply) && !(reply[end]==13 && reply[end+1]==10):
+        end+=1
+    if end+1>=len(reply):
+        throw "Invalid internal Redis reply line"
+    let next=end+2
+    let tag=reply[start]
+    if tag!=36 && tag!=42:
+        return [bytesSlice(reply,start,next-start),toString(next).encode()]
+    let count=parseInt(bytesSlice(reply,start+1,end-start-1).decode())
+    if count<0:
+        return ["_\r\n".encode(),toString(next).encode()]
+    if tag==36:
+        if count>len(reply)-next-2:
+            throw "Invalid internal Redis bulk reply"
+        return [bytesSlice(reply,start,next+count+2-start),toString(next+count+2).encode()]
+    let out=bytearray()
+    out.extend(bytesSlice(reply,start,next-start))
+    var pos=next
+    var i=0
+    while i<count:
+        let child=redis::resp3Part(reply,pos,depth+1)
+        out.extend(child[0])
+        pos=parseInt(child[1].decode())
+        i+=1
+    return [out.freeze(),toString(pos).encode()]
+
+# Convert selected RESP2 replies to their RESP3 types.
+private fn formatReply(protocol:int,cmd:string,reply:bytes)->bytes:
+    if protocol!=3 || len(reply)==0:
+        return reply
+    if cmd=="info" && reply[0]==36:
+        var end=1
+        while end+1<len(reply) && reply[end]!=13:
+            end+=1
+        if end+2>len(reply)-2:
+            throw "Invalid internal INFO reply"
+        let body=bytesSlice(reply,end+2,len(reply)-end-4)
+        return ("="+toString(len(body)+4)+"\r\ntxt:").encode().concat(body).concat("\r\n".encode())
+    let converted=redis::resp3Part(reply,0,0)
+    let data=converted[0]
+    if data[0]==42 && (cmd=="hgetall" || cmd=="smembers" || cmd=="sunion" || cmd=="sinter" || cmd=="sdiff"):
+        var end=1
+        while end<len(data) && data[end]!=13:
+            end+=1
+        if end>=len(data)-1:
+            return data
+        let count=parseInt(bytesSlice(data,1,end-1).decode())
+        if cmd=="hgetall":
+            return ("%"+toString(count/2)+"\r\n").encode().concat(bytesSlice(data,end+2,len(data)-end-2))
+        return "~".encode().concat(bytesSlice(data,1,len(data)-1))
+    return data
+
+# Transactions execute consecutively on the single owner of the database.
+fn dispatch(db:redis::Database,client:redis::Client,args:[]bytes)->bytes:
+    if len(args)==0:
+        return "-ERR empty command\r\n".encode()
+    let cmd=redis::commandName(args[0])
+    if cmd=="watch":
+        if client.multi:
+            return "-ERR WATCH inside MULTI is not allowed\r\n".encode()
+        if len(args)<2:
+            return redis::arity(cmd)
+        var i=1
+        while i<len(args):
+            let key=args[i].hex()
+            client.watched[key]=redis::version(db,key)
+            i+=1
+        return "+OK\r\n".encode()
+    if cmd=="unwatch" && !client.multi:
+        if len(args)!=1:
+            return redis::arity(cmd)
+        client.watched={}
+        return "+OK\r\n".encode()
+    if cmd=="quit":
+        if len(args)!=1:
+            return redis::arity(cmd)
+        client.closed=true
+        return "+OK\r\n".encode()
+    if cmd=="multi":
+        if len(args)!=1:
+            return redis::arity(cmd)
+        if client.multi:
+            return "-ERR MULTI calls can not be nested\r\n".encode()
+        client.multi=true
+        client.failed=false
+        client.queued=[][]bytes{}
+        return "+OK\r\n".encode()
+    if cmd=="discard" || cmd=="exec":
+        if len(args)!=1:
+            return redis::arity(cmd)
+        if !client.multi:
+            return ("-ERR "+cmd+" without MULTI\r\n").encode()
+        client.multi=false
+        let queued=client.queued
+        client.queued=[][]bytes{}
+        if cmd=="discard":
+            client.failed=false
+            client.watched={}
+            return "+OK\r\n".encode()
+        if client.failed:
+            client.failed=false
+            client.watched={}
+            return "-EXECABORT Transaction discarded because of previous errors.\r\n".encode()
+        var changed=false
+        for key in mapKeys(client.watched):
+            if redis::version(db,key)!=client.watched[key]:
+                changed=true
+        client.watched={}
+        if changed:
+            if client.protocol==3:
+                return "_\r\n".encode()
+            return "*-1\r\n".encode()
+        let reply=bytearray()
+        reply.extend(("*"+toString(len(queued))+"\r\n").encode())
+        for command in queued:
+            reply.extend(redis::formatReply(client.protocol,redis::commandName(command[0]),redis::execute(db,command)))
+        return reply.freeze()
+    if cmd=="client" && !client.multi:
+        if len(args)<2:
+            return redis::arity(cmd)
+        let sub=redis::commandName(args[1])
+        if sub=="setinfo" && len(args)==4:
+            let field=redis::commandName(args[2])
+            if field=="lib-name" || field=="lib-ver":
+                return "+OK\r\n".encode()
+        if sub=="setname" && len(args)==3:
+            for c in args[2]:
+                if c<33 || c>126:
+                    return "-ERR Client names cannot contain spaces, newlines or special characters.\r\n".encode()
+            client.name=args[2]
+            return "+OK\r\n".encode()
+        if sub=="getname" && len(args)==2:
+            if len(client.name)==0:
+                if client.protocol==3:
+                    return "_\r\n".encode()
+                return "$-1\r\n".encode()
+            return redis::bulk(client.name)
+        if sub=="id" && len(args)==2:
+            return redis::number(client.id)
+        return "-ERR unknown subcommand or wrong number of arguments for 'client' command\r\n".encode()
+    if cmd=="hello" && !client.multi:
+        if len(args)>2 || (len(args)==2 && args[1].hex()!="32" && args[1].hex()!="33"):
+            return "-NOPROTO unsupported protocol version\r\n".encode()
+        if len(args)==2:
+            client.protocol=2
+            if args[1].hex()=="33":
+                client.protocol=3
+        let out=bytearray()
+        if client.protocol==3:
+            out.extend("%7\r\n".encode())
+        else:
+            out.extend("*14\r\n".encode())
+        for field in ["server","tjredis","version","0.1.0","proto"]:
+            out.extend(redis::bulk(field.encode()))
+        out.extend((":"+toString(client.protocol)+"\r\n").encode())
+        out.extend(redis::bulk("id".encode()))
+        out.extend(redis::number(client.id))
+        out.extend(redis::bulk("mode".encode()))
+        out.extend(redis::bulk("standalone".encode()))
+        out.extend(redis::bulk("role".encode()))
+        out.extend(redis::bulk("master".encode()))
+        out.extend(redis::bulk("modules".encode()))
+        out.extend("*0\r\n".encode())
+        return out.freeze()
+    if client.multi:
+        if !redis::known(cmd):
+            client.failed=true
+            return "-ERR unknown command\r\n".encode()
+        if !redis::validArity(cmd,len(args)):
+            client.failed=true
+            return redis::arity(cmd)
+        if len(client.queued)>=1024:
+            client.failed=true
+            return "-ERR transaction queue limit exceeded\r\n".encode()
+        push(client.queued,args)
+        return "+QUEUED\r\n".encode()
+    return redis::formatReply(client.protocol,cmd,redis::execute(db,args))
+
+private fn request(args:[]bytes)->bytes:
+    if len(args)>1024:
+        throw "Redis AOF preview command exceeds 1024 arguments"
+    let out=bytearray()
+    out.extend(("*"+toString(len(args))+"\r\n").encode())
+    for arg in args:
+        out.extend(redis::bulk(arg))
+    return out.freeze()
+
+# Write a Redis-readable RESP AOF rewrite with absolute expiration times.
+# The private file helper limits the output to 1 MiB.
+fn saveAof(db:redis::Database,path:string):
+    let out=bytearray()
+    for key in mapKeys(db.entries):
+        let entry=redis::lookup(db,key)
+        if !entry.live:
+            continue
+        let args=[]bytes{}
+        if entry.kind=="string":
+            push(args,"SET".encode())
+            push(args,bytesFromHex(key))
+            push(args,entry.value)
+        elif entry.kind=="list":
+            push(args,"RPUSH".encode())
+            push(args,bytesFromHex(key))
+            for value in entry.items:
+                push(args,value)
+        elif entry.kind=="hash" || entry.kind=="set":
+            if entry.kind=="hash":
+                push(args,"HSET".encode())
+            else:
+                push(args,"SADD".encode())
+            push(args,bytesFromHex(key))
+            for field in mapKeys(entry.fields):
+                push(args,bytesFromHex(field))
+                if entry.kind=="hash":
+                    push(args,entry.fields[field])
+        else:
+            throw "Unsupported Redis value for AOF"
+        let encoded=redis::request(args)
+        if len(encoded)>1048576-len(out):
+            throw "Redis AOF preview exceeds 1 MiB"
+        out.extend(encoded)
+        if entry.expires!=0:
+            let expiry=redis::request(["PEXPIREAT".encode(),bytesFromHex(key),toString(entry.expires).encode()])
+            if len(expiry)>1048576-len(out):
+                throw "Redis AOF preview exceeds 1 MiB"
+            out.extend(expiry)
+    privateFileReplace(path,out.freeze())
+
+# Load a bounded RESP AOF containing the commands produced by saveAof.
+# A new database is returned only after the entire input is validated.
+fn loadAof(path:string)->redis::Database:
+    let data=privateFileRead(path)
+    let db=redis::new()
+    var pos=0
+    while pos<len(data):
+        let frame=redis::parse(bytesSlice(data,pos,len(data)-pos))
+        if frame.status!=1 || len(frame.args)<1:
+            throw "Invalid Redis AOF frame"
+        let cmd=redis::commandName(frame.args[0])
+        if cmd!="set" && cmd!="hset" && cmd!="rpush" && cmd!="sadd" && cmd!="pexpireat":
+            throw "Unsupported Redis AOF command"
+        let reply=redis::execute(db,frame.args)
+        if len(reply)==0 || reply[0]==45:
+            throw "Invalid Redis AOF command"
+        pos+=frame.consumed
+    return db

@@ -1,0 +1,178 @@
+import "bencode"
+
+# Binary metadata and closed, typed parser outcomes. No dynamic metadata map is
+# retained by a successful torrent. The v1 transport receives hex only at its
+# wire/HTTP ABI boundaries.
+struct TorrentFile:
+    path: string
+    length: int
+    offset: int
+
+struct Torrent:
+    name: string
+    pieceLength: int
+    pieces: bytes
+    pieceCount: int
+    length: int
+    files: []TorrentFile
+    infoHash: bytes
+    announce: string
+    announceList: bytes
+    webSeeds: bytes
+    multiFile: bool
+    metaVersion: int
+    isPrivate: bool
+
+enum TorrentError:
+    InvalidBencode
+    MissingField(name: string)
+    InvalidField(name: string)
+    UnsafePath(path: string)
+    LengthOverflow
+    BadPieceCount(expected: int, actual: int)
+    Unsupported(message: string)
+    FileMissing(path: string)
+
+fn torrentDescribeError(error: TorrentError) -> string:
+    match error:
+        TorrentError.InvalidBencode:
+            return "invalid bencode or integer outside signed 64-bit range"
+        MissingField(name):
+            return "missing field " + name
+        InvalidField(name):
+            return "invalid field " + name
+        UnsafePath(path):
+            return "unsafe path " + path
+        LengthOverflow:
+            return "total file length exceeds signed 64-bit range"
+        BadPieceCount(expected, actual):
+            return f"expected {expected} pieces, got {actual}"
+        Unsupported(message):
+            return message
+        FileMissing(path):
+            return "file missing or empty: " + path
+
+fn torrentSafeComponent(part: string) -> bool:
+    return part != "" && part != "." && part != ".." && part.find("\0") < 0 && part.find("/") < 0 && part.find("\\") < 0
+
+fn torrentDecodePathBytes(encoded: bytes) -> string:
+    if len(encoded) < 2 || beByte(encoded, 0) != 108:
+        return ""
+    var cursor = 1
+    let parts = []string{}
+    while cursor < len(encoded) && beByte(encoded, cursor) != 101:
+        let end = beSkipBytes(encoded, cursor, 1)
+        if end <= cursor:
+            return ""
+        let part = beStringBytes(encoded.slice(cursor, end - cursor)).decode()
+        if !torrentSafeComponent(part):
+            return ""
+        push(parts, part)
+        cursor = end
+    return joinStrings(parts, "/")
+
+# A syntactically valid bencode string is not a valid integer field.
+# Absence and a wrong type are distinguished; a valid zero remains zero.
+fn torrentInteger(data: bytes, key: string) -> int:
+    let encoded = bencodeGetEncoded(data, key)
+    if len(encoded) == 0:
+        throw TorrentError.MissingField(key)
+    if beByte(encoded, 0) != 105:
+        throw TorrentError.InvalidField(key)
+    return beIntegerBytes(encoded)
+
+fn torrentOptionalInteger(data: bytes, key: string, fallback: int) -> int:
+    if len(bencodeGetEncoded(data, key)) == 0:
+        return fallback
+    return torrentInteger(data, key)
+
+fn torrentMultiFileBytes(filesEncoded: bytes) -> []TorrentFile:
+    let files = []TorrentFile{}
+    if len(filesEncoded) < 2 || beByte(filesEncoded, 0) != 108:
+        throw TorrentError.InvalidField("files")
+    var cursor = 1
+    var offset = 0
+    while cursor < len(filesEncoded) && beByte(filesEncoded, cursor) != 101:
+        let end = beSkipBytes(filesEncoded, cursor, 1)
+        if end <= cursor || beByte(filesEncoded, cursor) != 100:
+            throw TorrentError.InvalidField("files")
+        let entry = filesEncoded.slice(cursor, end - cursor)
+        let length = torrentInteger(entry, "length")
+        let path = torrentDecodePathBytes(bencodeGetEncoded(entry, "path"))
+        if length < 0:
+            throw TorrentError.InvalidField("file length")
+        if path == "":
+            throw TorrentError.UnsafePath(path)
+        if length > 9223372036854775807 - offset:
+            throw TorrentError.LengthOverflow
+        push(files, TorrentFile{path: path, length: length, offset: offset})
+        offset += length
+        cursor = end
+    if len(files) == 0:
+        throw TorrentError.InvalidField("files")
+    return files
+
+fn torrentParse(fileData: bytes) -> Torrent:
+    if !bencodeValidBytes(fileData):
+        throw TorrentError.InvalidBencode
+    if beByte(fileData, 0) != 100:
+        throw TorrentError.InvalidField("root dictionary")
+    let info = bencodeGetEncoded(fileData, "info")
+    if len(info) == 0:
+        throw TorrentError.MissingField("info")
+    if beByte(info, 0) != 100:
+        throw TorrentError.InvalidField("info")
+    let name = bencodeGetText(info, "name")
+    if !torrentSafeComponent(name):
+        throw TorrentError.UnsafePath(name)
+    let metaVersion = torrentOptionalInteger(info, "meta version", 0)
+    let pieceLength = torrentInteger(info, "piece length")
+    let pieces = bencodeGetBytes(info, "pieces")
+    if metaVersion == 2 && len(pieces) == 0:
+        throw TorrentError.Unsupported("pure BitTorrent v2 file-tree torrents are not yet supported; hybrid torrents must include v1 compatibility pieces")
+    if pieceLength <= 0 || pieceLength > 67108864 || len(pieces) == 0 || len(pieces) % 20 != 0:
+        throw TorrentError.InvalidField("piece length or pieces")
+    let singleLength = bencodeGetEncoded(info, "length")
+    let filesEncoded = bencodeGetEncoded(info, "files")
+    if len(singleLength) == 0 && len(filesEncoded) == 0:
+        throw TorrentError.MissingField("length or files")
+    if len(singleLength) != 0 && len(filesEncoded) != 0:
+        throw TorrentError.InvalidField("length and files are mutually exclusive")
+    let multiFile = len(filesEncoded) != 0
+    var files = []TorrentFile{}
+    var total = 0
+    if multiFile:
+        files = torrentMultiFileBytes(filesEncoded)
+        for file in files:
+            # The parser has checked the cumulative offsets before addition.
+            total += file.length
+    else:
+        total = torrentInteger(info, "length")
+    if total <= 0:
+        throw TorrentError.InvalidField("length")
+    # Overflow-free ceil division for positive sizes.
+    let expected = 1 + (total - 1) / pieceLength
+    let actual = len(pieces) / 20
+    if expected != actual:
+        throw TorrentError.BadPieceCount(expected, actual)
+    return Torrent{name: name, pieceLength: pieceLength, pieces: pieces, pieceCount: actual, length: total, files: files, infoHash: bytes.fromhex(sha1Bytes(info)), announce: bencodeGetText(fileData, "announce"), announceList: bencodeGetEncoded(fileData, "announce-list"), webSeeds: bencodeGetEncoded(fileData, "url-list"), multiFile: multiFile, metaVersion: metaVersion, isPrivate: torrentOptionalInteger(info, "private", 0) == 1}
+
+fn torrentFromBytes(data: bytes) -> Result[Torrent, TorrentError]:
+    try:
+        return Result[Torrent, TorrentError].Ok(torrentParse(data))
+    catch error: TorrentError:
+        return Result[Torrent, TorrentError].Err(error)
+
+fn torrentRead(path: string) -> Result[Torrent, TorrentError]:
+    if path == "" || path.find("\0") >= 0 || !fileExists(path):
+        return Result[Torrent, TorrentError].Err(TorrentError.FileMissing(path))
+    let data = readBytes(path)
+    if len(data) == 0:
+        return Result[Torrent, TorrentError].Err(TorrentError.FileMissing(path))
+    return torrentFromBytes(data)
+
+# Explicit construction helper for applications supplying metadata from another
+# source. The download engine revalidates the complete layout before I/O.
+fn torrentFromLayout(name: string, length: int, pieceLength: int, pieces: bytes, files: []TorrentFile, infoHash: bytes) -> Torrent:
+    let empty = bytes.fromhex("")
+    return Torrent{name: name, length: length, pieceLength: pieceLength, pieces: pieces, pieceCount: len(pieces) / 20, files: files, infoHash: infoHash, announce: "", announceList: empty, webSeeds: empty, multiFile: len(files) > 0, metaVersion: 0, isPrivate: false}

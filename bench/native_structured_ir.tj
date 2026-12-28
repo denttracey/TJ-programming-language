@@ -1,0 +1,20 @@
+# Identical source and iteration count in reference and structured builds.
+fn step(a: int, b: int) -> int:
+    var x: int = a + b
+    x += a
+    x = x * 3
+    return x - b
+
+fn choose(a: int, b: int) -> int:
+    if a < b:
+        return step(a, b)
+    else:
+        return step(b, a)
+
+fn main():
+    var i: int = 0
+    var sum: int = 0
+    while i < 1000000:
+        sum += choose(i % 251, i % 127)
+        i += 1
+    println(sum)

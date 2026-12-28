@@ -1,0 +1,239 @@
+import "bittorrent"
+
+# XOR distance bucket: 0 is nearest; 159 is farthest.
+fn btDhtBucket(localId: string, remoteId: string) -> int:
+    if len(localId) != 40 || len(remoteId) != 40:
+        return -1
+    var i = 0
+    while i < 20:
+        let a = beHexByte(localId, i * 2)
+        let b = beHexByte(remoteId, i * 2)
+        if a == b:
+            i += 1
+            continue
+        var bit = 128
+        var j = 0
+        while bit > 0:
+            if (a / bit) % 2 != (b / bit) % 2:
+                return 159 - i * 8 - j
+            bit = bit / 2
+            j += 1
+        i += 1
+    return -1
+
+# Timestamped records: uint32 UTC seconds, 20-byte node ID, compact endpoint.
+# Keep verified contacts for at most 24 hours. A clock rollback cannot extend TTL.
+fn btDhtRoutingAge(records: string, width: int, now: int) -> string:
+    if width != 6 && width != 18:
+        return ""
+    let stride = 48 + width * 2
+    var out = ""
+    var i = 0
+    while i + stride <= len(records) && len(out) / stride < 256:
+        let stamp = btReadU32(records, i)
+        if stamp > 0 && stamp <= now && now - stamp < 86400:
+            out = out + substr(records, i, stride)
+        i += stride
+    return out
+
+fn btDhtRoutingStrip(records: string, width: int) -> string:
+    let stride = 48 + width * 2
+    var out = ""
+    var i = 0
+    while i + stride <= len(records):
+        out = out + substr(records, i + 8, stride - 8)
+        i += stride
+    return out
+
+fn btDhtRoutingTimedInsert(records: string, localId: string, nodeId: string, contact: string, width: int, now: int) -> string:
+    return btDhtRoutingTimedInsertAt(records, localId, nodeId, contact, width, now, now)
+
+fn btDhtRoutingTimedInsertAt(records: string, localId: string, nodeId: string, contact: string, width: int, stamp: int, now: int) -> string:
+    let live = btDhtRoutingAge(records, width, now)
+    let bucket = btDhtBucket(localId, nodeId)
+    if bucket < 0 || len(contact) != width * 2 || stamp <= 0 || stamp > now || stamp > 4294967295 || now - stamp >= 86400:
+        return live
+    if (width == 6 && btCompactPeerAt(contact, 0) == "") || (width == 18 && btCompactPeer6At(contact, 0) == ""):
+        return live
+    let stride = 48 + width * 2
+    # Never evict a live contact merely because a new node replied.
+    var occupants = 0
+    var existing = false
+    var scan = 0
+    while scan + stride <= len(live):
+        let oldId = substr(live, scan + 8, 40)
+        let oldAddr = substr(live, scan + 48, width * 2)
+        if oldId == nodeId && oldAddr == contact:
+            if btReadU32(live, scan) > stamp:
+                return live
+            existing = true
+        elif oldId == nodeId || oldAddr == contact:
+            return live
+        if btDhtBucket(localId, oldId) == bucket:
+            occupants += 1
+        scan += stride
+    if !existing && (occupants >= 8 || len(live) / stride >= 256):
+        return live
+    var out = btNetU32(stamp) + nodeId + contact
+    var i = 0
+    while i + stride <= len(live) && len(out) / stride < 256:
+        let id = substr(live, i + 8, 40)
+        let addr = substr(live, i + 48, width * 2)
+        if id != nodeId && addr != contact:
+            out = out + substr(live, i, stride)
+        i += stride
+    return out
+
+fn btDhtRoutingTimedLoad(path: string, localId: string, width: int, now: int) -> string:
+    if path == "" || !fileExists(path) || (width != 6 && width != 18):
+        return ""
+    let stride = 24 + width
+    # readFileHexAt is exact-length: find the bounded complete prefix in at
+    # most nine reads instead of opening the file once per contact.
+    var lo = 0
+    var hi = 256
+    while lo < hi:
+        let mid = (lo + hi + 1) / 2
+        if len(readFileHexAt(path, (mid - 1) * stride, stride)) == stride * 2:
+            lo = mid
+        else:
+            hi = mid - 1
+    if lo == 0:
+        return ""
+    let live = btDhtRoutingAge(readFileHexAt(path, 0, lo * stride), width, now)
+    var out = ""
+    var seen: map[string]int = {"": 0}
+    var buckets: map[string]int = {"": 0}
+    var i = 0
+    while i + stride * 2 <= len(live):
+        let record = substr(live, i, stride * 2)
+        let id = substr(record, 8, 40)
+        let addr = substr(record, 48, width * 2)
+        let bucket = btDhtBucket(localId, id)
+        let key = toString(bucket)
+        var valid = bucket >= 0
+        if width == 6:
+            valid = valid && btCompactPeerAt(addr, 0) != ""
+        else:
+            valid = valid && btCompactPeer6At(addr, 0) != ""
+        if valid && !mapHas(seen, "id:" + id) && !mapHas(seen, "addr:" + addr) && mapGet(buckets, key, 0) < 8:
+            out = out + record
+            seen["id:" + id] = 1
+            seen["addr:" + addr] = 1
+            buckets[key] = mapGet(buckets, key, 0) + 1
+        i += stride * 2
+    return out
+
+# Compare full 160-bit XOR distances, without truncating to machine integers.
+fn btDhtCloser(target: string, a: string, b: string) -> bool:
+    if len(target) != 40 || len(a) != 40 || len(b) != 40:
+        return false
+    var i = 0
+    while i < 40:
+        let t = beHexByte(target, i)
+        let av = beHexByte(a, i)
+        let bv = beHexByte(b, i)
+        if av == bv:
+            i += 2
+            continue
+        var bit = 128
+        while bit > 0:
+            if (av / bit) % 2 != (bv / bit) % 2:
+                return (av / bit) % 2 == (t / bit) % 2
+            bit = bit / 2
+        i += 2
+    return false
+
+# Select the closest verified cached contacts for bootstrap, without
+# changing persisted LRU order. The caller bounds the number selected.
+fn btDhtClosestRecords(records: string, target: string, width: int, limit: int) -> string:
+    if (width != 6 && width != 18) || limit <= 0 || len(target) != 40:
+        return ""
+    let stride = 40 + width * 2
+    var out = ""
+    var remaining = records
+    var count = 0
+    while len(remaining) >= stride && count < limit:
+        var best = 0
+        var i = stride
+        while i + stride <= len(remaining):
+            if btDhtCloser(target, substr(remaining, i, 40), substr(remaining, best, 40)):
+                best = i
+            i += stride
+        out = out + substr(remaining, best, stride)
+        remaining = substr(remaining, 0, best) + substr(remaining, best + stride, len(remaining) - best - stride)
+        count += 1
+    return out
+
+# A contact becomes questionable after 15 minutes. Keep it until a probe
+# actually fails twice, or the persisted 24-hour retention cap expires.
+fn btDhtRoutingFind(records: string, nodeId: string, contact: string, width: int) -> string:
+    let stride = 48 + width * 2
+    var i = 0
+    while i + stride <= len(records):
+        if substr(records, i + 8, 40) == nodeId && substr(records, i + 48, width * 2) == contact:
+            return substr(records, i, stride)
+        i += stride
+    return ""
+
+fn btDhtRoutingRemove(records: string, nodeId: string, contact: string, width: int) -> string:
+    let stride = 48 + width * 2
+    var i = 0
+    while i + stride <= len(records):
+        if substr(records, i + 8, 40) == nodeId && substr(records, i + 48, width * 2) == contact:
+            return substr(records, 0, i) + substr(records, i + stride, len(records) - i - stride)
+        i += stride
+    return records
+
+fn btDhtRoutingOldest(records: string, localId: string, bucket: int, width: int, now: int) -> string:
+    let stride = 48 + width * 2
+    var oldest = now
+    var out = ""
+    var i = 0
+    while i + stride <= len(records):
+        let stamp = btReadU32(records, i)
+        if stamp > 0 && stamp <= now - 900 && stamp < oldest && btDhtBucket(localId, substr(records, i + 8, 40)) == bucket:
+            oldest = stamp
+            out = substr(records, i, stride)
+        i += stride
+    return out
+
+# Select an occupied bucket whose most recent successful response is stale.
+fn btDhtRoutingStaleBucket(records: string, localId: string, width: int, now: int) -> int:
+    let stride = 48 + width * 2
+    var newest: map[string]int = {"": 0}
+    var i = 0
+    while i + stride <= len(records):
+        let bucket = btDhtBucket(localId, substr(records, i + 8, 40))
+        let key = toString(bucket)
+        let stamp = btReadU32(records, i)
+        if bucket >= 0 && stamp > mapGet(newest, key, 0):
+            newest[key] = stamp
+        i += stride
+    var oldest = now
+    var result = -1
+    var bucket = 0
+    while bucket < 160:
+        let stamp = mapGet(newest, toString(bucket), 0)
+        if stamp > 0 && stamp <= now - 900 && stamp < oldest:
+            result = bucket
+            oldest = stamp
+        bucket += 1
+    return result
+
+# Random target at exactly the requested XOR distance from the local node.
+fn btDhtRefreshTarget(localId: string, bucket: int, entropy: string) -> string:
+    if len(localId) != 40 || len(entropy) != 40 || bucket < 0 || bucket >= 160:
+        return ""
+    let byteIndex = (159 - bucket) / 8
+    var mask = 1
+    var k = 0
+    while k < bucket % 8:
+        mask = mask * 2
+        k += 1
+    let original = beHexByte(localId, byteIndex * 2)
+    let prefix = (original / (mask * 2)) * mask * 2
+    let flipped = (1 - (original / mask) % 2) * mask
+    let randomLow = beHexByte(entropy, byteIndex * 2) % mask
+    let middle = substr(btNetU32(prefix + flipped + randomLow), 6, 2)
+    return substr(localId, 0, byteIndex * 2) + middle + substr(entropy, byteIndex * 2 + 2, 38 - byteIndex * 2)

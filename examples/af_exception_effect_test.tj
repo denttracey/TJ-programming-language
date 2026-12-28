@@ -1,0 +1,20 @@
+fn even(n:int) -> bool:
+    if n==0:
+        return true
+    return odd(n-1)
+fn odd(n:int) -> bool:
+    if n==0:
+        return false
+    return even(n-1)
+fn leaf(n:int) -> int:
+    return 42/n
+fn wrapper(n:int) -> int:
+    return leaf(n)
+fn main():
+    println(even(20),odd(21),wrapper(2))
+    try:
+        println(wrapper(0))
+    catch e:
+        println("caught")
+    finally:
+        println("cleanup")

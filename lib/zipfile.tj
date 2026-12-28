@@ -1,0 +1,439 @@
+# Single-volume ZIP with stored and DEFLATE members. Central-directory sizes
+# also support streaming writers that put CRC and sizes in a data descriptor.
+namespace zipfile
+
+import "lib/archive"
+import "lib/binary"
+import "lib/deflate"
+import "lib/archive_io"
+
+struct Record:
+    name: bytes
+    flags: int
+    method: int
+    crc: int
+    compressed: int
+    size: int
+    offset: int
+    directory: bool
+    metadata: archive::Metadata
+
+private fn attributes(record: zipfile::Record) -> int:
+    if record.directory:
+        return (16384 + record.metadata.mode) * 65536 + 16
+    return (32768 + record.metadata.mode) * 65536
+
+private fn header(out: bytearray, record: zipfile::Record, central: bool):
+    if central:
+        binary::putLittle(out, 33639248, 4)
+        binary::putLittle(out, 788, 2)
+    else:
+        binary::putLittle(out, 67324752, 4)
+    binary::putLittle(out, 20, 2)
+    binary::putLittle(out, record.flags, 2)
+    binary::putLittle(out, record.method, 2)
+    binary::putLittle(out, record.metadata.dosTime, 2)
+    binary::putLittle(out, record.metadata.dosDate, 2)
+    binary::putLittle(out, record.crc, 4)
+    binary::putLittle(out, record.compressed, 4)
+    binary::putLittle(out, record.size, 4)
+    binary::putLittle(out, len(record.name), 2)
+    binary::putLittle(out, 0, 2)
+    if central:
+        binary::putLittle(out, 0, 2)
+        binary::putLittle(out, 0, 2)
+        binary::putLittle(out, 0, 2)
+        binary::putLittle(out, zipfile::attributes(record), 4)
+        binary::putLittle(out, record.offset, 4)
+    out.extend(record.name)
+
+fn encode(entries: []archive::Entry) -> bytes:
+    if len(entries) > 4096:
+        throw "ZIP entry limit"
+    let records = []zipfile::Record{}
+    let out = bytearray()
+    var total = 0
+    for entry in entries:
+        let name = archive::name(entry.name, entry.directory)
+        var storedName = name
+        if entry.directory:
+            storedName += "/"
+        let size = len(entry.data)
+        if (entry.directory && size != 0) || size > 16777216 - total:
+            throw "invalid ZIP entry size"
+        total += size
+        var encoded = entry.data
+        var method = 0
+        if size > 0:
+            let deflated = deflate::compress(entry.data)
+            if len(deflated) < size:
+                encoded = deflated
+                method = 8
+        let crc = binary::crc32(entry.data, 0, size)
+        let record = zipfile::Record{name: storedName.encode(), flags: 2048, method: method, crc: crc, compressed: len(encoded), size: size, offset: len(out), directory: entry.directory, metadata: archive::normalized(entry.directory)}
+        zipfile::header(out, record, false)
+        out.extend(encoded)
+        push(records, record)
+    let central = len(out)
+    for record in records:
+        zipfile::header(out, record, true)
+    let centralSize = len(out) - central
+    binary::putLittle(out, 101010256, 4)
+    binary::putLittle(out, 0, 4)
+    binary::putLittle(out, len(records), 2)
+    binary::putLittle(out, len(records), 2)
+    binary::putLittle(out, centralSize, 4)
+    binary::putLittle(out, central, 4)
+    binary::putLittle(out, 0, 2)
+    return out.freeze()
+
+private fn findEnd(data: bytes) -> int:
+    var pos = len(data) - 22
+    while pos >= 0 && len(data) - pos <= 65557:
+        if data[pos] == 80 && binary::little(data, pos, 4) == 101010256:
+            if binary::little(data, pos + 20, 2) == len(data) - pos - 22:
+                return pos
+        pos -= 1
+    throw "ZIP end record missing"
+    return 0
+
+private fn decodeName(raw: bytes, flags: int) -> string:
+    if flags / 2048 % 2 == 1:
+        return raw.decode()
+    # CP437 is the historical encoding when the UTF-8 flag is absent.
+    let legacy = bytes.fromhex("00c700fc00e900e200e400e000e500e700ea00eb00e800ef00ee00ec00c400c500c900e600c600f400f600f200fb00f900ff00d600dc00a200a300a520a7019200e100ed00f300fa00f100d100aa00ba00bf231000ac00bd00bc00a100ab00bb259125922593250225242561256225562555256325512557255d255c255b251025142534252c251c2500253c255e255f255a25542569256625602550256c25672568256425652559255825522553256b256a2518250c25882584258c2590258003b100df039303c003a303c300b503c403a6039803a903b4221e03c603b52229226100b1226522642320232100f7224800b0221900b7221a207f00b225a000a0")
+    let out = bytearray()
+    for octet in raw:
+        if octet < 128:
+            out.append(octet)
+        else:
+            let scalar = binary::big(legacy, (octet - 128) * 2, 2)
+            if scalar < 2048:
+                out.append(192 + scalar / 64)
+            else:
+                out.append(224 + scalar / 4096)
+                out.append(128 + scalar / 64 % 64)
+            out.append(128 + scalar % 64)
+    return out.freeze().decode()
+
+private fn member(data: bytes, record: zipfile::Record, central: int) -> archive::Entry:
+    let local = record.offset
+    if local > central - 30 || binary::little(data, local, 4) != 67324752:
+        throw "invalid ZIP local header"
+    if record.flags != binary::little(data, local + 6, 2) || record.method != binary::little(data, local + 8, 2):
+        throw "ZIP local header disagrees with directory"
+    let nameSize = binary::little(data, local + 26, 2)
+    let payload = local + 30 + nameSize + binary::little(data, local + 28, 2)
+    if payload > central || record.compressed > central - payload || data.slice(local + 30, nameSize) != record.name:
+        throw "invalid ZIP member bounds or name"
+    if record.flags / 8 % 2 == 0:
+        if binary::little(data, local + 14, 4) != record.crc || binary::little(data, local + 18, 4) != record.compressed || binary::little(data, local + 22, 4) != record.size:
+            throw "ZIP local size or checksum disagrees with directory"
+    var content = data.slice(payload, record.compressed)
+    if record.method == 8:
+        content = deflate::decompress(content, record.size)
+    if len(content) != record.size || binary::crc32(content, 0, len(content)) != record.crc || (record.directory && len(content) != 0):
+        throw "ZIP member checksum or size mismatch"
+    let name = archive::name(zipfile::decodeName(record.name, record.flags), record.directory)
+    return archive::Entry{name: name, data: content, directory: record.directory}
+
+private fn decodeEntries(data: bytes, limit: int) -> []archive::Entry:
+    if limit < 0 || limit > 67108864:
+        throw "invalid ZIP output limit"
+    let end = zipfile::findEnd(data)
+    let count = binary::little(data, end + 10, 2)
+    let central = binary::little(data, end + 16, 4)
+    if binary::little(data, end + 4, 4) != 0 || binary::little(data, end + 8, 2) != count || count > 4096:
+        throw "multi-volume ZIP or entry limit"
+    if central > end || binary::little(data, end + 12, 4) != end - central:
+        throw "invalid ZIP directory bounds"
+    let entries = []archive::Entry{}
+    var total = 0
+    var pos = central
+    while len(entries) < count:
+        if pos > end - 46 || binary::little(data, pos, 4) != 33639248:
+            throw "invalid ZIP central record"
+        let flag = binary::little(data, pos + 8, 2)
+        let method = binary::little(data, pos + 10, 2)
+        let permitted = flag % 16 - flag % 2 + flag / 2048 % 2 * 2048
+        if flag != permitted || (method != 0 && method != 8) || binary::little(data, pos + 34, 2) != 0:
+            throw "unsupported ZIP member flags, volume, or compression"
+        let nameSize = binary::little(data, pos + 28, 2)
+        let next = pos + 46 + nameSize + binary::little(data, pos + 30, 2) + binary::little(data, pos + 32, 2)
+        let size = binary::little(data, pos + 24, 4)
+        if next > end || nameSize == 0 || nameSize > 4096 || size > limit - total:
+            throw "invalid ZIP entry size or output limit"
+        let raw = data.slice(pos + 46, nameSize)
+        let record = zipfile::Record{name: raw, flags: flag, method: method, crc: binary::little(data, pos + 16, 4), compressed: binary::little(data, pos + 20, 4), size: size, offset: binary::little(data, pos + 42, 4), directory: raw[nameSize - 1] == 47, metadata: archive::normalized(false)}
+        push(entries, zipfile::member(data, record, central))
+        total += size
+        pos = next
+    if pos != end:
+        throw "unexpected ZIP directory records"
+    return entries
+
+# Decoded entries are checked as a whole, so every caller gets the same guarantees
+# about duplicate, conflicting and case-colliding paths.
+fn decode(data: bytes, limit: int) -> []archive::Entry:
+    let entries = zipfile::decodeEntries(data, limit)
+    archive::check(entries)
+    return entries
+
+fn read(path: string) -> []archive::Entry:
+    return zipfile::decode(readBytes(path), 16777216)
+
+fn write(path: string, entries: []archive::Entry) -> bool:
+    return writeBytes(path, zipfile::encode(entries))
+
+# ZIP64 keeps sizes and offsets in the extended information field. Classic
+# readers can recognize the archive through the end record's sentinel values.
+private fn zip64Header(record: zipfile::Record, central: bool) -> bytes:
+    let out = bytearray()
+    if central:
+        binary::putLittle(out, 33639248, 4)
+        binary::putLittle(out, 813, 2)
+    else:
+        binary::putLittle(out, 67324752, 4)
+    binary::putLittle(out, 45, 2)
+    binary::putLittle(out, record.flags, 2)
+    binary::putLittle(out, record.method, 2)
+    binary::putLittle(out, record.metadata.dosTime, 2)
+    binary::putLittle(out, record.metadata.dosDate, 2)
+    binary::putLittle(out, record.crc, 4)
+    binary::putLittle(out, 4294967295, 4)
+    binary::putLittle(out, 4294967295, 4)
+    binary::putLittle(out, len(record.name), 2)
+    var width = 16
+    if central:
+        width = 24
+    binary::putLittle(out, width + 4, 2)
+    if central:
+        binary::putLittle(out, 0, 2)
+        binary::putLittle(out, 0, 2)
+        binary::putLittle(out, 0, 2)
+        binary::putLittle(out, zipfile::attributes(record), 4)
+        binary::putLittle(out, 4294967295, 4)
+    out.extend(record.name)
+    binary::putLittle(out, 1, 2)
+    binary::putLittle(out, width, 2)
+    binary::putLittle(out, record.size, 8)
+    binary::putLittle(out, record.compressed, 8)
+    if central:
+        binary::putLittle(out, record.offset, 8)
+    return out.freeze()
+
+private fn needs64(record: zipfile::Record) -> bool:
+    # A fixed DEFLATE block can expand a literal to nine bits.
+    return record.size >= 3221225472 || record.offset >= 4294967295
+
+private fn streamHeader(record: zipfile::Record, central: bool) -> bytes:
+    if zipfile::needs64(record):
+        return zipfile::zip64Header(record, central)
+    let out = bytearray()
+    zipfile::header(out, record, central)
+    return out.freeze()
+
+struct Stream:
+    output: archiveio::Writer
+    records: []zipfile::Record
+
+fn stream(output: archiveio::Writer) -> zipfile::Stream:
+    return zipfile::Stream{output: output, records: []zipfile::Record{}}
+
+fn addFile(zip: zipfile::Stream, path: string, name: string, directory: bool, size: int, approved: string, level: int, progress: int, metadata: archive::Metadata):
+    var storedName = archive::name(name, directory)
+    if directory:
+        storedName += "/"
+    var method = 0
+    if level > 0 && size > 0:
+        method = 8
+    let output = zip.output
+    let record = zipfile::Record{name: storedName.encode(), flags: 2048, method: method, crc: 0, compressed: 0, size: size, offset: output.offset, directory: directory, metadata: metadata}
+    archiveio::write(output, zipfile::streamHeader(record, false))
+    let start = output.offset
+    if !directory:
+        let handle = archiveOpenInput(path)
+        try:
+            let stamp = archiveInputStamp(handle)
+            let input = archiveio::reader(handle, output.cancel)
+            if input.size != size || stamp != approved:
+                throw "Archive input size changed: " + path
+            let bits = binary::writer(false)
+            var done = 0
+            while done < size:
+                var count = size - done
+                if count > 65536:
+                    count = 65536
+                let data = archiveio::read(input, done, count)
+                done += count
+                record.crc = archiveCRC32(data, 0, count, record.crc)
+                if method == 8:
+                    deflate::encodeBlock(bits, data, done == size, level)
+                    if done == size:
+                        binary::finish(bits)
+                    archiveio::write(output, bits.out.freeze())
+                    bits.out = bytearray()
+                else:
+                    archiveio::write(output, data)
+                if progress >= 0:
+                    atomicAdd(progress, count)
+            if stamp != archiveInputStamp(handle):
+                throw "Archive input changed during compression: " + path
+        finally:
+            dbFileClose(handle)
+    record.compressed = output.offset - start
+    dbFileWrite(output.handle, record.offset, zipfile::streamHeader(record, false))
+    push(zip.records, record)
+
+fn finish(zip: zipfile::Stream):
+    let output = zip.output
+    let start = output.offset
+    for record in zip.records:
+        archiveio::write(output, zipfile::streamHeader(record, true))
+    let size = output.offset - start
+    let marker = output.offset
+    let end = bytearray()
+    var extended = start >= 4294967295 || size >= 4294967295 || len(zip.records) >= 65535
+    for record in zip.records:
+        if zipfile::needs64(record):
+            extended = true
+    if extended:
+        binary::putLittle(end, 101075792, 4)
+        binary::putLittle(end, 44, 8)
+        binary::putLittle(end, 45, 2)
+        binary::putLittle(end, 45, 2)
+        binary::putLittle(end, 0, 8)
+        binary::putLittle(end, len(zip.records), 8)
+        binary::putLittle(end, len(zip.records), 8)
+        binary::putLittle(end, size, 8)
+        binary::putLittle(end, start, 8)
+        binary::putLittle(end, 117853008, 4)
+        binary::putLittle(end, 0, 4)
+        binary::putLittle(end, marker, 8)
+        binary::putLittle(end, 1, 4)
+    binary::putLittle(end, 101010256, 4)
+    binary::putLittle(end, 0, 4)
+    if extended:
+        binary::putLittle(end, 65535, 2)
+        binary::putLittle(end, 65535, 2)
+        binary::putLittle(end, 4294967295, 4)
+        binary::putLittle(end, 4294967295, 4)
+    else:
+        binary::putLittle(end, len(zip.records), 2)
+        binary::putLittle(end, len(zip.records), 2)
+        binary::putLittle(end, size, 4)
+        binary::putLittle(end, start, 4)
+    binary::putLittle(end, 0, 2)
+    archiveio::write(output, end.freeze())
+
+private fn u64(data: bytes, pos: int) -> int:
+    binary::requireSpan(data, pos, 8)
+    if data[pos + 7] > 127:
+        throw "ZIP64 integer exceeds signed file offsets."
+    return binary::little(data, pos, 7) + data[pos + 7] * 72057594037927936
+
+private fn extended(record: zipfile::Record, extra: bytes, offset: bool):
+    var pos = 0
+    while pos < len(extra):
+        let key = binary::little(extra, pos, 2)
+        let size = binary::little(extra, pos + 2, 2)
+        pos += 4
+        binary::requireSpan(extra, pos, size)
+        if key == 1:
+            let data = extra.slice(pos, size)
+            var i = 0
+            if record.size == 4294967295:
+                record.size = zipfile::u64(data, i)
+                i += 8
+            if record.compressed == 4294967295:
+                record.compressed = zipfile::u64(data, i)
+                i += 8
+            if offset && record.offset == 4294967295:
+                record.offset = zipfile::u64(data, i)
+            return
+        pos += size
+    throw "Missing ZIP64 extended information."
+
+fn readDirectory(input: archiveio::Reader) -> []archive::Member:
+    var tailSize = input.size
+    if tailSize > 65557:
+        tailSize = 65557
+    let tail = archiveio::read(input, input.size - tailSize, tailSize)
+    let end = zipfile::findEnd(tail)
+    var boundary = input.size - tailSize + end
+    var count = binary::little(tail, end + 10, 2)
+    var start = binary::little(tail, end + 16, 4)
+    var size = binary::little(tail, end + 12, 4)
+    if binary::little(tail, end + 4, 4) != 0 || count != binary::little(tail, end + 8, 2):
+        throw "Multi-volume ZIP is unsupported."
+    if count == 65535 || start == 4294967295 || size == 4294967295:
+        let locator = archiveio::read(input, boundary - 20, 20)
+        if binary::little(locator, 0, 4) != 117853008 || binary::little(locator, 4, 4) != 0 || binary::little(locator, 16, 4) != 1:
+            throw "Invalid ZIP64 locator."
+        let marker = zipfile::u64(locator, 8)
+        let header = archiveio::read(input, marker, 56)
+        if binary::little(header, 0, 4) != 101075792 || marker > boundary - 76 || zipfile::u64(header, 4) != boundary - marker - 32:
+            throw "Invalid ZIP64 end record."
+        if binary::little(header, 16, 4) != 0 || binary::little(header, 20, 4) != 0 || zipfile::u64(header, 24) != zipfile::u64(header, 32):
+            throw "Multi-volume ZIP64 is unsupported."
+        count = zipfile::u64(header, 32)
+        size = zipfile::u64(header, 40)
+        start = zipfile::u64(header, 48)
+        boundary = marker
+    if start > boundary || size != boundary - start || count > size / 46:
+        throw "ZIP central directory exceeds archive bounds."
+    let members = []archive::Member{}
+    let tree = archive::paths()
+    var pos = start
+    while len(members) < count:
+        if pos > boundary - 46:
+            throw "Truncated ZIP central directory."
+        let central = archiveio::read(input, pos, 46)
+        let flags = binary::little(central, 8, 2)
+        let method = binary::little(central, 10, 2)
+        let permitted = flags % 16 - flags % 2 + flags / 2048 % 2 * 2048
+        if binary::little(central, 0, 4) != 33639248 || flags != permitted || (method != 0 && method != 8) || binary::little(central, 34, 2) != 0:
+            throw "Unsupported ZIP member flags, volume, or compression."
+        let nameSize = binary::little(central, 28, 2)
+        let extraSize = binary::little(central, 30, 2)
+        let next = pos + 46 + nameSize + extraSize + binary::little(central, 32, 2)
+        if nameSize == 0 || nameSize > 4096 || next > boundary:
+            throw "Invalid ZIP central directory entry."
+        let raw = archiveio::read(input, pos + 46, nameSize)
+        let directory = raw[nameSize - 1] == 47
+        # UNIX producers encode the file type in the high mode bits.
+        if central[5] == 3:
+            let kind = central[41] / 16
+            if kind != 0 && ((!directory && kind != 8) || (directory && kind != 4)):
+                throw "ZIP links and special files are unsupported."
+        let record = zipfile::Record{name: raw, flags: flags, method: method, crc: binary::little(central, 16, 4), compressed: binary::little(central, 20, 4), size: binary::little(central, 24, 4), offset: binary::little(central, 42, 4), directory: directory, metadata: archive::normalized(false)}
+        if record.size == 4294967295 || record.compressed == 4294967295 || record.offset == 4294967295:
+            zipfile::extended(record, archiveio::read(input, pos + 46 + nameSize, extraSize), true)
+        if record.offset > start - 30 || (directory && record.size != 0) || (record.method == 0 && record.size != record.compressed):
+            throw "Invalid ZIP member bounds."
+        let local = archiveio::read(input, record.offset, 30)
+        let localNameSize = binary::little(local, 26, 2)
+        let localExtraSize = binary::little(local, 28, 2)
+        let payload = record.offset + 30 + localNameSize + localExtraSize
+        if binary::little(local, 0, 4) != 67324752 || binary::little(local, 6, 2) != flags || binary::little(local, 8, 2) != method || localNameSize != nameSize || payload > start || record.compressed > start - payload:
+            throw "ZIP local header disagrees with its central directory."
+        if archiveio::read(input, record.offset + 30, nameSize) != raw:
+            throw "ZIP member name mismatch."
+        if flags / 8 % 2 == 0:
+            let sizes = zipfile::Record{name: raw, flags: flags, method: method, crc: record.crc, offset: record.offset, directory: directory, size: binary::little(local, 22, 4), compressed: binary::little(local, 18, 4), metadata: record.metadata}
+            if sizes.size == 4294967295 || sizes.compressed == 4294967295:
+                zipfile::extended(sizes, archiveio::read(input, payload - localExtraSize, localExtraSize), false)
+            if binary::little(local, 14, 4) != record.crc || sizes.size != record.size || sizes.compressed != record.compressed:
+                throw "ZIP member size or checksum mismatch."
+        if directory:
+            if record.crc != 0 || record.compressed > 65536:
+                throw "Invalid ZIP directory payload."
+            if method == 8:
+                deflate::decompress(archiveio::read(input, payload, record.compressed), 0)
+        let name = archive::name(zipfile::decodeName(raw, flags), directory)
+        archive::addPath(tree, name, directory)
+        push(members, archive::Member{name: name, directory: directory, offset: payload, size: record.size, packed: record.compressed, method: method, crc: record.crc})
+        pos = next
+    if pos != boundary:
+        throw "Unexpected ZIP central directory records."
+    return members

@@ -1,0 +1,116 @@
+fn side(n: int) -> int:
+    println(n)
+    return n
+
+fn branchEffect(n: int, flag: bool) -> int:
+    if flag:
+        return side(n) + side(n + 1)
+    else:
+        return side(n + 2)
+
+fn effectCaller(n: int, flag: bool) -> int:
+    return branchEffect(n, flag) + 1
+
+fn recurse(n: int) -> int:
+    if n <= 0:
+        return 1
+    return n + recurse(n - 1)
+
+fn recursiveCaller(n: int) -> int:
+    return recurse(n) + 2
+
+fn divrem(n: int, d: int, flag: bool) -> int:
+    if flag:
+        return n / d
+    else:
+        return n % d
+
+fn divisionCaller(n: int, d: int, flag: bool) -> int:
+    return divrem(n, d, flag)
+
+fn chooseABI(n: int, dead: int, flag: bool) -> int:
+    if flag:
+        return n + 1
+    else:
+        return dead + 2
+
+fn abiCaller(n: int) -> int:
+    return chooseABI(n, side(99), true) + chooseABI(n, side(98), false)
+
+fn allDead(n: int, flag: bool) -> int:
+    if flag:
+        return 42
+    else:
+        return n
+
+fn zeroABI(n: int) -> int:
+    return allDead(side(n), true)
+
+fn knownInt(n: int) -> int:
+    if n == 7:
+        return n * n + n
+    else:
+        return n - n
+
+fn knownBool(b: bool, n: int) -> int:
+    if b:
+        if b:
+            return n + 1
+        else:
+            return side(1000)
+    return n + 2
+
+fn joinFacts(n: int, flag: bool) -> int:
+    if flag:
+        if n == 7:
+            return n * n
+    return n * 3
+
+fn knownBounds(n: int) -> int:
+    if n < 5:
+        if n < 10:
+            return n + 1
+        return side(1001)
+    if n >= 5:
+        return n - 1
+    return side(1002)
+
+fn reversedBounds(n: int) -> int:
+    if 5 < n:
+        if n <= 4:
+            return side(1003)
+        return n
+    return 5
+
+fn floatSelf(n: float) -> bool:
+    if n == n:
+        return true
+    return false
+
+# Division/remainder by zero has been a runtime error since the A-F safety
+# revision. The older Phase 6 fixture incorrectly expected numeric zero.
+fn divisionTraps(flag: bool) -> bool:
+    try:
+        divisionCaller(17, 0, flag)
+    catch err: string:
+        return err == "division by zero"
+    return false
+
+fn main():
+    if effectCaller(10, true) != 22 || effectCaller(20, false) != 23:
+        throw "effect order"
+    if recursiveCaller(9) != 48 || recursiveCaller(0) != 3:
+        throw "recursion"
+    if divisionCaller(17, 3, true) != 5 || divisionCaller(17, 3, false) != 2 || !divisionTraps(true) || !divisionTraps(false):
+        throw "division"
+    if abiCaller(9) != 110 || zeroABI(97) != 42:
+        throw "ABI"
+    if knownInt(7) != 56 || knownInt(10) != 0 || knownBool(true, 4) != 5 || knownBool(false, 4) != 6 || joinFacts(7, true) != 49 || joinFacts(7, false) != 21 || joinFacts(8, true) != 24:
+        throw "path facts"
+    if knownBounds(3) != 4 || knownBounds(10) != 9 || reversedBounds(7) != 7 || reversedBounds(4) != 5:
+        throw "bounds facts"
+    let a = spawn(recursiveCaller, 10)
+    let b = spawn(knownInt, 7)
+    if join(a) != 58 || join(b) != 56:
+        throw "task result"
+    println("Phase 6 call optimization: PASS")

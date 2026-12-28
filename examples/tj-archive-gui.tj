@@ -1,0 +1,537 @@
+# The main task owns the window. Workers own archive descriptors and codecs.
+import "lib/archive"
+import "lib/archive_io"
+import "lib/archive_manager"
+import "lib/gui"
+import "lib/zipfile"
+
+struct BrowseResult:
+    path: string
+    members: []archive::Member
+
+struct ArchiveJob:
+    mailbox: gui::Mailbox
+    paths: []string
+    selection: []string
+    folder: string
+    name: string
+    format: string
+    action: string
+    options: archivemanager::Options
+    progress: archivemanager::Progress
+    result: BrowseResult
+
+struct ArchiveUI:
+    paths: []string
+    browser: BrowseResult
+    page: int
+    matches: []archive::Member
+    selected: map[string]bool
+    files: gui::List
+    listTitle: gui::Widget
+    filterLabel: gui::Widget
+    filterText: gui::Widget
+    filterButton: gui::Widget
+    formats: gui::List
+    levels: gui::List
+    name: gui::Widget
+    hidden: gui::CheckBox
+    metadata: gui::CheckBox
+    versionControl: gui::CheckBox
+    reproducible: gui::CheckBox
+    add: gui::Widget
+    addFolder: gui::Widget
+    remove: gui::Widget
+    clear: gui::Widget
+    create: gui::Widget
+    extract: gui::Widget
+    browse: gui::Widget
+    cancel: gui::Widget
+    status: gui::Widget
+    bar: gui::Progress
+    mailbox: gui::Mailbox
+    progress: archivemanager::Progress
+    result: BrowseResult
+    task: int
+    started: int
+    updated: int
+
+fn emptyBrowser() -> BrowseResult:
+    return BrowseResult{path: "", members: []archive::Member{}}
+
+fn displayText(text: string) -> string:
+    if len(text.encode()) > 3900:
+        return substr(text, 0, 970) + "..."
+    return text
+
+fn archiveWorker(job: ArchiveJob) -> int:
+    var message = ""
+    try:
+        if job.action == "extract":
+            message = "Extracted to\n" + archivemanager::extract(job.paths[0], job.folder, job.selection, job.progress)
+        elif job.action == "browse":
+            let opened = archivemanager::open(job.paths[0], job.folder, job.progress)
+            try:
+                job.result.members = archive::withParents(opened.members)
+            finally:
+                archivemanager::close(opened)
+            job.result.path = job.paths[0]
+            message = "Select a row and choose Toggle selection. Use Filter to find a filename or path."
+        else:
+            message = "Created\n" + archivemanager::create(job.paths, job.folder, job.name, job.format, job.options, job.progress)
+    catch error:
+        message = toString(error)
+    gui::tryPost(job.mailbox, displayText(message))
+    return 0
+
+# Keep each page within the native list's row and text limits.
+fn browserPageSize() -> int:
+    return 40
+
+fn matchingMembers(members: []archive::Member, query: string) -> []archive::Member:
+    let needle = query.strip().lower()
+    if needle == "":
+        return members
+    let matches = []archive::Member{}
+    for member in members:
+        if member.name.lower().find(needle) >= 0:
+            push(matches, member)
+    return matches
+
+fn lastRow(members: []archive::Member, page: int) -> int:
+    let end = (page + 1) * browserPageSize()
+    if end > len(members):
+        return len(members)
+    return end
+
+fn controls(ui: ArchiveUI, busy: bool):
+    let browsing = ui.browser.path != ""
+    for widget in []gui::Widget{ui.formats.widget, ui.name, ui.levels.widget, ui.hidden.widget, ui.metadata.widget, ui.versionControl.widget, ui.reproducible.widget}:
+        gui::enable(widget, !busy && !browsing)
+    for widget in []gui::Widget{ui.filterLabel, ui.filterText, ui.filterButton}:
+        gui::show(widget, browsing)
+    gui::enable(ui.filterText, !busy && browsing)
+    gui::enable(ui.filterButton, !busy && browsing)
+    gui::enable(ui.browse, !busy)
+    gui::enable(ui.extract, !busy && (!browsing || len(ui.browser.members) > 0))
+    gui::enable(ui.create, !busy && !browsing && len(ui.paths) > 0)
+    gui::enable(ui.cancel, busy)
+    gui::enable(ui.clear, !busy && (browsing || len(ui.paths) > 0))
+    if browsing:
+        gui::set(ui.add, "Previous page")
+        gui::set(ui.addFolder, "Next page")
+        gui::set(ui.remove, "Toggle selection")
+        gui::set(ui.clear, "Back to files")
+        gui::set(ui.extract, "Extract selection...")
+        gui::enable(ui.add, !busy && ui.page > 0)
+        gui::enable(ui.addFolder, !busy && lastRow(ui.matches, ui.page) < len(ui.matches))
+        gui::enable(ui.remove, !busy && len(ui.matches) > 0)
+    else:
+        gui::set(ui.add, "Add files...")
+        gui::set(ui.addFolder, "Add folder...")
+        gui::set(ui.remove, "Remove selected")
+        gui::set(ui.clear, "Clear list")
+        gui::set(ui.extract, "Extract archive...")
+        gui::enable(ui.add, !busy)
+        gui::enable(ui.addFolder, !busy)
+        gui::enable(ui.remove, !busy && len(ui.paths) > 0)
+
+fn rowText(value: string) -> string:
+    var text = value
+    if len(text.encode()) > 86:
+        text = substr(text, 0, 20) + "..."
+    var row = ""
+    for ch in text:
+        if ch == "\n" || ch == "\r":
+            row += " "
+        else:
+            row += ch
+    return row
+
+fn refresh(ui: ArchiveUI):
+    let rows = []string{}
+    if ui.browser.path != "":
+        let first = ui.page * browserPageSize()
+        let end = lastRow(ui.matches, ui.page)
+        if len(ui.matches) > 0:
+            gui::set(ui.listTitle, "Archive entries " + toString(first + 1) + "-" + toString(end) + " of " + toString(len(ui.matches)))
+        else:
+            gui::set(ui.listTitle, "No matching archive entries")
+        var i = first
+        while i < end:
+            let member = ui.matches[i]
+            var mark = "[ ] "
+            if mapGet(ui.selected, member.name, false):
+                mark = "[x] "
+            var text = rowText(member.name)
+            if member.directory:
+                text += "/"
+            push(rows, mark + text)
+            i += 1
+        if len(rows) == 0:
+            push(rows, "Clear the filter and click Filter to see all entries.")
+    else:
+        gui::set(ui.listTitle, "Files and folders")
+        for path in ui.paths:
+            push(rows, rowText(archivemanager::leaf(path)))
+    if len(rows) == 0:
+        push(rows, "No items selected")
+    gui::replaceItems(ui.files, rows)
+    controls(ui, false)
+
+fn queuePaths(ui: ArchiveUI, paths: []string):
+    let unique: map[string]bool = {}
+    let combined = []string{}
+    for path in ui.paths:
+        unique[path] = true
+        push(combined, path)
+    for path in paths:
+        if !mapHas(unique, path):
+            push(combined, path)
+            unique[path] = true
+    if len(combined) > 64:
+        throw "The selection list holds up to 64 top-level items. Folders can contain more."
+    ui.paths = combined
+    refresh(ui)
+    gui::set(ui.status, toString(len(combined)) + " items selected")
+
+fn start(ui: ArchiveUI, formats: []string, action: string):
+    var paths = ui.paths
+    let selected = []string{}
+    var folder = ""
+    if action == "extract" && ui.browser.path != "":
+        paths = []string{ui.browser.path}
+        for item in ui.browser.members:
+            if mapGet(ui.selected, item.name, false):
+                push(selected, item.name)
+        if len(selected) == 0:
+            throw "Mark a file or folder with Toggle selection first."
+    elif action != "create":
+        let path = gui::openFile("Choose an archive")
+        if path == "":
+            return
+        archivemanager::suffix(path)
+        paths = []string{path}
+    if action == "browse":
+        folder = getEnv("TMPDIR")
+        if folder == "":
+            folder = "/tmp"
+    else:
+        folder = gui::chooseDirectory("Choose a destination folder")
+        if folder == "":
+            return
+
+    let options = archivemanager::Options{level: gui::selection(ui.levels), hidden: gui::checked(ui.hidden), metadata: gui::checked(ui.metadata), versionControl: gui::checked(ui.versionControl), reproducible: gui::checked(ui.reproducible)}
+    atomicStore(ui.progress.cancel, 0)
+    atomicStore(ui.progress.done, 0)
+    atomicStore(ui.progress.total, -1)
+    ui.result = emptyBrowser()
+    ui.started = monotonicMillis()
+    ui.updated = ui.started
+    gui::setProgress(ui.bar, 0)
+    var message = "Reading archive information..."
+    if action != "create":
+        let fileFormat = archivemanager::suffix(paths[0])
+        if fileFormat != ".tar" && fileFormat != ".zip":
+            message = "Decompressing TAR to read its file list..."
+    gui::set(ui.status, message)
+    ui.task = spawn(archiveWorker, ArchiveJob{mailbox: ui.mailbox, paths: paths, selection: selected, folder: folder, name: gui::get(ui.name), format: formats[gui::selection(ui.formats)], action: action, options: options, progress: ui.progress, result: ui.result})
+    controls(ui, true)
+
+fn updateProgress(ui: ArchiveUI):
+    let now = monotonicMillis()
+    if now - ui.updated < 250 || atomicLoad(ui.progress.cancel) != 0:
+        return
+    ui.updated = now
+    let done = atomicLoad(ui.progress.done)
+    let total = atomicLoad(ui.progress.total)
+    if done <= 0:
+        return
+    let elapsed = now - ui.started
+    if elapsed <= 0:
+        return
+    let speed = done * 1000 / elapsed
+    var status = toString(done / 1024) + " KiB processed at " + toString(speed / 1024) + " KiB/s"
+    if total > 0 && done <= total:
+        gui::setProgress(ui.bar, done * 100 / total)
+        if speed > 0:
+            status += "\nAbout " + toString((total - done) / speed) + " seconds remaining"
+    gui::set(ui.status, status)
+
+fn click(ui: ArchiveUI, formats: []string, widget: int):
+    if widget == ui.create.id:
+        start(ui, formats, "create")
+    elif widget == ui.extract.id:
+        start(ui, formats, "extract")
+    elif widget == ui.browse.id:
+        start(ui, formats, "browse")
+    elif ui.browser.path != "":
+        if widget == ui.add.id && ui.page > 0:
+            ui.page -= 1
+        elif widget == ui.addFolder.id && lastRow(ui.matches, ui.page) < len(ui.matches):
+            ui.page += 1
+        elif widget == ui.filterButton.id:
+            ui.matches = matchingMembers(ui.browser.members, gui::get(ui.filterText))
+            ui.page = 0
+        elif widget == ui.remove.id:
+            let row = gui::selection(ui.files)
+            let index = ui.page * browserPageSize() + row
+            if row >= 0 && row < browserPageSize() && index < lastRow(ui.matches, ui.page):
+                let name = ui.matches[index].name
+                ui.selected[name] = !mapGet(ui.selected, name, false)
+                refresh(ui)
+                gui::select(ui.files, row)
+            return
+        elif widget == ui.clear.id:
+            ui.browser = emptyBrowser()
+            ui.matches = []archive::Member{}
+            ui.selected = {}
+        else:
+            # A list selection selects a row. It must not rebuild the list,
+            # which would move focus and selection back to the first row.
+            return
+        refresh(ui)
+    elif widget == ui.add.id:
+        queuePaths(ui, gui::openFiles("Select files to archive"))
+    elif widget == ui.addFolder.id:
+        let folder = gui::chooseDirectory("Select a folder to archive")
+        if folder != "":
+            queuePaths(ui, []string{folder})
+    elif widget == ui.remove.id:
+        let index = gui::selection(ui.files)
+        let paths = []string{}
+        var i = 0
+        while i < len(ui.paths):
+            if i != index:
+                push(paths, ui.paths[i])
+            i += 1
+        ui.paths = paths
+        refresh(ui)
+    elif widget == ui.clear.id:
+        ui.paths = []string{}
+        refresh(ui)
+
+fn archiveWindow():
+    let formats = []string{".zip", ".tar", ".tar.gz", ".tar.bz2", ".tar.xz"}
+    let window = gui::openWindow("TJ Archive Manager", 720, 720)
+    let layout = gui::column(16, 12, 688, 6)
+    let listTitle = gui::label(layout, "Files and folders")
+    let files = gui::list(layout, []string{"No items selected"}, 192)
+    let add = gui::button(gui::gridCell(16, layout.y, 688, 32, 8, 4, 0), "Add files...")
+    let folder = gui::button(gui::gridCell(16, layout.y, 688, 32, 8, 4, 1), "Add folder...")
+    let remove = gui::button(gui::gridCell(16, layout.y, 688, 32, 8, 4, 2), "Remove selected")
+    let clear = gui::button(gui::gridCell(16, layout.y, 688, 32, 8, 4, 3), "Clear list")
+    layout.y += 45
+
+    let left = gui::column(16, layout.y, 330, 5)
+    let right = gui::column(364, layout.y, 340, 5)
+    gui::label(left, "Archive format")
+    let types = gui::list(left, []string{"ZIP (.zip)", "TAR (.tar)", "TAR + gzip (.tar.gz)", "TAR + bzip2 (.tar.bz2)", "TAR + XZ (.tar.xz)"}, 118)
+    gui::label(left, "Compression level")
+    let levels = gui::list(left, []string{"Minimum", "Fast", "Balanced"}, 74)
+    gui::select(levels, 2)
+
+    gui::label(right, "Archive name")
+    let name = gui::entry(right, "archive")
+    let hidden = gui::checkbox(right, "Include hidden files and folders", true)
+    let metadata = gui::checkbox(right, "Include system metadata", true)
+    let versionControl = gui::checkbox(right, "Include version control folders", true)
+    let reproducible = gui::checkbox(right, "Create reproducible archive", true)
+    let filterLabel = gui::label(right, "Filter by filename or path")
+    let filterText = gui::entry(gui::column(right.x, right.y, 248, 0), "")
+    let filterButton = gui::button(gui::column(right.x + 256, right.y, 84, 0), "Filter")
+    layout.y = left.y + 8
+
+    let create = gui::button(gui::gridCell(16, layout.y, 688, 32, 8, 4, 0), "Create archive...")
+    let browse = gui::button(gui::gridCell(16, layout.y, 688, 32, 8, 4, 1), "Browse archive...")
+    let extract = gui::button(gui::gridCell(16, layout.y, 688, 32, 8, 4, 2), "Extract archive...")
+    let cancel = gui::button(gui::gridCell(16, layout.y, 688, 32, 8, 4, 3), "Cancel")
+    layout.y += 42
+    let bar = gui::progress(layout, 0)
+    let status = gui::logView(layout, "Add files or a folder, or open an archive.", 54)
+    for widget in []gui::Widget{files.widget, status}:
+        gui::anchorWidth(widget, 16)
+    gui::select(types, 0)
+
+    let counters = archivemanager::Progress{cancel: atomicInt(0), done: atomicInt(0), total: atomicInt(-1)}
+    let ui = ArchiveUI{paths: []string{}, browser: emptyBrowser(), page: 0, matches: []archive::Member{}, selected: {}, files: files, listTitle: listTitle, filterLabel: filterLabel, filterText: filterText, filterButton: filterButton, formats: types, levels: levels, name: name, hidden: hidden, metadata: metadata, versionControl: versionControl, reproducible: reproducible, add: add, addFolder: folder, remove: remove, clear: clear, create: create, extract: extract, browse: browse, cancel: cancel, status: status, bar: bar, mailbox: gui::mailbox(1), progress: counters, result: emptyBrowser(), task: -1, started: 0, updated: 0}
+    try:
+        gui::droppedFiles(window)
+        controls(ui, false)
+        var running = true
+        while running:
+            let event = gui::poll()
+            match event.kind:
+                gui::EventKind.Idle:
+                    taskYield()
+                Closed:
+                    running = false
+                Failed:
+                    throw "GUI event failure"
+                Click:
+                    if ui.task < 0:
+                        try:
+                            click(ui, formats, event.widget)
+                        catch error:
+                            gui::set(status, displayText(toString(error)))
+                    elif event.widget == ui.cancel.id:
+                        atomicStore(counters.cancel, 1)
+                        gui::set(status, "Cancelling...")
+            if running && ui.task < 0 && ui.browser.path == "":
+                try:
+                    let dropped = gui::droppedFiles(window)
+                    if len(dropped) > 0:
+                        queuePaths(ui, dropped)
+                catch error:
+                    gui::set(status, displayText(toString(error)))
+            if running && ui.task >= 0:
+                match gui::tryReceive(ui.mailbox):
+                    Option[string].Some(message):
+                        join(ui.task)
+                        ui.task = -1
+                        gui::setProgress(bar, 0)
+                        if ui.result.path != "":
+                            ui.browser = ui.result
+                            ui.page = 0
+                            ui.matches = ui.browser.members
+                            gui::set(ui.filterText, "")
+                            ui.selected = {}
+                            refresh(ui)
+                        controls(ui, false)
+                        gui::set(status, message)
+                    None:
+                        updateProgress(ui)
+                        taskYield()
+    finally:
+        gui::close()
+        if ui.task >= 0:
+            atomicStore(counters.cancel, 1)
+            join(ui.task)
+        gui::destroyMailbox(ui.mailbox)
+        atomicDestroy(counters.cancel)
+        atomicDestroy(counters.done)
+        atomicDestroy(counters.total)
+
+fn arguments(start: int) -> []string:
+    let paths = []string{}
+    var i = start
+    while arg(i) != "":
+        push(paths, arg(i))
+        i += 1
+    return paths
+
+# The qualification fixture seeks past the 32-bit boundary on a sparse file.
+fn zip64Fixture(path: string, source: string):
+    let handle = archiveio::startOutput(path)
+    try:
+        let input = archiveOpenInput(source)
+        var size = 0
+        var stamp = ""
+        try:
+            size = dbFileSize(input)
+            stamp = archiveInputStamp(input)
+        finally:
+            dbFileClose(input)
+        let output = archiveio::writer(handle, -1, -1)
+        output.offset = 4294967296
+        let zip = zipfile::stream(output)
+        zipfile::addFile(zip, source, "after-4gib.txt", false, size, stamp, 0, -1, archive::normalized(false))
+        zipfile::finish(zip)
+    finally:
+        dbFileClose(handle)
+
+# Pause after inspection so a separate process can swap the pathname.
+fn replacementFixture(path: string, ready: string, proceed: string, target: string):
+    let original = archiveOpenInput(path)
+    var size = 0
+    var stamp = ""
+    try:
+        size = dbFileSize(original)
+        stamp = archiveInputStamp(original)
+    finally:
+        dbFileClose(original)
+    if !writeBytes(ready, "ready".encode()):
+        throw "Could not signal input inspection."
+    let deadline = monotonicMillis() + 10000
+    while !fileExists(proceed):
+        if monotonicMillis() >= deadline:
+            throw "Input replacement fixture timed out."
+        taskYield()
+    let output = archiveio::startOutput(target)
+    try:
+        let zip = zipfile::stream(archiveio::writer(output, -1, -1))
+        zipfile::addFile(zip, path, "sample.txt", false, size, stamp, 0, -1, archive::normalized(false))
+    finally:
+        try:
+            dbFileUnlink(output, target)
+        finally:
+            dbFileClose(output)
+
+fn cancelFixture(folder: string, path: string, action: string):
+    let mailbox = gui::mailbox(1)
+    let counters = archivemanager::Progress{cancel: atomicInt(0), done: atomicInt(0), total: atomicInt(-1)}
+    let settings = archivemanager::defaults()
+    settings.level = 0
+    let job = ArchiveJob{mailbox: mailbox, paths: []string{path}, selection: []string{}, folder: folder, name: "cancelled", format: ".zip", action: action, options: settings, progress: counters, result: emptyBrowser()}
+    let task = spawn(archiveWorker, job)
+    let started = monotonicMillis()
+    while atomicLoad(counters.done) == 0 && monotonicMillis() - started < 10000:
+        taskYield()
+    atomicStore(counters.cancel, 1)
+    join(task)
+    let result = gui::tryReceive(mailbox)
+    gui::destroyMailbox(mailbox)
+    atomicDestroy(counters.cancel)
+    atomicDestroy(counters.done)
+    atomicDestroy(counters.total)
+    match result:
+        Option[string].Some(message):
+            if message == "Archive operation cancelled.":
+                println("cancelled")
+                return
+        None:
+            taskYield()
+    throw "Cancellation did not interrupt the archive worker."
+
+fn main():
+    let mode = arg(0)
+    if mode == "--test-create":
+        println(archivemanager::create(arguments(4), arg(1), arg(2), arg(3), archivemanager::defaults(), archivemanager::quiet()))
+    elif mode == "--test-create-options":
+        let options = archivemanager::Options{hidden: arg(4) == "1", metadata: arg(5) == "1", versionControl: arg(6) == "1", level: toInt(arg(7)), reproducible: arg(8) == "1"}
+        println(archivemanager::create(arguments(9), arg(1), arg(2), arg(3), options, archivemanager::quiet()))
+    elif mode == "--test-extract":
+        println(archivemanager::extract(arg(1), arg(2), arguments(3), archivemanager::quiet()))
+    elif mode == "--test-browse":
+        let opened = archivemanager::open(arg(1), arg(2), archivemanager::quiet())
+        try:
+            for item in archive::withParents(opened.members):
+                println(item.name)
+        finally:
+            archivemanager::close(opened)
+    elif mode == "--test-browser-page":
+        let page = toInt(arg(3))
+        if page < 0:
+            throw "Invalid archive page."
+        let opened = archivemanager::open(arg(1), arg(2), archivemanager::quiet())
+        try:
+            let matches = matchingMembers(archive::withParents(opened.members), arg(4))
+            var index = page * browserPageSize()
+            let end = lastRow(matches, page)
+            while index < end:
+                println(matches[index].name)
+                index += 1
+        finally:
+            archivemanager::close(opened)
+    elif mode == "--test-zip64":
+        zip64Fixture(arg(1), arg(2))
+    elif mode == "--test-replace":
+        replacementFixture(arg(1), arg(2), arg(3), arg(4))
+    elif mode == "--test-cancel":
+        cancelFixture(arg(1), arg(2), "create")
+    elif mode == "--test-cancel-browse":
+        cancelFixture(arg(1), arg(2), "browse")
+    elif mode == "":
+        archiveWindow()
+    else:
+        throw "Launch TJ Archive Manager without arguments."

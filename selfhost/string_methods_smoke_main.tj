@@ -1,0 +1,14 @@
+fn main():
+    let ast = astNew()
+    let source = "fn main():\n    let padded = \" \\tHello TJ \\n\"\n    let clean = padded.strip()\n    let mixed = \"MiXeD\"\n    let email = \"  User.Name@Example.COM  \".strip().lower()\n    let digits = \"12345\"\n    let letters = \"TJ\"\n    let spaces = \" \\t\"\n    println(clean, padded.lstrip().startswith(\"Hello\"), padded.rstrip().endswith(\"TJ\"))\n    println(mixed.lower(), mixed.upper(), mixed.capitalize(), mixed.casefold())\n    println(email, clean.startswith(\"Hello\"), clean.endswith(\"TJ\"))\n    println(\"banana\".count(\"an\"), \"banana\".find(\"na\"))\n    println(digits.isdigit(), letters.isalpha(), \"A1\".isalnum(), spaces.isspace())\n"
+    let tree = parse(ast, lex(source))
+    let diagnostic = checkProgram(ast, tree)
+    let invalidSource = "fn main():\n    let bad = \"x\".startswith(1)\n"
+    let invalidTree = parse(ast, lex(invalidSource))
+    let invalidDiagnostic = checkProgram(ast, invalidTree)
+    if diagnostic != "":
+        println("CHECK ERROR:", diagnostic)
+    else if invalidDiagnostic == "":
+        println("CHECK ERROR: invalid string method argument accepted")
+    else:
+        println(emitLLVM(ast, tree))

@@ -1,0 +1,41 @@
+var count: int = 0
+var payload: []string = ["initial"]
+fn worker(lock: int) -> int:
+    var i = 0
+    while i < 32:
+        mutexLock(lock)
+        count += 1
+        payload = ["retained",intToString(count)]
+        mutexUnlock(lock)
+        taskYield()
+        i += 1
+    return i
+fn readBoth(a: any, b: any) -> bool:
+    return a == 7 && b == 7
+fn repeatRead(x: any) -> bool:
+    return readBoth(x,x)
+fn captureSecond(a: any, b: any) -> any:
+    if a == 7:
+        return b
+    return 0
+fn repeatCapture(x: any) -> any:
+    return captureSecond(x,x)
+fn safeCaller(x: int) -> bool:
+    return repeatRead(x)
+fn unsafeCaller(x: int) -> any:
+    return repeatCapture(x)
+fn main():
+    let lock=mutexCreate()
+    let a=spawn(worker,lock)
+    let b=spawn(worker,lock)
+    if join(a)!=32 || join(b)!=32 || count!=64 || payload[0]!="retained" || payload[1]!="64":
+        throw "global publication failed"
+    mutexDestroy(lock)
+    let retained=unsafeCaller(7)
+    var i=0
+    while i<200:
+        let scratch=[intToString(i),"scratch"]
+        i+=1
+    if !safeCaller(7) || safeCaller(8) || retained!=7:
+        throw "borrow capture mismatch"
+    println("Global and alias edges: PASS")

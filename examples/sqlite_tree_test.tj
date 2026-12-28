@@ -1,0 +1,35 @@
+import "lib/sqlite"
+
+fn main():
+    let path=arg(0)
+    let rows=[]sqlite::Row{}
+    var i=1
+    while i<=3000:
+        var name="player-"+toString(i%127)
+        if i==100:
+            name="long-"+name
+            while len(name)<6000:
+                name+=name
+        let payload=bytearray()
+        var j=0
+        while j<((i%17)*70):
+            payload.append(j%256)
+            j+=1
+        push(rows,sqlite::Row{rowid:i,values:[sqlite::integerValue(i),sqlite::textValue(name),sqlite::blobValue(payload.freeze())]})
+        i+=1
+    let tables=[sqlite::SnapshotTable{name:"players",sql:"CREATE TABLE players (id INTEGER PRIMARY KEY, name TEXT, data BLOB)",rows:rows}]
+    let indexes=[sqlite::IndexSpec{name:"idx_name",table:"players",columns:["name"],unique:false},sqlite::IndexSpec{name:"idx_id_name",table:"players",columns:["id","name"],unique:true}]
+    let pages=sqlite::buildImage(sqlite::TreeState{tables:tables,indexes:indexes})
+    let fd=dbFileOpen(path,true,true,true)
+    if fd<0:
+        throw "Cannot create exclusive database"
+    try:
+        i=0
+        while i<len(pages):
+            dbFileWrite(fd,i*4096,pages[i])
+            i+=1
+        dbFileSync(fd)
+        dbSyncParent(path)
+    finally:
+        dbFileClose(fd)
+    println("SQLite tree image: "+toString(len(pages))+" pages")

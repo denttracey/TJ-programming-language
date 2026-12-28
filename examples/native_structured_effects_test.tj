@@ -1,0 +1,84 @@
+struct EffectPair:
+    x: int
+    y: int
+
+struct EffectHolder:
+    first: EffectPair
+    second: EffectPair
+
+fn effectRead(p: EffectPair) -> int:
+    return p.x
+
+fn effectWrite(p: EffectPair, n: int) -> int:
+    p.y = n
+    return p.y
+
+fn effectRecursiveA(p: EffectPair, n: int) -> int:
+    if n == 0:
+        return effectRead(p)
+    return effectRecursiveB(p, n - 1)
+
+fn effectRecursiveB(p: EffectPair, n: int) -> int:
+    return effectRecursiveA(p, n)
+
+fn effectIdentity(p: EffectPair) -> EffectPair:
+    return p
+
+fn effectIdentityA(p: EffectPair, n: int) -> EffectPair:
+    if n == 0:
+        return p
+    return effectIdentityB(p, n - 1)
+
+fn effectIdentityB(p: EffectPair, n: int) -> EffectPair:
+    return effectIdentityA(p, n)
+
+fn effectAliasRead(p: EffectPair) -> int:
+    let q = effectIdentity(p)
+    return q.y
+
+fn effectRecursiveAlias(p: EffectPair) -> int:
+    let q = effectIdentityA(p, 2)
+    return q.x
+
+fn effectChild(h: EffectHolder) -> EffectPair:
+    return h.first
+
+fn effectChildWrite(h: EffectHolder, n: int) -> int:
+    let q = effectChild(h)
+    return effectWrite(q, n)
+
+fn effectChoose(h: EffectHolder, b: bool) -> EffectPair:
+    if b:
+        return h.first
+    return h.second
+
+fn effectRetain(h: EffectHolder, p: EffectPair) -> int:
+    h.first = p
+    return h.first.x
+
+fn effectReadArray(items: []EffectPair) -> int:
+    return items[0].x
+
+fn effectOpaque(p: EffectPair) -> int:
+    println(p.x)
+    return p.x
+
+fn effectOpaqueA(p: EffectPair, n: int) -> int:
+    if n == 0:
+        return effectOpaque(p)
+    return effectOpaqueB(p, n - 1)
+
+fn effectOpaqueB(p: EffectPair, n: int) -> int:
+    return effectOpaqueA(p, n)
+
+fn main():
+    let p = EffectPair{x: 7, y: 8}
+    let q = EffectPair{x: 9, y: 10}
+    let h = EffectHolder{first: p, second: q}
+    if effectRecursiveA(p, 3) != 7 || effectAliasRead(p) != 8 || effectRecursiveAlias(p) != 7:
+        throw "interprocedural alias or recursion changed result"
+    if effectChildWrite(h, 42) != 42 || p.y != 42 || effectChoose(h, false).x != 9:
+        throw "field effect changed result"
+    if effectRetain(h, q) != 9 || effectReadArray([p, q]) != 7 || effectOpaqueA(q, 2) != 9:
+        throw "retain or opaque effect changed result"
+    println("Structured effects: PASS")

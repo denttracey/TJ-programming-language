@@ -1,0 +1,10 @@
+struct Box[T]:
+    value: T
+fn select[K,V](m: map[K][]V,key: K) -> V:
+    return m[key][0]
+fn unbox[T](x: Box[T]) -> T:
+    return x.value
+fn main():
+    let m: map[string][]int = {"answer":[]int{42}}
+    let b: Box[string] = Box[string]{value:"ok"}
+    println(select(m,"answer"),unbox(b))

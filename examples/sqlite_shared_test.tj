@@ -1,0 +1,95 @@
+import "lib/sqlite"
+import "lib/sqlite_wal"
+
+fn main():
+    let none=[]sqlite::Value{}
+    let mode=arg(0)
+    let path=arg(1)
+    if mode=="delete":
+        let tx=wal::beginShared(path)
+        wal::execute(tx.tx,"DELETE FROM players WHERE id = ?",[sqlite::integerValue(parseInt(arg(2)))])
+        wal::commitShared(tx)
+        println("Shared delete complete")
+    elif mode=="update":
+        let tx=wal::beginShared(path)
+        wal::execute(tx.tx,"UPDATE players SET name = ? WHERE id = ?",[sqlite::textValue(arg(3)),sqlite::integerValue(parseInt(arg(2)))])
+        wal::commitShared(tx)
+        println("Shared update complete")
+    elif mode=="bench-read":
+        let repeats=parseInt(arg(2))
+        let start=monotonicMillis()
+        var i=0
+        var count=0
+        while i<repeats:
+            let state=wal::sharedSnapshot(path)
+            let rows=wal::querySnapshot(state,"SELECT count(*) FROM players",none)
+            count=rows[0].values[0].integer
+            i+=1
+        println("read_ms="+toString(monotonicMillis()-start))
+        println("rows="+toString(count))
+    elif mode=="reset-crash":
+        # Test-only fault point after publishing a reset and before truncation.
+        wal::checkpointShared(path)
+        let main=dbFileOpen(path,false,false,false)
+        if main<0 || !dbFileLockShared(main,1073741826,510):
+            throw "Main busy"
+        let shm=dbFileOpen(path+"-shm",false,false,false)
+        if shm<0 || !dbFileLockShared(shm,128,1):
+            throw "Index busy"
+        var slot=120
+        while slot<=127:
+            if !dbWalLock(shm,slot):
+                throw "WAL busy"
+            slot+=1
+        let h=dbFileRead(shm,0,48)
+        var mx=0
+        var i=0
+        if dbWalNativeLittle():
+            i=3
+            while i>=0:
+                mx=mx*256+h[16+i]
+                i-=1
+        else:
+            while i<4:
+                mx=mx*256+h[16+i]
+                i+=1
+        dbWalReset(shm,mx,secureRandom(8))
+        if !writeFile(arg(2),"reset"):
+            throw "Marker failed"
+        let start=monotonicMillis()
+        while monotonicMillis()-start<30000:
+            taskYield()
+        throw "Expected process termination"
+    elif mode=="init":
+        wal::createShared(path)
+        let tx=wal::beginShared(path)
+        wal::execute(tx.tx,"CREATE TABLE players (id INTEGER PRIMARY KEY, name TEXT)",none)
+        wal::execute(tx.tx,"INSERT INTO players VALUES (1, 'one')",none)
+        wal::commitShared(tx)
+        println("Shared database created")
+    elif mode=="truncate":
+        wal::truncateShared(path)
+        println("Online truncate complete")
+    elif mode=="checkpoint":
+        wal::checkpointShared(path)
+        println("Checkpoint complete")
+    elif mode=="offline":
+        wal::checkpointOffline(path)
+        println("Offline checkpoint complete")
+    elif mode=="read":
+        let state=wal::sharedSnapshot(path)
+        let rows=wal::querySnapshot(state,"SELECT count(*) FROM players",none)
+        println(rows[0].values[0].integer)
+    else:
+        let detached=wal::beginShared(path)
+        wal::execute(detached.tx,"INSERT INTO players (id, name) VALUES (?, ?)",[sqlite::integerValue(parseInt(arg(2))),sqlite::textValue("tj")])
+        if mode=="hold":
+            if !writeFile(arg(3),"ready"):
+                throw "Marker failed"
+            let start=monotonicMillis()
+            while !fileExists(arg(4)):
+                if monotonicMillis()-start>30000:
+                    throw "Barrier timeout"
+                taskYield()
+        wal::commitShared(detached)
+        println("Shared commit complete")

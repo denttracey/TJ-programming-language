@@ -1,0 +1,31 @@
+fn parseAndCheck(source: string) -> string:
+    let ast = astNew()
+    let tree = parse(ast, lex(source))
+    if toString(astValue(ast, tree)) != "":
+        return toString(astValue(ast, tree))
+    return checkProgram(ast, tree)
+
+fn main():
+    let ast = astNew()
+    let valid = "struct Person:\n    name: string\n    age: int\nfn twice(n: int) -> int:\n    return n * 2\nfn main():\n    var p = Person{name: \"Ada\", age: 36}\n    var scores: map[string]int = {\"math\": 90}\n    scores[\"math\"] += 2\n    let values = [1, 2, 3]\n    let empty = []\n    let typedEmpty = []int{}\n    var nested: map[string][]int = {\"numbers\": []int{1, 2}}\n    push(values, 4)\n    for i := 0; i < len(values); i++:\n        if i == 2:\n            continue\n        p.age += values[i]\n    while p.age < 50:\n        p.age++\n        if p.age == 48:\n            break\n    if p.age > 100:\n        p.age = 100\n    elif p.age > 40:\n        p.age += 1\n    else:\n        p.age = 40\n    println(toUpper(p.name), twice(p.age), scores[\"math\"])\n"
+    println("valid aggregates/scopes/loops:", parseAndCheck(valid))
+    let badField = "struct Person:\n    age: int\nfn main():\n    let p = Person{age: 1, name: \"Ada\"}\n"
+    println("unknown struct field rejected:", parseAndCheck(badField) != "")
+    let badMap = "fn main():\n    let m: map[string]int = {\"one\": 1}\n    let x = m[2]\n"
+    println("map key mismatch rejected:", parseAndCheck(badMap) != "")
+    let badMapAssign = "fn main():\n    var m: map[string]int = {\"one\": 1}\n    m[\"one\"] = \"bad\"\n"
+    println("map value mismatch rejected:", parseAndCheck(badMapAssign) != "")
+    let badFieldAssign = "struct Person:\n    age: int\nfn main():\n    var p = Person{age: 1}\n    p.age = \"bad\"\n"
+    println("struct field mismatch rejected:", parseAndCheck(badFieldAssign) != "")
+    let badBreak = "fn main():\n    break\n"
+    println("break outside loop rejected:", parseAndCheck(badBreak) != "")
+    let badScope = "fn main():\n    if true:\n        let hidden = 1\n    println(hidden)\n"
+    println("branch scope enforced:", parseAndCheck(badScope) != "")
+    let badForScope = "fn main():\n    for i := 0; i < 1; i++:\n        println(i)\n    println(i)\n"
+    println("for scope enforced:", parseAndCheck(badForScope) != "")
+    let badContinue = "fn main():\n    continue\n"
+    println("continue outside loop rejected:", parseAndCheck(badContinue) != "")
+    let shadow = "fn main():\n    let value = 1\n    if true:\n        let value = \"shadow\"\n    println(value)\n"
+    println("nested shadowing accepted:", parseAndCheck(shadow) == "")
+    let classSample = "class Counter:\n    value: int\n    fn init(self, start: int):\n        self.value = start\n    fn add(self, amount: int) -> int:\n        self.value = self.value + amount\n        return self.value\nfn main():\n    let counter = Counter(10)\n    println(counter.add(5))\n"
+    println("class parser/checker accepted:", parseAndCheck(classSample) == "")

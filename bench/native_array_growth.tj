@@ -1,0 +1,10 @@
+# Compare identical native array construction with old and new runtime.
+fn main():
+    var values: []int = []int{}
+    var i = 0
+    while i < 60000:
+        push(values, i)
+        i += 1
+    if len(values) != 60000 || values[0] != 0 || values[59999] != 59999:
+        throw "array construction failed"
+    println("Array growth: PASS")

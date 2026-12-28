@@ -1,0 +1,13 @@
+namespace model
+
+struct Address:
+    city: string
+    postal: int
+
+struct Person:
+    name: string
+    active: bool
+    address: model::Address
+    aliases: []string
+    scores: map[string]int
+    nickname: Option[string]

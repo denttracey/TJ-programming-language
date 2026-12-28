@@ -1,0 +1,50 @@
+# A managed result crosses both structured and reference calling conventions.
+fn makeValues(n: int) -> []int:
+    return []int{n, n + 1, n + 2}
+fn readValues(values: []int, index: int) -> int:
+    return values[index]
+fn aliasValues(values: []int) -> []int:
+    let alias = values
+    return alias
+fn chooseValues(n: int, yes: bool) -> []int:
+    if yes:
+        return makeValues(n)
+    else:
+        return makeValues(n + 5)
+fn makeFloats(n: float64) -> []float64:
+    return []float64{n, n * 2.0}
+fn readFloat(a: []float64) -> float64:
+    return a[1]
+fn makeBools(n: bool) -> []bool:
+    return []bool{n, !n}
+fn readBool(a: []bool) -> bool:
+    return a[1]
+fn loopManaged(n: int) -> int:
+    let keep = makeValues(100)
+    var sum: int = 0
+    for i := 0; i < n; i++:
+        let current = makeValues(i)
+        let alias = aliasValues(current)
+        sum += readValues(alias, 2)
+        if i == 5:
+            continue
+        sum += readValues(keep, 0)
+    return sum
+# Array writes remain on the reference path; no accidental stack promotion.
+fn mutate(values: []int) -> int:
+    values[0] = 17
+    return values[0]
+fn main():
+    let kept = chooseValues(3, true)
+    let other = chooseValues(3, false)
+    if readValues(kept, 2) != 5 || readValues(other, 1) != 9:
+        throw "managed return changed"
+    if readFloat(makeFloats(1.5)) != 3.0 || !readBool(makeBools(false)):
+        throw "managed element types changed"
+    if mutate(kept) != 17 || readValues(kept, 0) != 17:
+        throw "managed alias mutation changed"
+    let a = spawn(loopManaged, 20)
+    let b = spawn(loopManaged, 20)
+    if join(a) != 2130 || join(b) != 2130:
+        throw "managed loop or root changed"
+    println("Structured managed IR: PASS")

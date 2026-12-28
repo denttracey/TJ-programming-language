@@ -1,0 +1,14 @@
+class Cell[T]:
+    value: T
+    fn init(self, v:T):
+        self.value=v
+    fn get(self)->T:
+        return self.value
+    fn replace(self,v:T)->T:
+        let old:T=self.value
+        self.value=v
+        return old
+fn main():
+    let a=Cell[int](42)
+    let b=Cell[string]("yes")
+    println(a.replace(9),a.get(),b.replace("ok"),b.get())

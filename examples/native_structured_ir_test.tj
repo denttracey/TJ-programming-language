@@ -1,0 +1,98 @@
+# Functions with an eligible scalar CFG use the structured IR. Managed
+# operations, mutable state and unsupported arithmetic use the reference path.
+fn arithmetic(a: int, b: int) -> int:
+    return (a + 3) * b - a
+
+fn choose(a: int, b: int) -> int:
+    if a < b:
+        if a != 0:
+            return a * b
+        else:
+            return b + 1
+    else:
+        return a - b
+
+fn equality(a: int, b: int) -> int:
+    if a == b:
+        return 1
+    else:
+        return 0
+
+fn ge(a: int, b: int) -> int:
+    if a >= b:
+        return 1
+    else:
+        return 0
+
+fn maximum() -> int:
+    return 9223372036854775807
+
+fn managed(a: []int) -> int:
+    return a[0] + 1
+
+fn localSlots(a: int) -> int:
+    let initial: int = a + 1
+    var n: int = initial * 2
+    n += a
+    n--
+    n = n - 2
+    return n
+
+fn forward(a: int) -> int:
+    return nextValue(a) + localSlots(a)
+
+fn nextValue(a: int) -> int:
+    return a * 2
+
+fn recursive(n: int) -> int:
+    if n <= 0:
+        return 0
+    else:
+        return n + recursive(n - 1)
+
+# A known typed signature does not imply purity: this function allocates and
+# may collect, so callers must retain their normal GC frame and safepoints.
+fn allocating(a: int) -> int:
+    let values = []int{a, a + 1}
+    return values[1]
+
+fn callAllocating(a: int) -> int:
+    return allocating(a) + 1
+
+fn division(a: int, b: int) -> int:
+    return a / b
+
+fn counted(n: int) -> int:
+    var i: int = 0
+    var sum: int = 0
+    while i < n:
+        sum += arithmetic(i, 2)
+        i += 1
+    return sum
+
+fn worker(n: int) -> int:
+    var i: int = 0
+    var sum: int = 0
+    while i < n:
+        sum += choose(i, 5)
+        if i % 8 == 0:
+            taskYield()
+        i += 1
+    return sum
+
+fn main():
+    if arithmetic(4, 3) != 17 || arithmetic(-4, 3) != 1:
+        throw "arithmetic changed"
+    if choose(3, 5) != 15 || choose(0, 5) != 6 || choose(5, 3) != 2 || choose(-2, 5) != -10:
+        throw "conditional changed"
+    if equality(3, 3) != 1 || equality(2, 3) != 0 || ge(-1, -2) != 1 || ge(1, 2) != 0:
+        throw "comparison changed"
+    if maximum() != 9223372036854775807 || managed([]int{7}) != 8 || division(9, 2) != 4 || counted(4) != 30:
+        throw "fallback or constant changed"
+    if localSlots(4) != 11 || forward(4) != 19 || recursive(5) != 15 || callAllocating(7) != 9:
+        throw "structured calls or memory changed"
+    let a = spawn(worker, 10)
+    let b = spawn(worker, 10)
+    if join(a) != 66 || join(b) != 66:
+        throw "task execution changed"
+    println("Structured scalar IR: PASS")

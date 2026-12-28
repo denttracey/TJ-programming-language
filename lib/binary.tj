@@ -1,0 +1,182 @@
+# Shared byte order, bit streams and CRC helpers for the native formats.
+namespace binary
+
+import "lib/archive_io"
+
+fn requireSpan(data: bytes, offset: int, count: int):
+    if offset < 0 || count < 0 || offset > len(data) || count > len(data) - offset:
+        throw "truncated binary data"
+
+fn little(data: bytes, offset: int, width: int) -> int:
+    if width < 0 || width > 7:
+        throw "invalid integer width"
+    binary::requireSpan(data, offset, width)
+    var value = 0
+    var i = width
+    while i > 0:
+        i -= 1
+        value = value * 256 + data[offset + i]
+    return value
+
+fn big(data: bytes, offset: int, width: int) -> int:
+    if width < 0 || width > 7:
+        throw "invalid integer width"
+    binary::requireSpan(data, offset, width)
+    var value = 0
+    var i = 0
+    while i < width:
+        value = value * 256 + data[offset + i]
+        i += 1
+    return value
+
+fn putLittle(out: bytearray, value: int, width: int):
+    var x = value
+    var i = 0
+    while i < width:
+        out.append(x % 256)
+        x /= 256
+        i += 1
+
+fn putBig(out: bytearray, value: int, width: int):
+    var divisor = 1
+    var i = 1
+    while i < width:
+        divisor *= 256
+        i += 1
+    i = 0
+    while i < width:
+        out.append(value / divisor % 256)
+        divisor /= 256
+        i += 1
+
+fn zeros(count: int) -> []int:
+    let values = []int{}
+    var i = 0
+    while i < count:
+        push(values, 0)
+        i += 1
+    return values
+
+fn xorTable() -> bytes:
+    return bytes.fromhex("000102030405060708090a0b0c0d0e0f010003020504070609080b0a0d0c0f0e02030001060704050a0b08090e0f0c0d03020100070605040b0a09080f0e0d0c04050607000102030c0d0e0f08090a0b05040706010003020d0c0f0e09080b0a06070405020300010e0f0c0d0a0b080907060504030201000f0e0d0c0b0a090808090a0b0c0d0e0f000102030405060709080b0a0d0c0f0e01000302050407060a0b08090e0f0c0d02030001060704050b0a09080f0e0d0c03020100070605040c0d0e0f08090a0b04050607000102030d0c0f0e09080b0a05040706010003020e0f0c0d0a0b080906070405020300010f0e0d0c0b0a09080706050403020100")
+
+fn xorByte(table: bytes, a: int, b: int) -> int:
+    return table[a / 16 * 16 + b / 16] * 16 + table[a % 16 * 16 + b % 16]
+
+fn xorWord(table: bytes, a: int, b: int) -> int:
+    return binary::xorByte(table, a / 16777216, b / 16777216) * 16777216 + binary::xorByte(table, a / 65536 % 256, b / 65536 % 256) * 65536 + binary::xorByte(table, a / 256 % 256, b / 256 % 256) * 256 + binary::xorByte(table, a % 256, b % 256)
+
+fn andWord(table: bytes, a: int, b: int) -> int:
+    return (a + b - binary::xorWord(table, a, b)) / 2
+
+fn powers() -> []int:
+    let result = []int{1}
+    var p = 1
+    while len(result) <= 32:
+        p *= 2
+        push(result, p)
+    return result
+
+# Only one byte of lookahead is retained. Aligning preserves the next
+# untouched input byte, useful when a codec is embedded in a container.
+struct BitReader:
+    file: bool
+    stream: archiveio::Reader
+    source: bytes
+    pos: int
+    end: int
+    word: int
+    bits: int
+    msb: bool
+    powers: []int
+
+fn reader(data: bytes, start: int, end: int, msb: bool) -> binary::BitReader:
+    if start < 0 || end < start || end > len(data):
+        throw "invalid bit stream bounds"
+    return binary::BitReader{file: false, stream: archiveio::emptyReader(), source: data, pos: start, end: end, word: 0, bits: 0, msb: msb, powers: binary::powers()}
+
+fn fileReader(stream: archiveio::Reader, start: int, end: int, msb: bool) -> binary::BitReader:
+    if start < 0 || end < start || end > stream.size:
+        throw "invalid file bit stream bounds"
+    return binary::BitReader{file: true, stream: stream, source: bytes.fromhex(""), pos: start, end: end, word: 0, bits: 0, msb: msb, powers: binary::powers()}
+
+fn readBits(input: binary::BitReader, width: int) -> int:
+    if width < 0 || width > 32:
+        throw "invalid bit width"
+    var left = width
+    var value = 0
+    var offset = 0
+    while left > 0:
+        if input.bits == 0:
+            if input.pos == input.end:
+                throw "truncated bit stream"
+            if input.file:
+                input.word = archiveio::octet(input.stream, input.pos)
+            else:
+                input.word = input.source[input.pos]
+            input.pos += 1
+            input.bits = 8
+        var count = left
+        if count > input.bits:
+            count = input.bits
+        let power = input.powers[count]
+        if input.msb:
+            let divisor = input.powers[input.bits - count]
+            value = value * power + input.word / divisor
+            input.word %= divisor
+        else:
+            value += (input.word % power) * input.powers[offset]
+            input.word /= power
+            offset += count
+        input.bits -= count
+        left -= count
+    return value
+
+fn align(input: binary::BitReader):
+    input.word = 0
+    input.bits = 0
+
+struct BitWriter:
+    out: bytearray
+    word: int
+    bits: int
+    msb: bool
+    powers: []int
+
+fn writer(msb: bool) -> binary::BitWriter:
+    return binary::BitWriter{out: bytearray(), word: 0, bits: 0, msb: msb, powers: binary::powers()}
+
+fn writeBits(output: binary::BitWriter, value: int, width: int):
+    var left = width
+    var x = value
+    while left > 0:
+        var count = 8 - output.bits
+        if count > left:
+            count = left
+        let power = output.powers[count]
+        if output.msb:
+            let divisor = output.powers[left - count]
+            output.word = output.word * power + x / divisor
+            x %= divisor
+        else:
+            output.word += (x % power) * output.powers[output.bits]
+            x /= power
+        output.bits += count
+        left -= count
+        if output.bits == 8:
+            output.out.append(output.word)
+            output.word = 0
+            output.bits = 0
+
+fn finish(output: binary::BitWriter):
+    if output.bits == 0:
+        return
+    if output.msb:
+        output.word *= output.powers[8 - output.bits]
+    output.out.append(output.word)
+    output.word = 0
+    output.bits = 0
+
+# Reflected CRC-32 used by gzip, ZIP and the .xz stream headers.
+fn crc32(data: bytes, offset: int, count: int) -> int:
+    return archiveCRC32(data, offset, count, 0)

@@ -1,0 +1,6 @@
+import "first" as left
+import "second" as right
+fn main():
+    let a: left::Box[int] = left::make(20)
+    let b: right::Box[int] = right::make(22)
+    println(a.value+b.value,left::total()+right::number())

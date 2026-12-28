@@ -1,0 +1,3749 @@
+[
+  {
+    "name": "mapHas",
+    "symbol": "tj_map_has",
+    "returns": "bool",
+    "params": [
+      "any",
+      "any"
+    ],
+    "vm_sync": false,
+    "polymorphic": true,
+    "throws": true
+  },
+  {
+    "name": "mapGet",
+    "symbol": "tj_map_get",
+    "returns": "any",
+    "params": [
+      "any",
+      "any",
+      "any"
+    ],
+    "vm_sync": false,
+    "polymorphic": true,
+    "throws": true
+  },
+  {
+    "name": "mapKeys",
+    "symbol": "tj_map_keys",
+    "returns": "any",
+    "params": [
+      "any"
+    ],
+    "vm_sync": false,
+    "polymorphic": true,
+    "throws": true
+  },
+  {
+    "name": "iterationSequence",
+    "symbol": "tj_iteration_sequence",
+    "returns": "any",
+    "params": [
+      "any"
+    ],
+    "vm_sync": false,
+    "polymorphic": true,
+    "throws": true
+  },
+  {
+    "name": "mapInt",
+    "symbol": "tj_map_int",
+    "returns": "int",
+    "params": [
+      "map[string]any",
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "compilerStringByteLen",
+    "symbol": "tj_compiler_string_byte_len",
+    "returns": "int",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "compilerStringByteAt",
+    "symbol": "tj_compiler_string_byte_at",
+    "returns": "int",
+    "params": [
+      "string",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "compilerPackedGet",
+    "symbol": "tj_compiler_packed_get",
+    "returns": "int",
+    "params": [
+      "any",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "compilerPackedLen",
+    "symbol": "tj_compiler_packed_len",
+    "returns": "int",
+    "params": [
+      "any"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "compilerPackedPush",
+    "symbol": "tj_compiler_packed_push",
+    "returns": "bool",
+    "params": [
+      "any",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "compilerPackedSet",
+    "symbol": "tj_compiler_packed_set",
+    "returns": "bool",
+    "params": [
+      "any",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "compilerPackedFill",
+    "symbol": "tj_compiler_packed_fill",
+    "returns": "int",
+    "params": [
+      "any",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "compilerPackedRetire",
+    "symbol": "tj_compiler_packed_retire",
+    "returns": "bool",
+    "params": [
+      "any",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "compilerPackedSeal",
+    "symbol": "tj_compiler_packed_seal",
+    "returns": "bytes",
+    "params": [
+      "any"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "compilerPackedTake",
+    "symbol": "tj_compiler_packed_take",
+    "returns": "bytes",
+    "params": [
+      "any"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "compilerPackedValidateRows",
+    "symbol": "tj_compiler_packed_validate_rows",
+    "returns": "int",
+    "params": [
+      "any",
+      "any",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "compilerPackedSpanGet",
+    "symbol": "tj_compiler_packed_span_get",
+    "returns": "int",
+    "params": [
+      "any",
+      "int",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "compilerPackedRemap",
+    "symbol": "tj_compiler_packed_remap",
+    "returns": "int",
+    "params": [
+      "any",
+      "any",
+      "any",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "compilerPackedIndexBlock",
+    "symbol": "tj_compiler_packed_index_block",
+    "returns": "int",
+    "params": [
+      "any",
+      "any",
+      "any",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "compilerPackedDefAt",
+    "symbol": "tj_compiler_packed_def_at",
+    "returns": "int",
+    "params": [
+      "any",
+      "any",
+      "any",
+      "int",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "compilerPackedCFG",
+    "symbol": "tj_compiler_packed_cfg",
+    "returns": "int",
+    "params": [
+      "any",
+      "any",
+      "any",
+      "any",
+      "any"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "compilerSealGraph",
+    "symbol": "tj_compiler_seal_graph",
+    "returns": "bool",
+    "params": [
+      "any"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "compilerSealRecord",
+    "symbol": "tj_compiler_seal_record",
+    "returns": "bool",
+    "params": [
+      "any"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "compilerArrayExtend",
+    "symbol": "tj_compiler_array_extend",
+    "returns": "bool",
+    "params": [
+      "any",
+      "any"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "compilerFormatSpan",
+    "symbol": "tj_compiler_format_span",
+    "returns": "string",
+    "params": [
+      "[]string",
+      "int",
+      "int",
+      "string",
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "compilerIRFormat",
+    "symbol": "tj_compiler_ir_format",
+    "returns": "bool",
+    "params": [
+      "[]string",
+      "int",
+      "int",
+      "string",
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "compilerArrayTruncate",
+    "symbol": "tj_compiler_array_truncate",
+    "returns": "bool",
+    "params": [
+      "any",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "compilerArenaPhase",
+    "symbol": "tj_compiler_arena_phase",
+    "returns": "bool",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "compilerFunctionProfile",
+    "symbol": "tj_compiler_function_profile",
+    "returns": "bool",
+    "params": [
+      "string",
+      "string",
+      "bool"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": false
+  },
+  {
+    "name": "taskCancel",
+    "symbol": "tj_sync_task_cancel",
+    "returns": "bool",
+    "params": [
+      "int"
+    ],
+    "vm_sync": true,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "taskCancelled",
+    "symbol": "tj_sync_task_cancelled",
+    "returns": "bool",
+    "params": [],
+    "vm_sync": true,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "mutexCreate",
+    "symbol": "tj_sync_mutex_create",
+    "returns": "int",
+    "params": [],
+    "vm_sync": true,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "mutexLock",
+    "symbol": "tj_sync_mutex_lock",
+    "returns": "bool",
+    "params": [
+      "int"
+    ],
+    "vm_sync": true,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "mutexUnlock",
+    "symbol": "tj_sync_mutex_unlock",
+    "returns": "bool",
+    "params": [
+      "int"
+    ],
+    "vm_sync": true,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "mutexDestroy",
+    "symbol": "tj_sync_mutex_destroy",
+    "returns": "bool",
+    "params": [
+      "int"
+    ],
+    "vm_sync": true,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "atomicInt",
+    "symbol": "tj_sync_atomic_create",
+    "returns": "int",
+    "params": [
+      "int"
+    ],
+    "vm_sync": true,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "atomicLoad",
+    "symbol": "tj_sync_atomic_load",
+    "returns": "int",
+    "params": [
+      "int"
+    ],
+    "vm_sync": true,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "atomicAdd",
+    "symbol": "tj_sync_atomic_add",
+    "returns": "int",
+    "params": [
+      "int",
+      "int"
+    ],
+    "vm_sync": true,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "atomicStore",
+    "symbol": "tj_sync_atomic_store",
+    "returns": "bool",
+    "params": [
+      "int",
+      "int"
+    ],
+    "vm_sync": true,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "atomicDestroy",
+    "symbol": "tj_sync_atomic_destroy",
+    "returns": "bool",
+    "params": [
+      "int"
+    ],
+    "vm_sync": true,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "channelCreate",
+    "symbol": "tj_sync_channel_create",
+    "returns": "int",
+    "params": [
+      "int"
+    ],
+    "vm_sync": true,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "channelSend",
+    "symbol": "tj_sync_channel_send",
+    "returns": "bool",
+    "params": [
+      "int",
+      "any"
+    ],
+    "vm_sync": true,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "channelReceive",
+    "symbol": "tj_sync_channel_receive",
+    "returns": "any",
+    "params": [
+      "int"
+    ],
+    "vm_sync": true,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "channelReceiveInt",
+    "symbol": "tj_sync_channel_receive_int",
+    "returns": "int",
+    "params": [
+      "int"
+    ],
+    "vm_sync": true,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "channelReceiveString",
+    "symbol": "tj_sync_channel_receive_string",
+    "returns": "string",
+    "params": [
+      "int"
+    ],
+    "vm_sync": true,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "channelClose",
+    "symbol": "tj_sync_channel_close",
+    "returns": "bool",
+    "params": [
+      "int"
+    ],
+    "vm_sync": true,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "channelDestroy",
+    "symbol": "tj_sync_channel_destroy",
+    "returns": "bool",
+    "params": [
+      "int"
+    ],
+    "vm_sync": true,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "tcpConnectTimeout",
+    "symbol": "tj_tcp_connect_timeout",
+    "returns": "int",
+    "params": [
+      "string",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "tcpConnect",
+    "symbol": "tj_tcp_connect",
+    "returns": "int",
+    "params": [
+      "string",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "tcpPollMany",
+    "symbol": "tj_tcp_poll_many",
+    "returns": "[]int",
+    "params": [
+      "[]int",
+      "[]int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "tcpConnectStart",
+    "symbol": "tj_tcp_connect_start",
+    "returns": "int",
+    "params": [
+      "string",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "tcpConnectStatus",
+    "symbol": "tj_tcp_connect_status",
+    "returns": "int",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "udpExchangeHex",
+    "symbol": "tj_udp_exchange_hex",
+    "returns": "string",
+    "params": [
+      "string",
+      "int",
+      "string",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "join",
+    "symbol": "tj_task_join",
+    "returns": "int",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "taskYield",
+    "symbol": "tj_task_yield",
+    "returns": "bool",
+    "params": [],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "fileExists",
+    "symbol": "tj_file_exists",
+    "returns": "bool",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "getEnv",
+    "symbol": "tj_get_env",
+    "returns": "string",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "canonicalPath",
+    "symbol": "tj_canonical_path",
+    "returns": "string",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "executablePath",
+    "symbol": "tj_executable_path",
+    "returns": "string",
+    "params": [],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "printToken",
+    "symbol": "tj_print_token",
+    "returns": "void",
+    "params": [
+      "string",
+      "string",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "input",
+    "symbol": "tj_input",
+    "returns": "string",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "readFile",
+    "symbol": "tj_read_file",
+    "returns": "string",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "writeFile",
+    "symbol": "tj_write_file",
+    "returns": "bool",
+    "params": [
+      "string",
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "monotonicMillis",
+    "symbol": "tj_monotonic_millis",
+    "returns": "int",
+    "params": [],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": false
+  },
+  {
+    "name": "compilerStartWorkers",
+    "symbol": "tj_compiler_start_workers",
+    "returns": "int",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "compilerBuildTempDir",
+    "symbol": "tj_compiler_build_temp_dir",
+    "returns": "string",
+    "params": [],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "compilerEpoch",
+    "symbol": "tj_compiler_epoch",
+    "returns": "bool",
+    "params": [],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "compilerGCProfile",
+    "symbol": "tj_compiler_gc_profile",
+    "returns": "bool",
+    "params": [],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "unixSeconds",
+    "symbol": "tj_unix_seconds",
+    "returns": "int",
+    "params": [],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": false
+  },
+  {
+    "name": "args",
+    "symbol": "tj_args",
+    "returns": "[]string",
+    "params": [],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "arg",
+    "symbol": "tj_arg",
+    "returns": "string",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "joinStrings",
+    "symbol": "tj_join_strings",
+    "returns": "string",
+    "params": [
+      "[]string",
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "exit",
+    "symbol": "tj_exit",
+    "returns": "void",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "toInt",
+    "symbol": "tj_to_int",
+    "returns": "int",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "httpSeedPiece",
+    "symbol": "tj_http_seed_piece",
+    "returns": "bool",
+    "params": [
+      "string",
+      "string",
+      "int",
+      "int",
+      "int",
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "httpSeedBatchStart",
+    "symbol": "tj_http_seed_batch_start",
+    "returns": "int",
+    "params": [
+      "string",
+      "string",
+      "int",
+      "int",
+      "int",
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "httpSeedBatchPoll",
+    "symbol": "tj_http_seed_batch_poll",
+    "returns": "int",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "httpSeedBatchCancel",
+    "symbol": "tj_http_seed_batch_cancel",
+    "returns": "int",
+    "params": [],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "httpSeedBatch",
+    "symbol": "tj_http_seed_batch",
+    "returns": "int",
+    "params": [
+      "string",
+      "string",
+      "int",
+      "int",
+      "int",
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "httpsGetHex",
+    "symbol": "tj_https_get_hex",
+    "returns": "string",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "httpsGetHexWithAgent",
+    "symbol": "tj_https_get_hex_with_agent",
+    "returns": "string",
+    "params": [
+      "string",
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "httpsGetRaw",
+    "symbol": "tj_https_get_raw",
+    "returns": "[]any",
+    "params": [
+      "string",
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "tcpSendSomeBytes",
+    "symbol": "tj_tcp_send_some_bytes",
+    "returns": "int",
+    "params": [
+      "int",
+      "bytes|bytearray",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "tcpRecvInto",
+    "symbol": "tj_tcp_recv_into",
+    "returns": "int",
+    "params": [
+      "int",
+      "bytearray",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "tcpSendBytes",
+    "symbol": "tj_tcp_send_bytes",
+    "returns": "bool",
+    "params": [
+      "int",
+      "bytes|bytearray"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "tcpRecvBytes",
+    "symbol": "tj_tcp_recv_bytes",
+    "returns": "bytes",
+    "params": [
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "sha1Bytes",
+    "symbol": "tj_sha1_bytes",
+    "returns": "string",
+    "params": [
+      "bytes|bytearray"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "readFileBytesAt",
+    "symbol": "tj_read_file_bytes_at",
+    "returns": "bytes",
+    "params": [
+      "string",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "writeFileBytesAt",
+    "symbol": "tj_write_file_bytes_at",
+    "returns": "bool",
+    "params": [
+      "string",
+      "int",
+      "bytes|bytearray",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "tcpSendHex",
+    "symbol": "tj_tcp_send_hex",
+    "returns": "bool",
+    "params": [
+      "int",
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "tcpRecvHex",
+    "symbol": "tj_tcp_recv_hex",
+    "returns": "string",
+    "params": [
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "tcpPollReadable",
+    "symbol": "tj_tcp_poll_readable",
+    "returns": "int",
+    "params": [
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "tcpClose",
+    "symbol": "tj_tcp_close",
+    "returns": "bool",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "bytesFromHex",
+    "symbol": "tj_bytes_fromhex",
+    "returns": "bytes",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "bytesHex",
+    "symbol": "tj_bytes_hex",
+    "returns": "string",
+    "params": [
+      "bytes"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "bytesEncode",
+    "symbol": "tj_bytes_encode",
+    "returns": "bytes",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "bytesDecode",
+    "symbol": "tj_bytes_decode",
+    "returns": "string",
+    "params": [
+      "bytes"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "htmlEscapeAppend",
+    "symbol": "tj_html_escape_append",
+    "returns": "bool",
+    "params": [
+      "bytearray",
+      "string",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "bytesSlice",
+    "symbol": "tj_bytes_slice",
+    "returns": "bytes",
+    "params": [
+      "bytes",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "readBytes",
+    "symbol": "tj_read_bytes",
+    "returns": "bytes",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "writeBytes",
+    "symbol": "tj_write_bytes",
+    "returns": "bool",
+    "params": [
+      "string",
+      "bytes"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "hexByteAt",
+    "symbol": "tj_hex_byte",
+    "returns": "int",
+    "params": [
+      "string",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "hexToText",
+    "symbol": "tj_hex_to_text",
+    "returns": "string",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "readFileHex",
+    "symbol": "tj_read_file_hex",
+    "returns": "string",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "makeDirs",
+    "symbol": "tj_make_dirs",
+    "returns": "bool",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "makePrivateDirectory",
+    "symbol": "tj_make_private_directory",
+    "returns": "bool",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "writeFileHex",
+    "symbol": "tj_write_file_hex",
+    "returns": "bool",
+    "params": [
+      "string",
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "readFileHexAt",
+    "symbol": "tj_read_file_hex_at",
+    "returns": "string",
+    "params": [
+      "string",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "writeFileHexAt",
+    "symbol": "tj_write_file_hex_at",
+    "returns": "bool",
+    "params": [
+      "string",
+      "int",
+      "string",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "netJobStart",
+    "symbol": "tj_net_job_start",
+    "returns": "int",
+    "params": [
+      "int",
+      "string",
+      "int",
+      "string",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "netJobPoll",
+    "symbol": "tj_net_job_poll",
+    "returns": "string",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "netJobCancel",
+    "symbol": "tj_net_job_cancel",
+    "returns": "bool",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "sha1Hex",
+    "symbol": "tj_sha1_hex",
+    "returns": "string",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "runProcess",
+    "symbol": "tj_run_process",
+    "returns": "int",
+    "params": [
+      "string",
+      "[]string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "len",
+    "symbol": "tj_len",
+    "returns": "int",
+    "params": [
+      "any"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "charAt",
+    "symbol": "tj_char_at",
+    "returns": "string",
+    "params": [
+      "string",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "ord",
+    "symbol": "tj_ord",
+    "returns": "int",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "isDigit",
+    "symbol": "tj_is_digit",
+    "returns": "bool",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "isLetter",
+    "symbol": "tj_is_letter",
+    "returns": "bool",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "isSpace",
+    "symbol": "tj_is_space",
+    "returns": "bool",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "intToString",
+    "symbol": "tj_int_string",
+    "returns": "string",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": false
+  },
+  {
+    "name": "split",
+    "symbol": "tj_split",
+    "returns": "[]string",
+    "params": [
+      "string",
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "toLower",
+    "symbol": "tj_lower",
+    "returns": "string",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "toUpper",
+    "symbol": "tj_upper",
+    "returns": "string",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "toString",
+    "symbol": "tj_to_string",
+    "returns": "string",
+    "params": [
+      "any"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "substr",
+    "symbol": "tj_substr",
+    "returns": "string",
+    "params": [
+      "string",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "asBytes",
+    "symbol": "tj_as_bytes",
+    "returns": "bytes",
+    "params": [
+      "any|bytes"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "asBytearray",
+    "symbol": "tj_as_bytearray",
+    "returns": "bytearray",
+    "params": [
+      "any|bytearray"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "bytes",
+    "symbol": "tj_buffer_freeze",
+    "returns": "bytes",
+    "params": [
+      "bytes|bytearray"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "spawn",
+    "symbol": "tj_task_spawn",
+    "returns": "int",
+    "params": [
+      "named-worker",
+      "any"
+    ],
+    "vm_sync": false,
+    "polymorphic": true,
+    "special": true,
+    "throws": true
+  },
+  {
+    "name": "print",
+    "symbol": "tj_print_fixed_no_newline",
+    "returns": "void",
+    "params": [
+      "any..."
+    ],
+    "vm_sync": false,
+    "polymorphic": true,
+    "special": true,
+    "throws": true
+  },
+  {
+    "name": "println",
+    "symbol": "tj_print_fixed",
+    "returns": "void",
+    "params": [
+      "any..."
+    ],
+    "vm_sync": false,
+    "polymorphic": true,
+    "special": true,
+    "throws": true
+  },
+  {
+    "name": "printError",
+    "symbol": "tj_print_error_fixed",
+    "returns": "void",
+    "params": [
+      "any..."
+    ],
+    "vm_sync": false,
+    "polymorphic": true,
+    "special": true,
+    "throws": true
+  },
+  {
+    "name": "push",
+    "symbol": "tj_push",
+    "returns": "void",
+    "params": [
+      "array",
+      "element"
+    ],
+    "vm_sync": false,
+    "polymorphic": true,
+    "special": true,
+    "throws": true
+  },
+  {
+    "name": "bytearray",
+    "symbol": "tj_bytearray",
+    "returns": "bytearray",
+    "params": [
+      "int?"
+    ],
+    "vm_sync": false,
+    "polymorphic": true,
+    "special": true,
+    "throws": true
+  },
+  {
+    "name": "isInt",
+    "symbol": "tj_is_int",
+    "returns": "bool",
+    "params": [
+      "any"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "asInt",
+    "symbol": "tj_as_int",
+    "returns": "int",
+    "params": [
+      "any"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "isFloat",
+    "symbol": "tj_is_float",
+    "returns": "bool",
+    "params": [
+      "any"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "asFloat",
+    "symbol": "tj_as_float",
+    "returns": "float64",
+    "params": [
+      "any"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "isBool",
+    "symbol": "tj_is_bool",
+    "returns": "bool",
+    "params": [
+      "any"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "asBool",
+    "symbol": "tj_as_bool",
+    "returns": "bool",
+    "params": [
+      "any"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "isString",
+    "symbol": "tj_is_string",
+    "returns": "bool",
+    "params": [
+      "any"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "asString",
+    "symbol": "tj_as_string",
+    "returns": "string",
+    "params": [
+      "any"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "isBytes",
+    "symbol": "tj_is_bytes",
+    "returns": "bool",
+    "params": [
+      "any"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "isBytearray",
+    "symbol": "tj_is_bytearray",
+    "returns": "bool",
+    "params": [
+      "any"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "sequenceLen",
+    "symbol": "tj_sequence_len",
+    "returns": "int",
+    "params": [
+      "sequence"
+    ],
+    "vm_sync": false,
+    "polymorphic": true,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "isType",
+    "symbol": "tj_is_type",
+    "returns": "bool",
+    "params": [
+      "any",
+      "concrete-type-literal"
+    ],
+    "vm_sync": false,
+    "polymorphic": true,
+    "throws": true
+  },
+  {
+    "name": "asType",
+    "symbol": "tj_as_type",
+    "returns": "any",
+    "params": [
+      "any",
+      "concrete-type-literal"
+    ],
+    "vm_sync": false,
+    "polymorphic": true,
+    "throws": true
+  },
+  {
+    "name": "bytearray.append",
+    "receiver": "bytearray",
+    "method": "append",
+    "params": [
+      "int"
+    ],
+    "returns": "bool",
+    "symbol": "tj_buffer_append",
+    "vm_builtin": "buffer_append",
+    "polymorphic": false,
+    "vm_sync": false,
+    "throws": true
+  },
+  {
+    "name": "bytearray.extend",
+    "receiver": "bytearray",
+    "method": "extend",
+    "params": [
+      "binary"
+    ],
+    "returns": "bool",
+    "symbol": "tj_buffer_extend",
+    "vm_builtin": "buffer_extend",
+    "polymorphic": false,
+    "vm_sync": false,
+    "throws": true
+  },
+  {
+    "name": "bytearray.writeAt",
+    "receiver": "bytearray",
+    "method": "writeAt",
+    "params": [
+      "int",
+      "binary"
+    ],
+    "returns": "bool",
+    "symbol": "tj_buffer_writeAt",
+    "vm_builtin": "buffer_writeAt",
+    "polymorphic": false,
+    "vm_sync": false,
+    "throws": true
+  },
+  {
+    "name": "bytearray.readAt",
+    "receiver": "bytearray",
+    "method": "readAt",
+    "params": [
+      "int",
+      "int"
+    ],
+    "returns": "bytes",
+    "symbol": "tj_buffer_readAt",
+    "vm_builtin": "buffer_readAt",
+    "polymorphic": false,
+    "vm_sync": false,
+    "throws": true
+  },
+  {
+    "name": "bytearray.consume",
+    "receiver": "bytearray",
+    "method": "consume",
+    "params": [
+      "int"
+    ],
+    "returns": "bool",
+    "symbol": "tj_buffer_consume",
+    "vm_builtin": "buffer_consume",
+    "polymorphic": false,
+    "vm_sync": false,
+    "throws": true
+  },
+  {
+    "name": "bytearray.clear",
+    "receiver": "bytearray",
+    "method": "clear",
+    "params": [],
+    "returns": "bool",
+    "symbol": "tj_buffer_clear",
+    "vm_builtin": "buffer_clear",
+    "polymorphic": false,
+    "vm_sync": false,
+    "throws": true
+  },
+  {
+    "name": "bytearray.reserve",
+    "receiver": "bytearray",
+    "method": "reserve",
+    "params": [
+      "int"
+    ],
+    "returns": "bool",
+    "symbol": "tj_buffer_reserve_op",
+    "vm_builtin": "buffer_reserve",
+    "polymorphic": false,
+    "vm_sync": false,
+    "throws": true
+  },
+  {
+    "name": "bytearray.length",
+    "receiver": "bytearray",
+    "method": "length",
+    "params": [],
+    "returns": "int",
+    "symbol": "tj_buffer_length",
+    "vm_builtin": "buffer_length",
+    "polymorphic": false,
+    "vm_sync": false,
+    "throws": true
+  },
+  {
+    "name": "bytearray.freeze",
+    "receiver": "bytearray",
+    "method": "freeze",
+    "params": [],
+    "returns": "bytes",
+    "symbol": "tj_buffer_freeze",
+    "vm_builtin": "buffer_freeze",
+    "polymorphic": false,
+    "vm_sync": false,
+    "throws": true
+  },
+  {
+    "name": "bytearray.hex",
+    "receiver": "bytearray",
+    "method": "hex",
+    "params": [],
+    "returns": "string",
+    "symbol": "tj_bytes_hex",
+    "vm_builtin": "buffer_hex",
+    "polymorphic": false,
+    "vm_sync": false,
+    "throws": true
+  },
+  {
+    "name": "string.encode",
+    "receiver": "string",
+    "method": "encode",
+    "params": [],
+    "returns": "bytes",
+    "symbol": "tj_bytes_encode",
+    "vm_builtin": "bytesEncode",
+    "polymorphic": false,
+    "vm_sync": false,
+    "throws": true
+  },
+  {
+    "name": "bytes.hex",
+    "receiver": "bytes",
+    "method": "hex",
+    "params": [],
+    "returns": "string",
+    "symbol": "tj_bytes_hex",
+    "vm_builtin": "bytesHex",
+    "polymorphic": false,
+    "vm_sync": false,
+    "throws": true
+  },
+  {
+    "name": "bytes.decode",
+    "receiver": "bytes",
+    "method": "decode",
+    "params": [],
+    "returns": "string",
+    "symbol": "tj_bytes_decode",
+    "vm_builtin": "bytesDecode",
+    "polymorphic": false,
+    "vm_sync": false,
+    "throws": true
+  },
+  {
+    "name": "bytes.slice",
+    "receiver": "bytes",
+    "method": "slice",
+    "params": [
+      "int",
+      "int"
+    ],
+    "returns": "bytes",
+    "symbol": "tj_bytes_slice",
+    "vm_builtin": "bytesSlice",
+    "polymorphic": false,
+    "vm_sync": false,
+    "throws": true
+  },
+  {
+    "name": "bytes.find",
+    "receiver": "bytes",
+    "method": "find",
+    "params": [
+      "bytes"
+    ],
+    "returns": "int",
+    "symbol": "tj_bytes_find",
+    "vm_builtin": "bytesFind",
+    "polymorphic": false,
+    "vm_sync": false,
+    "throws": true
+  },
+  {
+    "name": "bytes.startswith",
+    "receiver": "bytes",
+    "method": "startswith",
+    "params": [
+      "bytes"
+    ],
+    "returns": "bool",
+    "symbol": "tj_bytes_startswith",
+    "vm_builtin": "bytesStartswith",
+    "polymorphic": false,
+    "vm_sync": false,
+    "throws": true
+  },
+  {
+    "name": "bytes.endswith",
+    "receiver": "bytes",
+    "method": "endswith",
+    "params": [
+      "bytes"
+    ],
+    "returns": "bool",
+    "symbol": "tj_bytes_endswith",
+    "vm_builtin": "bytesEndswith",
+    "polymorphic": false,
+    "vm_sync": false,
+    "throws": true
+  },
+  {
+    "name": "bytes.count",
+    "receiver": "bytes",
+    "method": "count",
+    "params": [
+      "bytes"
+    ],
+    "returns": "int",
+    "symbol": "tj_bytes_count",
+    "vm_builtin": "bytesCount",
+    "polymorphic": false,
+    "vm_sync": false,
+    "throws": true
+  },
+  {
+    "name": "bytes.concat",
+    "receiver": "bytes",
+    "method": "concat",
+    "params": [
+      "bytes"
+    ],
+    "returns": "bytes",
+    "symbol": "tj_bytes_concat",
+    "vm_builtin": "bytesConcat",
+    "polymorphic": false,
+    "vm_sync": false,
+    "throws": true
+  },
+  {
+    "name": "string.strip",
+    "receiver": "string",
+    "method": "strip",
+    "params": [],
+    "returns": "string",
+    "symbol": "tj_str_strip",
+    "vm_builtin": "",
+    "polymorphic": false,
+    "vm_sync": false,
+    "throws": true
+  },
+  {
+    "name": "string.lstrip",
+    "receiver": "string",
+    "method": "lstrip",
+    "params": [],
+    "returns": "string",
+    "symbol": "tj_str_lstrip",
+    "vm_builtin": "",
+    "polymorphic": false,
+    "vm_sync": false,
+    "throws": true
+  },
+  {
+    "name": "string.rstrip",
+    "receiver": "string",
+    "method": "rstrip",
+    "params": [],
+    "returns": "string",
+    "symbol": "tj_str_rstrip",
+    "vm_builtin": "",
+    "polymorphic": false,
+    "vm_sync": false,
+    "throws": true
+  },
+  {
+    "name": "string.lower",
+    "receiver": "string",
+    "method": "lower",
+    "params": [],
+    "returns": "string",
+    "symbol": "tj_str_lower",
+    "vm_builtin": "",
+    "polymorphic": false,
+    "vm_sync": false,
+    "throws": true
+  },
+  {
+    "name": "string.upper",
+    "receiver": "string",
+    "method": "upper",
+    "params": [],
+    "returns": "string",
+    "symbol": "tj_str_upper",
+    "vm_builtin": "",
+    "polymorphic": false,
+    "vm_sync": false,
+    "throws": true
+  },
+  {
+    "name": "string.capitalize",
+    "receiver": "string",
+    "method": "capitalize",
+    "params": [],
+    "returns": "string",
+    "symbol": "tj_str_capitalize",
+    "vm_builtin": "",
+    "polymorphic": false,
+    "vm_sync": false,
+    "throws": true
+  },
+  {
+    "name": "string.casefold",
+    "receiver": "string",
+    "method": "casefold",
+    "params": [],
+    "returns": "string",
+    "symbol": "tj_str_casefold",
+    "vm_builtin": "",
+    "polymorphic": false,
+    "vm_sync": false,
+    "throws": true
+  },
+  {
+    "name": "string.startswith",
+    "receiver": "string",
+    "method": "startswith",
+    "params": [
+      "string"
+    ],
+    "returns": "bool",
+    "symbol": "tj_str_startswith",
+    "vm_builtin": "",
+    "polymorphic": false,
+    "vm_sync": false,
+    "throws": true
+  },
+  {
+    "name": "string.endswith",
+    "receiver": "string",
+    "method": "endswith",
+    "params": [
+      "string"
+    ],
+    "returns": "bool",
+    "symbol": "tj_str_endswith",
+    "vm_builtin": "",
+    "polymorphic": false,
+    "vm_sync": false,
+    "throws": true
+  },
+  {
+    "name": "string.count",
+    "receiver": "string",
+    "method": "count",
+    "params": [
+      "string"
+    ],
+    "returns": "int",
+    "symbol": "tj_str_count",
+    "vm_builtin": "",
+    "polymorphic": false,
+    "vm_sync": false,
+    "throws": true
+  },
+  {
+    "name": "string.find",
+    "receiver": "string",
+    "method": "find",
+    "params": [
+      "string"
+    ],
+    "returns": "int",
+    "symbol": "tj_str_find",
+    "vm_builtin": "",
+    "polymorphic": false,
+    "vm_sync": false,
+    "throws": true
+  },
+  {
+    "name": "string.isdigit",
+    "receiver": "string",
+    "method": "isdigit",
+    "params": [],
+    "returns": "bool",
+    "symbol": "tj_str_isdigit",
+    "vm_builtin": "",
+    "polymorphic": false,
+    "vm_sync": false,
+    "throws": true
+  },
+  {
+    "name": "string.isalpha",
+    "receiver": "string",
+    "method": "isalpha",
+    "params": [],
+    "returns": "bool",
+    "symbol": "tj_str_isalpha",
+    "vm_builtin": "",
+    "polymorphic": false,
+    "vm_sync": false,
+    "throws": true
+  },
+  {
+    "name": "string.isalnum",
+    "receiver": "string",
+    "method": "isalnum",
+    "params": [],
+    "returns": "bool",
+    "symbol": "tj_str_isalnum",
+    "vm_builtin": "",
+    "polymorphic": false,
+    "vm_sync": false,
+    "throws": true
+  },
+  {
+    "name": "string.isspace",
+    "receiver": "string",
+    "method": "isspace",
+    "params": [],
+    "returns": "bool",
+    "symbol": "tj_str_isspace",
+    "vm_builtin": "",
+    "polymorphic": false,
+    "vm_sync": false,
+    "throws": true
+  },
+  {
+    "name": "parseInt",
+    "symbol": "tj_parse_int_checked",
+    "returns": "int",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "mathNativeUnary",
+    "symbol": "tj_math_unary",
+    "returns": "float64",
+    "params": [
+      "int",
+      "float64"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "mathNativeBinary",
+    "symbol": "tj_math_binary",
+    "returns": "float64",
+    "params": [
+      "int",
+      "float64",
+      "float64"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "mathNativeFma",
+    "symbol": "tj_math_fma",
+    "returns": "float64",
+    "params": [
+      "float64",
+      "float64",
+      "float64"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "mathNativePredicate",
+    "symbol": "tj_math_predicate",
+    "returns": "bool",
+    "params": [
+      "int",
+      "float64"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "mathNativeRound",
+    "symbol": "tj_math_round",
+    "returns": "int",
+    "params": [
+      "int",
+      "float64"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "mathNativeLdexp",
+    "symbol": "tj_math_ldexp",
+    "returns": "float64",
+    "params": [
+      "float64",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "mathNativeInteger",
+    "symbol": "tj_math_integer",
+    "returns": "int",
+    "params": [
+      "int",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "mathNativeFsum",
+    "symbol": "tj_math_fsum",
+    "returns": "float64",
+    "params": [
+      "[]float64"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "tcpListenLocal",
+    "symbol": "tj_tcp_listen_local",
+    "returns": "int",
+    "params": [
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "tcpAcceptReady",
+    "symbol": "tj_tcp_accept_ready",
+    "returns": "int",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "tcpLocalPort",
+    "symbol": "tj_tcp_local_port",
+    "returns": "int",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "tlsNativeAvailable",
+    "symbol": "tj_tls_available",
+    "returns": "bool",
+    "params": [],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "tlsNativeOpen",
+    "symbol": "tj_tls_open",
+    "returns": "int",
+    "params": [
+      "int",
+      "bool",
+      "string",
+      "string",
+      "string",
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "tlsNativeHandshake",
+    "symbol": "tj_tls_handshake",
+    "returns": "int",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "tlsNativeWrite",
+    "symbol": "tj_tls_write",
+    "returns": "int",
+    "params": [
+      "int",
+      "bytes",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "tlsNativeRead",
+    "symbol": "tj_tls_read",
+    "returns": "int",
+    "params": [
+      "int",
+      "bytearray",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "tlsNativeClose",
+    "symbol": "tj_tls_close",
+    "returns": "void",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "secureRandom",
+    "symbol": "tj_secure_random",
+    "returns": "bytes",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "tlsNativeContextCreate",
+    "symbol": "tj_tls_context_create",
+    "returns": "int",
+    "params": [
+      "bool",
+      "bool",
+      "string",
+      "string",
+      "string",
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "tlsNativeContextOpen",
+    "symbol": "tj_tls_context_open",
+    "returns": "int",
+    "params": [
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "tlsNativeContextClose",
+    "symbol": "tj_tls_context_close",
+    "returns": "void",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "tlsNativeResumed",
+    "symbol": "tj_tls_resumed",
+    "returns": "bool",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "privateFileRead",
+    "symbol": "tj_private_file_read",
+    "returns": "bytes",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "privateFileReplace",
+    "symbol": "tj_private_file_replace",
+    "returns": "void",
+    "params": [
+      "string",
+      "bytes"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "gzipNativeAvailable",
+    "symbol": "tj_gzip_available",
+    "returns": "bool",
+    "params": [],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "gzipNativeEncode",
+    "symbol": "tj_gzip_encode",
+    "returns": "bytes",
+    "params": [
+      "bytes"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "guiNativeOpen",
+    "symbol": "tj_gui_open",
+    "returns": "bool",
+    "params": [
+      "string",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "guiNativeAdd",
+    "symbol": "tj_gui_add",
+    "returns": "int",
+    "params": [
+      "int",
+      "string",
+      "int",
+      "int",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "guiNativeSet",
+    "symbol": "tj_gui_set",
+    "returns": "bool",
+    "params": [
+      "int",
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "guiNativeGet",
+    "symbol": "tj_gui_get",
+    "returns": "string",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "guiNativePoll",
+    "symbol": "tj_gui_poll",
+    "returns": "int",
+    "params": [],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "guiNativeClose",
+    "symbol": "tj_gui_close",
+    "returns": "bool",
+    "params": [],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "guiNativeCommand",
+    "symbol": "tj_gui_command",
+    "returns": "int",
+    "params": [
+      "int",
+      "int",
+      "string",
+      "int",
+      "int",
+      "int",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "guiNativeQuery",
+    "symbol": "tj_gui_query",
+    "returns": "string",
+    "params": [
+      "int",
+      "int",
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "childNativeStart",
+    "symbol": "tj_child_start",
+    "returns": "int",
+    "params": [
+      "string",
+      "[]string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "childNativeRead",
+    "symbol": "tj_child_read",
+    "returns": "bytes",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "childNativeStatus",
+    "symbol": "tj_child_status",
+    "returns": "int",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "childNativeSignal",
+    "symbol": "tj_child_signal",
+    "returns": "bool",
+    "params": [
+      "int",
+      "bool"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "childNativeClose",
+    "symbol": "tj_child_close",
+    "returns": "bool",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "compilerModuleGlobalInit",
+    "symbol": "tj_module_global_init",
+    "returns": "bool",
+    "params": [
+      "int",
+      "any"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "compilerModuleGlobalRead",
+    "symbol": "tj_module_global_read",
+    "returns": "any",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "compilerModuleGlobalWrite",
+    "symbol": "tj_module_global_write",
+    "returns": "bool",
+    "params": [
+      "int",
+      "any"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "compilerSelectStrictBackend",
+    "symbol": "tj_compiler_select_strict_backend",
+    "returns": "bool",
+    "params": [],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "compilerIRStream",
+    "symbol": "tj_compiler_ir_stream",
+    "returns": "bool",
+    "params": [
+      "string",
+      "[]string",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "secureEquals",
+    "symbol": "tj_secure_equals",
+    "returns": "bool",
+    "params": [
+      "string",
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "runProcessEnv",
+    "symbol": "tj_run_process_env",
+    "returns": "int",
+    "params": [
+      "string",
+      "[]string",
+      "[]string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "compilerPackedAppendRow",
+    "symbol": "tj_compiler_packed_append_row",
+    "returns": "int",
+    "params": [
+      "any",
+      "int",
+      "int",
+      "int",
+      "int",
+      "int",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "compilerPackedCopy",
+    "symbol": "tj_compiler_packed_copy",
+    "returns": "int",
+    "params": [
+      "any",
+      "any",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "compilerPackedRowField",
+    "symbol": "tj_compiler_packed_row_field",
+    "returns": "int",
+    "params": [
+      "any",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "compilerPackedOperand",
+    "symbol": "tj_compiler_packed_operand",
+    "returns": "int",
+    "params": [
+      "any",
+      "any",
+      "int",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "compilerPublishArtifact",
+    "symbol": "tj_compiler_publish_artifact",
+    "returns": "bool",
+    "params": [
+      "string",
+      "string",
+      "bool"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": false
+  },
+  {
+    "name": "compilerPackedRootGraph",
+    "symbol": "tj_compiler_packed_root_graph",
+    "returns": "int",
+    "params": [
+      "any",
+      "any",
+      "any",
+      "any"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": false
+  },
+  {
+    "name": "compilerPackedGraphSnapshot",
+    "symbol": "tj_compiler_packed_graph_snapshot",
+    "returns": "bytearray",
+    "params": [
+      "any",
+      "any",
+      "any"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": false
+  },
+  {
+    "name": "compilerPackedGraphMatches",
+    "symbol": "tj_compiler_packed_graph_matches",
+    "returns": "int",
+    "params": [
+      "any",
+      "any",
+      "any",
+      "any",
+      "int",
+      "any",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": false
+  },
+  {
+    "name": "compilerPackedGraphScan",
+    "symbol": "tj_compiler_packed_graph_scan",
+    "returns": "int",
+    "params": [
+      "any",
+      "any",
+      "any",
+      "any",
+      "any",
+      "any",
+      "any",
+      "int",
+      "any",
+      "any"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": false
+  },
+  {
+    "name": "compilerPackedGraphRoots",
+    "symbol": "tj_compiler_packed_graph_roots",
+    "returns": "int",
+    "params": [
+      "any",
+      "any",
+      "any",
+      "any",
+      "any",
+      "any",
+      "any"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": false
+  },
+  {
+    "name": "compilerTrustedAsset",
+    "symbol": "tj_compiler_trusted_asset",
+    "returns": "bool",
+    "params": [
+      "string",
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": false
+  },
+  {
+    "name": "dbFileOpen",
+    "symbol": "tj_db_file_open",
+    "returns": "int",
+    "params": [
+      "string",
+      "bool",
+      "bool",
+      "bool"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "dbFileOpenRead",
+    "symbol": "tj_db_file_open_read",
+    "returns": "int",
+    "params": [
+      "string",
+      "bool"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "dbFileRead",
+    "symbol": "tj_db_file_read",
+    "returns": "bytes",
+    "params": [
+      "int",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "dbFileWrite",
+    "symbol": "tj_db_file_write",
+    "returns": "void",
+    "params": [
+      "int",
+      "int",
+      "bytes"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "dbFileSync",
+    "symbol": "tj_db_file_sync",
+    "returns": "void",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "dbFileTruncate",
+    "symbol": "tj_db_file_truncate",
+    "returns": "void",
+    "params": [
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "dbFileClose",
+    "symbol": "tj_db_file_close",
+    "returns": "void",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "dbFileUnlink",
+    "symbol": "tj_db_file_unlink",
+    "returns": "void",
+    "params": [
+      "int",
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "dbSyncParent",
+    "symbol": "tj_db_sync_parent",
+    "returns": "void",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "dbFileSize",
+    "symbol": "tj_db_file_size",
+    "returns": "int",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "unixMillis",
+    "symbol": "tj_unix_millis",
+    "returns": "int",
+    "params": [],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "dbFileLockShared",
+    "symbol": "tj_db_file_lock_shared",
+    "returns": "bool",
+    "params": [
+      "int",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "dbWalLock",
+    "symbol": "tj_db_wal_lock",
+    "returns": "bool",
+    "params": [
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "dbWalPublish",
+    "symbol": "tj_db_wal_publish",
+    "returns": "void",
+    "params": [
+      "int",
+      "int",
+      "int",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "dbWalBackfill",
+    "symbol": "tj_db_wal_backfill",
+    "returns": "void",
+    "params": [
+      "int",
+      "int",
+      "bool"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "dbWalEnter",
+    "symbol": "tj_db_wal_enter",
+    "returns": "bool",
+    "params": [],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": false
+  },
+  {
+    "name": "dbWalLeave",
+    "symbol": "tj_db_wal_leave",
+    "returns": "void",
+    "params": [],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": false
+  },
+  {
+    "name": "dbWalReadMark",
+    "symbol": "tj_db_wal_read_mark",
+    "returns": "void",
+    "params": [
+      "int",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "dbWalNativeLittle",
+    "symbol": "tj_db_wal_native_little",
+    "returns": "bool",
+    "params": [],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "dbWalReset",
+    "symbol": "tj_db_wal_reset",
+    "returns": "void",
+    "params": [
+      "int",
+      "int",
+      "bytes"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "dbWalChecksum",
+    "symbol": "tj_db_wal_checksum",
+    "returns": "[]int",
+    "params": [
+      "bytes",
+      "int",
+      "int",
+      "bool"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "dbWalFindFrame",
+    "symbol": "tj_db_wal_find_frame",
+    "returns": "int",
+    "params": [
+      "int",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "sqliteRealParse",
+    "symbol": "tj_sqlite_real_parse",
+    "returns": "bytes",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "sqliteRealInteger",
+    "symbol": "tj_sqlite_real_integer",
+    "returns": "[]int",
+    "params": [
+      "bytes"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "sqliteNumericCompare",
+    "symbol": "tj_sqlite_numeric_compare",
+    "returns": "int",
+    "params": [
+      "bytes",
+      "int",
+      "bytes",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "sqliteRealFloat",
+    "symbol": "tj_sqlite_real_float",
+    "returns": "float64",
+    "params": [
+      "bytes",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "sqliteFloatReal",
+    "symbol": "tj_sqlite_float_real",
+    "returns": "bytes",
+    "params": [
+      "float64"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "sqliteFloatInt",
+    "symbol": "tj_sqlite_float_int",
+    "returns": "int",
+    "params": [
+      "float64"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "sqliteCheckedInteger",
+    "symbol": "tj_sqlite_checked_integer",
+    "returns": "[]int",
+    "params": [
+      "int",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "sqliteHostFunction",
+    "symbol": "tj_sqlite_host_function",
+    "returns": "bool",
+    "params": [
+      "string",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": false
+  },
+  {
+    "name": "sqliteHostCall",
+    "symbol": "tj_sqlite_host_call",
+    "returns": "bytes",
+    "params": [
+      "string",
+      "bytes"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "sqliteHostCollation",
+    "symbol": "tj_sqlite_host_collation",
+    "returns": "bool",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": false
+  },
+  {
+    "name": "sqliteHostCompare",
+    "symbol": "tj_sqlite_host_compare",
+    "returns": "int",
+    "params": [
+      "string",
+      "bytes",
+      "bytes"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "sqliteHostEvent",
+    "symbol": "tj_sqlite_host_event",
+    "returns": "bool",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": false
+  },
+  {
+    "name": "sqliteHostModuleSchema",
+    "symbol": "tj_sqlite_host_module_schema",
+    "returns": "string",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "sqliteHostModuleRows",
+    "symbol": "tj_sqlite_host_module_rows",
+    "returns": "bytes",
+    "params": [
+      "string",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "sqliteRtreeFloat",
+    "symbol": "tj_sqlite_rtree_float",
+    "returns": "int",
+    "params": [
+      "float64",
+      "bool"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "sqliteHostAggregate",
+    "symbol": "tj_sqlite_host_aggregate",
+    "returns": "bool",
+    "params": [
+      "string",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": false
+  },
+  {
+    "name": "sqliteHostWindow",
+    "symbol": "tj_sqlite_host_window",
+    "returns": "bool",
+    "params": [
+      "string",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": false
+  },
+  {
+    "name": "sqliteFtsFold",
+    "symbol": "tj_sqlite_fts_fold",
+    "returns": "int",
+    "params": [
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": false
+  },
+  {
+    "name": "archiveMemberName",
+    "symbol": "tj_archive_member_name",
+    "returns": "string",
+    "params": [
+      "string",
+      "bool"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "archivePathKey",
+    "symbol": "tj_archive_path_key",
+    "returns": "string",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "archiveCRC32",
+    "symbol": "tj_archive_crc32",
+    "returns": "int",
+    "params": [
+      "bytes",
+      "int",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "archiveInputStamp",
+    "symbol": "tj_archive_input_stamp",
+    "returns": "string",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "archiveOpenInput",
+    "symbol": "tj_archive_open_input",
+    "returns": "int",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "archiveCRC64",
+    "symbol": "tj_archive_crc64",
+    "returns": "bytes",
+    "params": [
+      "bytes",
+      "bytes"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "archiveRemoveDirectory",
+    "symbol": "tj_archive_remove_directory",
+    "returns": "bool",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "archivePublish",
+    "symbol": "tj_archive_publish",
+    "returns": "void",
+    "params": [
+      "int",
+      "string",
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "archivePathKind",
+    "symbol": "tj_archive_path_kind",
+    "returns": "int",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "archiveDirectoryNames",
+    "symbol": "tj_archive_directory_names",
+    "returns": "[]string",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "archiveSourceMetadata",
+    "symbol": "tj_archive_source_metadata",
+    "returns": "string",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "archiveByteSum",
+    "symbol": "tj_archive_byte_sum",
+    "returns": "int",
+    "params": [
+      "bytes",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "archiveMatchLength",
+    "symbol": "tj_archive_match_length",
+    "returns": "int",
+    "params": [
+      "bytes",
+      "int",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "archiveCopyMatch",
+    "symbol": "tj_archive_copy_match",
+    "returns": "bool",
+    "params": [
+      "bytearray",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "archiveBzipCRC",
+    "symbol": "tj_archive_bzip_crc",
+    "returns": "int",
+    "params": [
+      "bytes"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "archiveMoveToFront",
+    "symbol": "tj_archive_move_to_front",
+    "returns": "int",
+    "params": [
+      "bytearray",
+      "int",
+      "bool"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  }
+]

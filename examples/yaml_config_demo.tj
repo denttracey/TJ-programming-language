@@ -1,0 +1,21 @@
+import "lib/yaml"
+import "lib/json"
+
+fn field(doc:json::Document,key:string)->json::Document:
+    for item in json::members(doc):
+        if item.key==key:
+            return item.value
+    throw "missing configuration key: "+key
+    return json::nullValue()
+
+fn main():
+    var path="examples/yaml_config.yaml"
+    if len(args())>0:
+        path=args()[0]
+    let config=yaml::parse(readBytes(path))
+    let server=field(config,"server")
+    println(json::stringValue(field(config,"app")))
+    println(json::stringValue(field(server,"host"))+":"+json::numberText(field(server,"port")))
+    println(json::boolValue(field(server,"enabled")))
+    for feature in json::items(field(config,"features")):
+        println(json::stringValue(feature))

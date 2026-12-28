@@ -1,0 +1,27 @@
+# Compiler-private formatter: numeric offsets, byte-accurate output and error paths.
+fn render(fields: []string, start: int, stop: int, template: string, value: string) -> string:
+    return compilerFormatSpan(fields,start,stop,template,value)
+fn main():
+    let fields = ["unused", "alpha", "beta", "omega"]
+    if render(fields,1,3,"$0/$1/$$/$v","replacement")!="alpha/beta/$/replacement":
+        throw "formatter output mismatch"
+    if render(fields,3,4,"$0","x")!="omega":
+        throw "formatter offset mismatch"
+    if render(fields,4,4,"$$$v","x")!="$x":
+        throw "formatter empty span mismatch"
+    for i in [0,1,2,3]:
+        var caught=false
+        try:
+            if i==0:
+                render(fields,-1,1,"$0","")
+            elif i==1:
+                render(fields,1,5,"$0","")
+            elif i==2:
+                render(fields,1,2,"$1","")
+            else:
+                render(fields,1,2,"$","")
+        catch err:
+            caught=true
+        if !caught:
+            throw "formatter failed to reject malformed span"
+    println("Raw compiler formatter: PASS")

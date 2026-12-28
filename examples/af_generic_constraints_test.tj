@@ -1,0 +1,23 @@
+interface Named:
+    fn label(self) -> string
+trait Naming:
+    fn label(self) -> string:
+        return self.name
+class Person implements Named with Naming:
+    name: string
+    fn init(self,name: string):
+        self.name = name
+class Child extends Person:
+    fn init(self,name: string):
+        self.name = name
+fn describe[T: Named](x: T) -> string:
+    return x.label()
+struct Box[T: Named]:
+    value: T
+fn readBox[T: Named](b: Box[T]) -> string:
+    return describe[T](b.value)
+fn main():
+    let p: Person = Person("TJ")
+    let c: Child = Child("native")
+    let b: Box[Person] = Box[Person]{value:p}
+    println(describe(p),describe[Child](c),readBox(b))

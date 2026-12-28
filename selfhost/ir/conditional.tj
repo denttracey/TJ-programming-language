@@ -1,0 +1,1243 @@
+# Three-point SSA lattice on executable edges. 0=bottom, -1=overdefined,
+# positive=sirCallConstantKind. No rewrite on convergence or verifier failure.
+fn sirConditionalEdge(p: int, b: int) -> string:
+    return intToString(p) + ":" + intToString(b)
+
+fn sirConditionalAppendUse(heads:bytearray,tails:bytearray,next:bytearray,blocks:bytearray,id:int,block:int):
+    let row=compilerPackedLen(blocks)+1
+    compilerPackedPush(blocks,block)
+    compilerPackedPush(next,0)
+    let tail=compilerPackedGet(tails,id)
+    if tail==0:
+        compilerPackedSet(heads,id,row)
+    else:
+        compilerPackedSet(next,tail-1,row)
+    compilerPackedSet(tails,id,row)
+
+fn sirConditionalConstants(f: SIRFunction) -> SIRFunction:
+    let n = len(f.blocks)
+    if n < 2 || n > 48 || f.nextID > 384:
+        return f
+    var hasConst = false
+    var hasCond = false
+    var bi = 0
+    while bi < n:
+        if f.blocks[bi].end.kind == "cond":
+            hasCond = true
+        var ii = 0
+        while ii < compilerPackedLen(f.blocks[bi].instructions):
+            let ins = compilerPackedGet(f.blocks[bi].instructions,ii)
+            if sirInstOp(f.typeArena,ins) == sirOpConst() && (sirInstTypeCode(f.typeArena,ins) == 1 || sirInstTypeCode(f.typeArena,ins) == 2):
+                hasConst = true
+                break
+            ii += 1
+        bi += 1
+    if !hasConst || !hasCond:
+        return f
+    var states: map[string]int = {"": 0}
+    var constants: map[string]string = {"": ""}
+    var live: map[string]int = {"0": 1}
+    var edges: map[string]int = {"": 0}
+    var i = 0
+    while i < sirVectorLen(f.signature.paramIDs):
+        states[intToString(i)] = -1
+        i += 1
+    # Packed per-value linked lists retain insertion order without one
+    # managed row and growable array for every SSA definition.
+    let useHeads=bytearray(f.nextID*4)
+    let useTails=bytearray(f.nextID*4)
+    let useNext=bytearray()
+    let useBlocks=bytearray()
+    bi = 0
+    while bi < n:
+        let b = f.blocks[bi]
+        i = 0
+        while i < compilerPackedLen(b.instructions):
+            let ins = compilerPackedGet(b.instructions,i)
+            var j = 0
+            while j < sirInstArgCount(f.typeArena,ins):
+                sirConditionalAppendUse(useHeads,useTails,useNext,useBlocks,sirInstArgGet(f.typeArena,ins,j),bi)
+                j += 1
+            i += 1
+        if b.end.kind == "cond":
+            sirConditionalAppendUse(useHeads,useTails,useNext,useBlocks,b.end.value,bi)
+        bi += 1
+    var queue: []int = [0]
+    var pending: map[string]int = {"0": 1}
+    var head = 0
+    while head < len(queue):
+        if head >= 4096:
+            return f
+        bi = queue[head]
+        head += 1
+        let b = f.blocks[bi]
+        pending[intToString(bi)] = 0
+        i = 0
+        while i < compilerPackedLen(b.instructions):
+            let ins = compilerPackedGet(b.instructions,i)
+            i += 1
+            let key = intToString(sirInstId(f.typeArena,ins))
+            let old = sirCount(states, key)
+            if old == -1:
+                continue
+            var state = -1
+            var literal = sirInstLiteral(f.typeArena,ins)
+            if sirInstOp(f.typeArena,ins) == sirOpConst():
+                state = sirCallConstantKind(sirInstType(f.typeArena,ins))
+            else if sirInstOp(f.typeArena,ins) == sirOpPhi():
+                state = 0
+                var j = 0
+                while j < sirInstArgCount(f.typeArena,ins):
+                    let p = sirInstPredGet(f.typeArena,ins,j)
+                    let a = intToString(sirInstArgGet(f.typeArena,ins,j))
+                    j += 1
+                    if sirCount(edges, sirConditionalEdge(p, bi)) == 0:
+                        continue
+                    let s = sirCount(states, a)
+                    if s == 0:
+                        continue
+                    let c: string = mapGet(constants, a, "")
+                    if s == -1 || (state > 0 && (state != s || literal != c)):
+                        state = -1
+                        break
+                    state = s
+                    literal = c
+            else if sirInstOp(f.typeArena,ins) == sirOpAdd() || sirInstOp(f.typeArena,ins) == sirOpSub() || sirInstOp(f.typeArena,ins) == sirOpMul() || sirInstOp(f.typeArena,ins) == sirOpNeg() || sirInstOp(f.typeArena,ins) == sirOpNot() || sirCompareCode(sirInstOp(f.typeArena,ins)):
+                state = 1
+                var j = 0
+                while j < sirInstArgCount(f.typeArena,ins):
+                    let s = sirCount(states, intToString(sirInstArgGet(f.typeArena,ins,j)))
+                    if s == -1:
+                        state = -1
+                        break
+                    if s == 0:
+                        state = 0
+                    j += 1
+                if state == 1:
+                    let folded = sirFoldCallScalar(f.typeArena,ins, constants, states)
+                    if sirInstOp(f.typeArena,folded) == sirOpConst():
+                        state = sirCallConstantKind(sirInstType(f.typeArena,folded))
+                        literal = sirInstLiteral(f.typeArena,folded)
+                    else:
+                        state = -1
+            if state == 0:
+                continue
+            let previous: string = mapGet(constants, key, "")
+            if old > 0 && state > 0 && (old != state || previous != literal):
+                state = -1
+            if old != state:
+                states[key] = state
+                var u=compilerPackedGet(useHeads,sirInstId(f.typeArena,ins))
+                while u>0:
+                    let target=compilerPackedGet(useBlocks,u-1)
+                    let targetKey = intToString(target)
+                    if sirCount(live, targetKey) > 0 && sirCount(pending, targetKey) == 0:
+                        push(queue, target)
+                        pending[targetKey] = 1
+                    u=compilerPackedGet(useNext,u-1)
+                if state > 0:
+                    constants[key] = literal
+        var start = 0
+        var stop = len(b.end.targets)
+        if b.end.kind == "cond":
+            let key = intToString(b.end.value)
+            let state = sirCount(states, key)
+            if state == 0:
+                continue
+            if state > 0:
+                let c: string = mapGet(constants, key, "")
+                if c == "1":
+                    stop = 1
+                else:
+                    start = 1
+        while start < stop:
+            let t: int = b.end.targets[start]
+            let edge = sirConditionalEdge(bi, t)
+            if sirCount(edges, edge) == 0:
+                edges[edge] = 1
+                live[intToString(t)] = 1
+                let targetKey = intToString(t)
+                if sirCount(pending, targetKey) == 0:
+                    push(queue, t)
+                    pending[targetKey] = 1
+            start += 1
+    var changed = false
+    bi = 0
+    while bi < n:
+        if sirCount(live, intToString(bi)) == 0:
+            changed = true
+        else if f.blocks[bi].end.kind == "cond":
+            let s = sirCount(states, intToString(f.blocks[bi].end.value))
+            if s == 0:
+                return f
+            if s > 0:
+                changed = true
+        bi += 1
+    if !changed:
+        return f
+    let out = sirNewSameSignature(f)
+    out.blocks = []SIRBlock{}
+    var blocks: map[string]int = {"": 0}
+    var ids: map[string]int = {"": 0}
+    i = 0
+    while i < sirVectorLen(f.signature.paramIDs):
+        ids[intToString(i)] = i + 1
+        i += 1
+    bi = 0
+    while bi < n:
+        if sirCount(live, intToString(bi)) > 0:
+            push(out.blocks, sirEmptyBlock())
+            blocks[intToString(bi)] = len(out.blocks)
+            i = 0
+            while i < compilerPackedLen(f.blocks[bi].instructions):
+                let id: int = sirInstId(f.typeArena,compilerPackedGet(f.blocks[bi].instructions,i))
+                out.nextID += 1
+                ids[intToString(id)] = out.nextID
+                i += 1
+        bi += 1
+    bi = 0
+    while bi < n:
+        let dstIndex = sirCount(blocks, intToString(bi)) - 1
+        if dstIndex >= 0:
+            let b = f.blocks[bi]
+            let dst = out.blocks[dstIndex]
+            i = 0
+            while i < compilerPackedLen(b.instructions):
+                let src = compilerPackedGet(b.instructions,i)
+                let key = intToString(sirInstId(f.typeArena,src))
+                var ins = sirMakeInstructionEmpty(out.typeArena, sirCount(ids, key) - 1, sirInstType(f.typeArena,src), sirInstOp(f.typeArena,src), sirInstLiteral(f.typeArena,src))
+                var newArgs: []int = []int{}
+                var newPred: []int = []int{}
+                if sirInstOp(f.typeArena,src) != sirOpPhi() && sirInstOp(f.typeArena,src) != sirOpConst() && sirCount(states, key) > 0:
+                    sirInstSetOp(f.typeArena,ins,sirOpConst())
+                    sirInstSetLiteral(f.typeArena,ins,mapGet(constants, key, ""))
+                else:
+                    var j = 0
+                    while j < sirInstArgCount(f.typeArena,src):
+                        let a = intToString(sirInstArgGet(f.typeArena,src,j))
+                        if sirInstOp(f.typeArena,src) == sirOpPhi():
+                            let p: int = sirInstPredGet(f.typeArena,src,j)
+                            if sirCount(edges, sirConditionalEdge(p, bi)) == 0:
+                                j += 1
+                                continue
+                            push(newPred, sirCount(blocks, intToString(p)) - 1)
+                        let v = sirCount(ids, a) - 1
+                        if v < 0:
+                            return f
+                        push(newArgs, v)
+                        j += 1
+                sirSetInstArgIDs(f.typeArena,ins,newArgs)
+                sirSetInstPredIDs(f.typeArena,ins,newPred)
+                compilerPackedPush(dst.instructions, ins)
+                i += 1
+            var end = SIRTerminator{kind: b.end.kind, value: -1, targets: []int{}}
+            if end.kind == "cond" && sirCount(states, intToString(b.end.value)) > 0:
+                end.kind = "br"
+            else if end.kind == "ret" || end.kind == "cond":
+                end.value = sirCount(ids, intToString(b.end.value)) - 1
+            i = 0
+            while i < len(b.end.targets):
+                let t: int = b.end.targets[i]
+                if sirCount(edges, sirConditionalEdge(bi, t)) > 0:
+                    push(end.targets, sirCount(blocks, intToString(t)) - 1)
+                i += 1
+            dst.end = end
+        bi += 1
+    if !sirVerifyFast(out).ok:
+        return f
+    return out
+
+# Reusable scalar CFG specializations with reduced private ABIs. Argument
+# expressions still execute at each call site. Cache only profitable clones.
+struct SIRClonePlan:
+    candidates: SIRCallTemplates
+    inlineCandidates: SIRCallTemplates
+    cloneByName: map[string]int
+    kept: []SIRIntRow
+    clones: []SIRFunction
+    cache: map[string]string
+    seen: map[string]int
+    counts: map[string]int
+    reserved: map[string]int
+
+fn sirCloneCandidate(f: SIRFunction) -> bool:
+    if len(f.blocks) < 2 || len(f.blocks) > 8 || f.nextID > 48 || !sirScalarType(sirSignatureResult(f.signature)):
+        return false
+    var i = 0
+    while i < sirVectorLen(f.signature.paramIDs):
+        if !sirScalarType(sirSignatureParam(f.signature,i)):
+            return false
+        i += 1
+    var bi = 0
+    while bi < len(f.blocks):
+        let b = f.blocks[bi]
+        i = 0
+        while i < len(b.end.targets):
+            if b.end.targets[i] <= bi:
+                return false
+            i += 1
+        i = 0
+        while i < compilerPackedLen(b.instructions):
+            let op = sirOpcodeName(sirInstOp(f.typeArena,compilerPackedGet(b.instructions,i)))
+            if !(op == "const" || op == "add" || op == "sub" || op == "mul" || op == "neg" || op == "not" || sirCompare(op) || op == "phi" || op == "poll"):
+                return false
+            i += 1
+        bi += 1
+    return true
+
+fn sirInlineCandidate(f: SIRFunction) -> bool:
+    if len(f.blocks) < 1 || len(f.blocks) > 8 || f.nextID > 48 || !sirScalarType(sirSignatureResult(f.signature)) || sirScalarTemplate(f):
+        return false
+    var i = 0
+    while i < sirVectorLen(f.signature.paramIDs):
+        if !sirScalarType(sirSignatureParam(f.signature,i)):
+            return false
+        i += 1
+    var bi = 0
+    while bi < len(f.blocks):
+        let b = f.blocks[bi]
+        i = 0
+        while i < len(b.end.targets):
+            if b.end.targets[i] <= bi:
+                return false
+            i += 1
+        i = 0
+        while i < compilerPackedLen(b.instructions):
+            let ins = compilerPackedGet(b.instructions,i)
+            let op = sirOpcodeName(sirInstOp(f.typeArena,ins))
+            if op == "call":
+                let si = sirRegistryFind(f.signatures,sirInstLiteral(f.typeArena,ins)) - 1
+                if si < 0 || !sirScalarSignature(sirRegistryEntry(f.signatures,si)):
+                    return false
+            else if !(op == "const" || op == "add" || op == "sub" || op == "mul" || op == "div" || op == "rem" || op == "neg" || op == "not" || sirCompare(op) || op == "phi" || op == "poll"):
+                return false
+            i += 1
+        bi += 1
+    return true
+
+struct SIRCompactClone:
+    function: SIRFunction
+    keep: []int
+
+fn sirCompactClone(f: SIRFunction) -> SIRCompactClone:
+    var used: []int = []int{}
+    while len(used) < sirVectorLen(f.signature.paramIDs):
+        push(used, 0)
+    var bi = 0
+    while bi < len(f.blocks):
+        let b = f.blocks[bi]
+        var i = 0
+        while i < compilerPackedLen(b.instructions):
+            let ins = compilerPackedGet(b.instructions,i)
+            var j = 0
+            while j < sirInstArgCount(f.typeArena,ins):
+                let a = sirInstArgGet(f.typeArena,ins,j)
+                if a < sirVectorLen(f.signature.paramIDs):
+                    used[a] = 1
+                j += 1
+            i += 1
+        if b.end.kind == "ret" || b.end.kind == "cond":
+            if b.end.value < sirVectorLen(f.signature.paramIDs):
+                used[b.end.value] = 1
+        bi += 1
+    var keep: []int = []int{}
+    var params: []string = []string{}
+    var ids: []int = []int{}
+    while len(ids) < f.nextID:
+        push(ids, 0)
+    var i = 0
+    while i < sirVectorLen(f.signature.paramIDs):
+        if used[i] > 0:
+            push(keep, i)
+            push(params, sirSignatureParam(f.signature,i))
+            ids[i] = len(keep)
+        i += 1
+    let out = sirNewDerived(f,params)
+    bi = 0
+    while bi < len(f.blocks):
+        if bi > 0:
+            sirAddBlock(out)
+        i = 0
+        while i < compilerPackedLen(f.blocks[bi].instructions):
+            let ins = compilerPackedGet(f.blocks[bi].instructions,i)
+            out.nextID += 1
+            ids[sirInstId(f.typeArena,ins)] = out.nextID
+            i += 1
+        bi += 1
+    bi = 0
+    while bi < len(f.blocks):
+        let b = f.blocks[bi]
+        let dst = out.blocks[bi]
+        i = 0
+        while i < compilerPackedLen(b.instructions):
+            let ins = compilerPackedGet(b.instructions,i)
+            let count=sirInstArgCount(f.typeArena,ins)
+            let start=compilerPackedLen(out.typeArena.words)
+            var j=0
+            while j<count:
+                sirPackedOperand(out.typeArena.words,ids[sirInstArgGet(f.typeArena,ins,j)]-1)
+                j+=1
+            # Derived graph shares the source arena; keep the original type
+            # code and immutable predecessor span, not a decoded spelling.
+            compilerPackedPush(dst.instructions,sirAppendInstruction(out.typeArena,ids[sirInstId(f.typeArena,ins)]-1,sirInstTypeCode(f.typeArena,ins),sirInstOp(f.typeArena,ins),start,count,sirInstPredStart(f.typeArena,ins),sirInstPredCount(f.typeArena,ins),sirInstLiteral(f.typeArena,ins)))
+            i += 1
+        var v = b.end.value
+        if b.end.kind == "ret" || b.end.kind == "cond":
+            v = ids[v] - 1
+        dst.end = SIRTerminator{kind: b.end.kind, value: v, targets: b.end.targets}
+        bi += 1
+    if sirVerifyFast(out).ok:
+        return SIRCompactClone{function: out, keep: keep}
+    keep = []int{}
+    i = 0
+    while i < sirVectorLen(f.signature.paramIDs):
+        push(keep, i)
+        i += 1
+    return SIRCompactClone{function: f, keep: keep}
+
+fn sirNewClonePlan(candidates: []SIRFunction, functions: []FnInfo) -> SIRClonePlan:
+    let p = SIRClonePlan{candidates: sirEmptyCallTemplates(), inlineCandidates: sirEmptyCallTemplates(), cloneByName: {"": 0}, kept: []SIRIntRow{}, clones: []SIRFunction{}, cache: {"": ""}, seen: {"": 0}, counts: {"": 0}, reserved: {"": 0}}
+    var i = 0
+    while i < len(functions):
+        p.reserved[functions[i].name] = 1
+        i += 1
+    i = 0
+    while i < len(candidates):
+        let f = candidates[i]
+        if sirInlineCandidate(f):
+            push(p.inlineCandidates.entries, f)
+            p.inlineCandidates.byName[f.name] = len(p.inlineCandidates.entries)
+        if sirCloneCandidate(f):
+            push(p.candidates.entries, f)
+            p.candidates.byName[f.name] = len(p.candidates.entries)
+        i += 1
+    return p
+
+fn sirCloneWithConstants(f: SIRFunction, valuesArena:SIRTypeArena, values: []int, positions: []int) -> SIRFunction:
+    let out = sirNewRegistered(f.signature,f.signatures)
+    out.name=f.name
+    out.nextID = f.nextID
+    let mapping=bytearray(f.nextID*4)
+    var i = 0
+    while i < len(positions):
+        let c = values[i]
+        let id = sirEmit0(out,0,sirInstType(valuesArena,c),sirOpConst(),sirInstLiteral(valuesArena,c))
+        compilerPackedSet(mapping,positions[i],id+1)
+        i += 1
+    var bi = 0
+    while bi < len(f.blocks):
+        if bi > 0:
+            sirAddBlock(out)
+        let b = f.blocks[bi]
+        let dst = out.blocks[bi]
+        i = 0
+        while i < compilerPackedLen(b.instructions):
+            let src = compilerPackedGet(b.instructions,i)
+            let count=sirInstArgCount(f.typeArena,src)
+            let start=compilerPackedLen(out.typeArena.words)
+            var j=0
+            while j<count:
+                let a=sirInstArgGet(f.typeArena,src,j)
+                let v=compilerPackedGet(mapping,a)
+                if v>0:
+                    sirPackedOperand(out.typeArena.words,v-1)
+                else:
+                    sirPackedOperand(out.typeArena.words,a)
+                j+=1
+            var code=sirTypeCode(sirInstType(f.typeArena,src))
+            if code<0:
+                code=-sirTypeArenaID(out.typeArena,sirInstType(f.typeArena,src))
+            let predCount=sirInstPredCount(f.typeArena,src)
+            let predStart=compilerPackedCopy(out.typeArena.words,f.typeArena.words,sirInstPredStart(f.typeArena,src),predCount)
+            compilerPackedPush(dst.instructions,sirAppendInstruction(out.typeArena,sirInstId(f.typeArena,src),code,sirInstOp(f.typeArena,src),start,count,predStart,predCount,sirInstLiteral(f.typeArena,src)))
+            i += 1
+        let end = SIRTerminator{kind: b.end.kind, value: b.end.value, targets: b.end.targets}
+        if end.kind == "ret" || end.kind == "cond":
+            let v = compilerPackedGet(mapping,end.value)
+            if v > 0:
+                end.value = v - 1
+        dst.end = end
+        bi += 1
+    if !sirVerifyFast(out).ok:
+        return f
+    return sirConditionalConstants(out)
+
+struct SIRCloneRequest:
+    key: string
+    candidate: int
+    arena:SIRTypeArena
+    values: []int
+    positions: []int
+
+struct SIRCloneProposal:
+    key: string
+    profitable: bool
+    compact: SIRCompactClone
+
+fn sirCloneRequest(p: SIRClonePlan, caller: SIRFunction, ins: int, constants: []int, defs: []int) -> SIRCloneRequest:
+    let at = sirCount(p.candidates.byName, sirInstLiteral(caller.typeArena,ins)) - 1
+    if at < 0 || sirInstLiteral(caller.typeArena,ins) == caller.name:
+        return SIRCloneRequest{arena:caller.typeArena,key: "", candidate: -1, values: []int{}, positions: []int{}}
+    let callee = p.candidates.entries[at]
+    var key = callee.name + ":"
+    var values: []int = []int{}
+    var positions: []int = []int{}
+    var i = 0
+    while i < sirInstArgCount(caller.typeArena,ins):
+        let index = constants[sirInstArgGet(caller.typeArena,ins,i)] - 1
+        if index >= 0:
+            let c = defs[index]
+            if sirInstTypeCode(caller.typeArena,c) == 1 || sirInstTypeCode(caller.typeArena,c) == 2:
+                push(values, c)
+                push(positions, i)
+                key = key + intToString(i) + "=" + sirInstLiteral(caller.typeArena,c) + ";"
+        i += 1
+    if len(values) == 0:
+        return SIRCloneRequest{arena:caller.typeArena,key: "", candidate: -1, values: []int{}, positions: []int{}}
+    return SIRCloneRequest{arena:caller.typeArena,key: key, candidate: at, values: values, positions: positions}
+
+fn sirBuildCloneProposal(p: SIRClonePlan, request: SIRCloneRequest) -> SIRCloneProposal:
+    let callee = p.candidates.entries[request.candidate]
+    let clone = sirCloneWithConstants(callee, request.arena, request.values, request.positions)
+    if len(clone.blocks) >= len(callee.blocks):
+        return SIRCloneProposal{key: request.key, profitable: false, compact: SIRCompactClone{function: callee, keep: []int{}}}
+    return SIRCloneProposal{key: request.key, profitable: true, compact: sirCompactClone(clone)}
+
+# Read-only registry, bounded speculative work; no names or signatures published here.
+fn sirCloneProposals(f: SIRFunction, p: SIRClonePlan) -> []SIRCloneProposal:
+    var proposals: []SIRCloneProposal = []SIRCloneProposal{}
+    if len(p.candidates.entries) == 0 || len(p.clones) >= 64:
+        return proposals
+    var constants: []int = []int{}
+    while len(constants) < f.nextID:
+        push(constants, 0)
+    var defs: []int = []int{}
+    var bi = 0
+    while bi < len(f.blocks):
+        let b = f.blocks[bi]
+        var i = 0
+        while i < compilerPackedLen(b.instructions):
+            let ins = compilerPackedGet(b.instructions,i)
+            if sirInstOp(f.typeArena,ins) == sirOpConst():
+                push(defs, ins)
+                constants[sirInstId(f.typeArena,ins)] = len(defs)
+            i += 1
+        bi += 1
+    var localSeen: map[string]int = {"": 0}
+    bi = 0
+    while bi < len(f.blocks) && len(proposals) < 8:
+        let b = f.blocks[bi]
+        var i = 0
+        while i < compilerPackedLen(b.instructions) && len(proposals) < 8:
+            let ins = compilerPackedGet(b.instructions,i)
+            if sirInstOp(f.typeArena,ins) == sirOpCall():
+                let request = sirCloneRequest(p, f, ins, constants, defs)
+                if request.candidate >= 0 && sirCount(p.seen, request.key) == 0 && sirCount(localSeen, request.key) == 0 && sirCount(p.counts, sirInstLiteral(f.typeArena,ins)) < 4:
+                    localSeen[request.key] = 1
+                    push(proposals, sirBuildCloneProposal(p, request))
+            i += 1
+        bi += 1
+    return proposals
+
+fn sirSpecializedName(p: SIRClonePlan, caller: SIRFunction, ins: int, constants: []int, defs: []int, proposals: []SIRCloneProposal) -> string:
+    let request = sirCloneRequest(p, caller, ins, constants, defs)
+    if request.candidate < 0:
+        return ""
+    let key = request.key
+    let callee = p.candidates.entries[request.candidate]
+    if sirCount(p.seen, key) > 0:
+        let name: string = mapGet(p.cache, key, "")
+        return name
+    if len(p.clones) >= 64 || sirCount(p.counts, callee.name) >= 4:
+        return ""
+    var pi = 0
+    while pi < len(proposals) && proposals[pi].key != key:
+        pi += 1
+    var proposal = SIRCloneProposal{key: "", profitable: false, compact: SIRCompactClone{function: callee, keep: []int{}}}
+    if pi < len(proposals):
+        proposal = proposals[pi]
+    else:
+        proposal = sirBuildCloneProposal(p, request)
+    p.seen[key] = 1
+    if !proposal.profitable:
+        p.cache[key] = ""
+        return ""
+    var index = len(p.clones)
+    var name = "__tj_spec_" + intToString(index)
+    while sirCount(p.reserved, name) > 0:
+        index += 1
+        name = "__tj_spec_" + intToString(index)
+    p.reserved[name] = 1
+    let compact = proposal.compact
+    let clone = compact.function
+    push(p.kept, SIRIntRow{values: compact.keep})
+    p.cloneByName[name] = len(p.kept)
+    clone.name = name
+    sirRegistryAppend(clone.signatures,SIRSignature{name:name,names:clone.signature.names,paramIDs:clone.signature.paramIDs,resultID:clone.signature.resultID})
+    push(p.clones, clone)
+    p.counts[callee.name] = sirCount(p.counts, callee.name) + 1
+    p.cache[key] = name
+    return name
+
+fn sirRewriteSpecialized(f: SIRFunction, p: SIRClonePlan, proposals: []SIRCloneProposal) -> SIRFunction:
+    if len(p.candidates.entries) == 0:
+        return f
+    var hasCall = false
+    var bi = 0
+    while bi < len(f.blocks) && !hasCall:
+        var i = 0
+        while i < compilerPackedLen(f.blocks[bi].instructions):
+            let ins = compilerPackedGet(f.blocks[bi].instructions,i)
+            if sirInstOp(f.typeArena,ins) == sirOpCall() && sirCount(p.candidates.byName, sirInstLiteral(f.typeArena,ins)) > 0:
+                hasCall = true
+                break
+            i += 1
+        bi += 1
+    if !hasCall:
+        return f
+    var constants: []int = []int{}
+    while len(constants) < f.nextID:
+        push(constants, 0)
+    var defs: []int = []int{}
+    bi = 0
+    while bi < len(f.blocks):
+        var i = 0
+        while i < compilerPackedLen(f.blocks[bi].instructions):
+            let ins = compilerPackedGet(f.blocks[bi].instructions,i)
+            if sirInstOp(f.typeArena,ins) == sirOpConst():
+                push(defs, ins)
+                constants[sirInstId(f.typeArena,ins)] = len(defs)
+            i += 1
+        bi += 1
+    let out = sirNewSameSignature(f)
+    out.blocks = []SIRBlock{}
+    out.nextID = f.nextID
+    var changed = false
+    bi = 0
+    while bi < len(f.blocks):
+        let b = f.blocks[bi]
+        var code: []int = []int{}
+        var copied = false
+        var i = 0
+        while i < compilerPackedLen(b.instructions):
+            let ins = compilerPackedGet(b.instructions,i)
+            var name = sirInstLiteral(f.typeArena,ins)
+            var operands: []int = []int{}
+            if sirInstOp(f.typeArena,ins) == sirOpCall():
+                let specialized = sirSpecializedName(p, f, ins, constants, defs, proposals)
+                if specialized != "":
+                    name = specialized
+                    let kept = p.kept[sirCount(p.cloneByName, name) - 1].values
+                    operands = []int{}
+                    var k = 0
+                    while k < len(kept):
+                        push(operands, sirInstArgGet(f.typeArena,ins,kept[k]))
+                        k += 1
+                    changed = true
+                    if !copied:
+                        var prior = 0
+                        while prior < i:
+                            push(code, compilerPackedGet(b.instructions,prior))
+                            prior += 1
+                        copied = true
+            if copied:
+                if name == sirInstLiteral(f.typeArena,ins):
+                    push(code, ins)
+                else:
+                    push(code, sirMakeInstructionWithPred(out.typeArena, sirInstId(f.typeArena,ins), sirInstType(f.typeArena,ins), sirInstOp(f.typeArena,ins), operands, name, f.typeArena, ins))
+            i += 1
+        if copied:
+            push(out.blocks, SIRBlock{instructions: sirPackInstructionRows(code), end: b.end})
+        else:
+            push(out.blocks, b)
+        bi += 1
+    if changed && sirVerifyFast(out).ok:
+        return out
+    return f
+
+# Split a caller block around a scalar call, append the callee CFG, and join
+# all returns in a continuation phi. Original SSA IDs remain valid.
+fn sirInlineCFGAt(f: SIRFunction, callee: SIRFunction, bi: int, ii: int) -> SIRFunction:
+    let call = compilerPackedGet(f.blocks[bi].instructions,ii)
+    if !sirInlineCandidate(callee) || sirInstOp(f.typeArena,call) != sirOpCall() || sirInstArgCount(f.typeArena,call) != sirVectorLen(callee.signature.paramIDs):
+        return f
+    let out = sirNewSameSignature(f)
+    out.blocks = []SIRBlock{}
+    out.nextID = f.nextID
+    let arena=out.typeArena
+    let base = len(f.blocks)
+    let join = base + len(callee.blocks)
+    var i = 0
+    while i <= join:
+        sirAddBlock(out)
+        i += 1
+    var b = 0
+    while b < base:
+        let src = f.blocks[b]
+        let dst = out.blocks[b]
+        dst.end = src.end
+        i = 0
+        while i < compilerPackedLen(src.instructions):
+            let ins = compilerPackedGet(src.instructions,i)
+            if b != bi || i < ii:
+                # Immutable original operand spans stay in the shared arena.
+                # Only a predecessor referring to the split block needs rewriting.
+                let np=sirInstPredCount(f.typeArena,ins)
+                var change=false
+                var j=0
+                while j<np:
+                    if sirInstPredGet(f.typeArena,ins,j)==bi:
+                        change=true
+                    j+=1
+                if change:
+                    let predStart=compilerPackedLen(arena.words)
+                    j=0
+                    while j<np:
+                        var p=sirInstPredGet(f.typeArena,ins,j)
+                        if p==bi:
+                            p=join
+                        sirPackedOperand(arena.words,p)
+                        j+=1
+                    let row=sirAppendInstruction(arena,sirInstId(f.typeArena,ins),sirInstTypeCode(f.typeArena,ins),sirInstOp(f.typeArena,ins),sirInstArgStart(f.typeArena,ins),sirInstArgCount(f.typeArena,ins),predStart,np,sirInstLiteral(f.typeArena,ins))
+                    compilerPackedPush(dst.instructions,row)
+                else:
+                    compilerPackedPush(dst.instructions,ins)
+            i += 1
+        b += 1
+    out.blocks[bi].end = SIRTerminator{kind: "br", value: -1, targets: [base]}
+    out.blocks[join].end = f.blocks[bi].end
+    let ids=bytearray(callee.nextID*4)
+    i = 0
+    while i < sirInstArgCount(f.typeArena,call):
+        compilerPackedSet(ids,i,sirInstArgGet(f.typeArena,call,i)+1)
+        i += 1
+    b = 0
+    var returns=0
+    while b < len(callee.blocks):
+        i = 0
+        while i < compilerPackedLen(callee.blocks[b].instructions):
+            let id: int = sirInstId(callee.typeArena,compilerPackedGet(callee.blocks[b].instructions,i))
+            out.nextID += 1
+            compilerPackedSet(ids,id,out.nextID)
+            i += 1
+        if callee.blocks[b].end.kind=="ret":
+            returns+=1
+        b += 1
+    let args=sirReserveOperands(out,returns)
+    let pred=sirReserveOperands(out,returns)
+    var retIndex=0
+    b = 0
+    while b < len(callee.blocks):
+        let src = callee.blocks[b]
+        let dst = out.blocks[base + b]
+        i = 0
+        while i < compilerPackedLen(src.instructions):
+            let ins = compilerPackedGet(src.instructions,i)
+            let n=sirInstArgCount(callee.typeArena,ins)
+            let start=sirRemapArgs(arena,callee.typeArena,ins,ids)
+            let np=sirInstPredCount(callee.typeArena,ins)
+            let predStart=compilerPackedLen(arena.words)
+            var j = 0
+            while j < np:
+                sirPackedOperand(arena.words,base+sirInstPredGet(callee.typeArena,ins,j))
+                j += 1
+            let row=sirAppendInstruction(arena,sirNumericLookup(ids,sirInstId(callee.typeArena,ins)),sirCopyTypeCode(arena,callee.typeArena,ins),sirInstOp(callee.typeArena,ins),start,n,predStart,np,sirInstLiteral(callee.typeArena,ins))
+            compilerPackedPush(dst.instructions,row)
+            i += 1
+        if src.end.kind == "ret":
+            sirWriteOperand(out,args,retIndex,sirNumericLookup(ids,src.end.value))
+            sirWriteOperand(out,pred,retIndex,base+b)
+            retIndex+=1
+            dst.end = SIRTerminator{kind: "br", value: -1, targets: [join]}
+        else:
+            var targets: []int = []int{}
+            i = 0
+            while i < len(src.end.targets):
+                push(targets, base + src.end.targets[i])
+                i += 1
+            dst.end = SIRTerminator{kind: src.end.kind, value: sirNumericLookup(ids,src.end.value), targets: targets}
+        b += 1
+    let continuation = out.blocks[join]
+    compilerPackedPush(continuation.instructions,sirAppendInstruction(arena,sirInstId(f.typeArena,call),sirInstTypeCode(f.typeArena,call),sirOpPhi(),args,returns,pred,returns,""))
+    compilerPackedPush(continuation.instructions, sirMakeInstructionEmpty(arena, out.nextID, "void", sirOpPoll(), ""))
+    out.nextID += 1
+    i = ii + 1
+    while i < compilerPackedLen(f.blocks[bi].instructions):
+        compilerPackedPush(continuation.instructions, compilerPackedGet(f.blocks[bi].instructions,i))
+        i += 1
+    if !sirVerifyFast(out).ok:
+        return f
+    return out
+
+fn sirInlineCFG(f: SIRFunction, p: SIRClonePlan, constantsOnly: bool) -> SIRFunction:
+    var candidates = p.inlineCandidates
+    if constantsOnly:
+        candidates = p.candidates
+    if len(candidates.entries) == 0 || len(f.blocks) > 16 || f.nextID > 192:
+        return f
+    var budget = 48 - f.nextID / 4
+    if budget < 8:
+        return f
+    var out = f
+    var attempt = 0
+    var expanded: map[string]int = {"": 0}
+    while attempt < 3:
+        attempt += 1
+        var changed = false
+        var known: map[string]int = {"": 0}
+        var bi = 0
+        if constantsOnly:
+            while bi < len(out.blocks):
+                var k = 0
+                while k < compilerPackedLen(out.blocks[bi].instructions):
+                    let def = compilerPackedGet(out.blocks[bi].instructions,k)
+                    if sirInstOp(f.typeArena,def) == sirOpConst():
+                        known[intToString(sirInstId(f.typeArena,def))] = 1
+                    k += 1
+                bi += 1
+        bi = 0
+        while bi < len(out.blocks) && !changed:
+            let b = out.blocks[bi]
+            var ii = 0
+            while ii < compilerPackedLen(b.instructions):
+                let ins = compilerPackedGet(b.instructions,ii)
+                if sirInstOp(f.typeArena,ins) == sirOpCall() && (!constantsOnly || sirInstLiteral(f.typeArena,ins) != out.name):
+                    var all = true
+                    if constantsOnly:
+                        var k = 0
+                        while k < sirInstArgCount(f.typeArena,ins):
+                            if sirCount(known, intToString(sirInstArgGet(f.typeArena,ins,k))) == 0:
+                                all = false
+                                break
+                            k += 1
+                    if !all:
+                        ii += 1
+                        continue
+                    let at = sirCount(candidates.byName, sirInstLiteral(f.typeArena,ins)) - 1
+                    if at >= 0:
+                        let callee = candidates.entries[at]
+                        let cost = callee.nextID - sirVectorLen(callee.signature.paramIDs) + 2 * len(callee.blocks) + 2
+                        if cost <= budget && len(out.blocks) + len(callee.blocks) + 1 <= 32 && (sirCloneCandidate(callee) || sirCount(expanded, callee.name) == 0):
+                            let next = sirInlineCFGAt(out, callee, bi, ii)
+                            if len(next.blocks) > len(out.blocks):
+                                out = next
+                                expanded[callee.name] = 1
+                                budget -= cost
+                                changed = true
+                                break
+                ii += 1
+            bi += 1
+        if !changed:
+            break
+    return out
+
+fn sirFlattenLinearCFG(f: SIRFunction) -> SIRFunction:
+    if len(f.blocks) < 2:
+        return f
+    var scan = 0
+    while scan < len(f.blocks):
+        if f.blocks[scan].end.kind == "cond":
+            return f
+        scan += 1
+    let out = sirNewSameSignature(f)
+    let seen=bytearray(len(f.blocks)*4)
+    let ids=bytearray(f.nextID*4)
+    var i = 0
+    while i < sirVectorLen(f.signature.paramIDs):
+        compilerPackedSet(ids,i,i+1)
+        i += 1
+    var bi = 0
+    var previous = -1
+    var visited = 0
+    while true:
+        if bi<0 || bi>=len(f.blocks) || compilerPackedGet(seen,bi)!=0:
+            return f
+        compilerPackedSet(seen,bi,1)
+        visited += 1
+        let b = f.blocks[bi]
+        i = 0
+        while i < compilerPackedLen(b.instructions):
+            let ins = compilerPackedGet(b.instructions,i)
+            let id = sirInstId(f.typeArena,ins)
+            i += 1
+            if sirInstOp(f.typeArena,ins) == sirOpPhi():
+                if sirInstArgCount(f.typeArena,ins) != 1 || sirInstPredGet(f.typeArena,ins,0) != previous:
+                    return f
+                let v = compilerPackedGet(ids,sirInstArgGet(f.typeArena,ins,0))
+                if v == 0:
+                    return f
+                compilerPackedSet(ids,id,v)
+            else:
+                let start=compilerPackedLen(out.typeArena.words)
+                let count=sirInstArgCount(f.typeArena,ins)
+                var j = 0
+                while j < count:
+                    let v = sirNumericLookup(ids,sirInstArgGet(f.typeArena,ins,j))
+                    if v < 0:
+                        return f
+                    sirPackedOperand(out.typeArena.words,v)
+                    j += 1
+                let next=out.nextID
+                out.nextID+=1
+                let row=sirAppendInstruction(out.typeArena,next,sirInstTypeCode(f.typeArena,ins),sirInstOp(f.typeArena,ins),start,count,0,0,sirInstLiteral(f.typeArena,ins))
+                compilerPackedPush(out.blocks[0].instructions,row)
+                compilerPackedSet(ids,id,next+1)
+        if b.end.kind == "ret":
+            if visited != len(f.blocks):
+                return f
+            let v = sirNumericLookup(ids,b.end.value)
+            if v < 0:
+                return f
+            out.blocks[0].end = SIRTerminator{kind: "ret", value: v, targets: []int{}}
+            break
+        if b.end.kind != "br":
+            return f
+        previous = bi
+        bi = b.end.targets[0]
+    if !sirVerifyFast(out).ok:
+        return f
+    return out
+
+# Bounded exact SSA edge facts. Intersection at joins; loops and non-forward
+# CFG order retain the existing SCCP behavior. No float algebra or effect removal.
+struct SIRPathFacts:
+    seen: bool
+    keys: []int
+    kinds: map[string]int
+    values: map[string]string
+
+fn sirEmptyPathFacts() -> SIRPathFacts:
+    return SIRPathFacts{seen: false, keys: []int{}, kinds: {"": 0}, values: {"": ""}}
+
+fn sirPathPut(f: SIRPathFacts, id: int, kind: int, literal: string):
+    let k = intToString(id)
+    if sirCount(f.kinds, k) == 0:
+        push(f.keys, id)
+    f.kinds[k] = kind
+    f.values[k] = literal
+
+fn sirPathConstants(f: SIRFunction) -> SIRFunction:
+    let n = len(f.blocks)
+    if n < 2 || n > 32 || f.nextID > 192:
+        return f
+    var conditions = 0
+    var interesting = false
+    var forward = true
+    var bi = 0
+    while bi < n:
+        let b = f.blocks[bi]
+        if b.end.kind == "cond":
+            conditions += 1
+        var j = 0
+        while j < len(b.end.targets):
+            if b.end.targets[j] <= bi:
+                forward = false
+            j += 1
+        j = 0
+        while j < compilerPackedLen(b.instructions):
+            let ins = compilerPackedGet(b.instructions,j)
+            if sirInstOp(f.typeArena,ins) == sirOpEq() || sirInstOp(f.typeArena,ins) == sirOpNe() || (sirInstOp(f.typeArena,ins) == sirOpSub() && sirInstArgCount(f.typeArena,ins) == 2 && sirInstArgGet(f.typeArena,ins,0) == sirInstArgGet(f.typeArena,ins,1)):
+                interesting = true
+            j += 1
+        bi += 1
+    if conditions == 0 || (conditions == 1 && !interesting):
+        return f
+    var order: []int = []int{}
+    if forward:
+        bi = 0
+        while bi < n:
+            push(order, bi)
+            bi += 1
+    else:
+        var indegree: []int = []int{}
+        bi = 0
+        while bi < n:
+            push(indegree, 0)
+            bi += 1
+        bi = 0
+        while bi < n:
+            var j = 0
+            while j < len(f.blocks[bi].end.targets):
+                let t = f.blocks[bi].end.targets[j]
+                indegree[t] += 1
+                j += 1
+            bi += 1
+        bi = 0
+        while bi < n:
+            if indegree[bi] == 0:
+                push(order, bi)
+            bi += 1
+        var head = 0
+        while head < len(order):
+            let b = f.blocks[order[head]]
+            head += 1
+            var j = 0
+            while j < len(b.end.targets):
+                let t = b.end.targets[j]
+                indegree[t] -= 1
+                if indegree[t] == 0:
+                    push(order, t)
+                j += 1
+        if len(order) != n:
+            return f
+    var defs: []int = []int{}
+    let scratchTypes=f.typeArena
+    let empty = sirMakeInstructionEmpty(scratchTypes, -1, "", 0, "")
+    var i = 0
+    while i < f.nextID:
+        if i < sirVectorLen(f.signature.paramIDs):
+            push(defs, sirMakeInstructionEmpty(scratchTypes, i, sirSignatureParam(f.signature,i), 0, ""))
+        else:
+            push(defs, empty)
+        i += 1
+    var facts: []SIRPathFacts = []SIRPathFacts{}
+    bi = 0
+    while bi < n:
+        push(facts, sirEmptyPathFacts())
+        i = 0
+        while i < compilerPackedLen(f.blocks[bi].instructions):
+            let ins = compilerPackedGet(f.blocks[bi].instructions,i)
+            defs[sirInstId(f.typeArena,ins)] = ins
+            i += 1
+        bi += 1
+    facts[0].seen = true
+    let out = sirNewSameSignature(f)
+    out.nextID = f.nextID
+    var changed = false
+    while len(out.blocks) < n:
+        sirAddBlock(out)
+    var step = 0
+    while step < n:
+        bi = order[step]
+        let b = f.blocks[bi]
+        let local = facts[bi]
+        if !local.seen:
+            return f
+        let dst = out.blocks[bi]
+        i = 0
+        while i < compilerPackedLen(b.instructions):
+            let src = compilerPackedGet(b.instructions,i)
+            var ins = src
+            if sirInstOp(f.typeArena,ins) != sirOpPhi() && (sirInstTypeCode(f.typeArena,ins) == 1 || sirInstTypeCode(f.typeArena,ins) == 2):
+                ins = sirFoldCallScalar(f.typeArena,ins, local.values, local.kinds)
+                if sirCompareCode(sirInstOp(f.typeArena,ins)) && conditions > 1:
+                    ins = sirPathCompareConstant(f.typeArena,ins, defs, local)
+                if sirInstArgCount(f.typeArena,ins) == 2:
+                    let a = sirInstArgGet(f.typeArena,ins,0)
+                    let c = sirInstArgGet(f.typeArena,ins,1)
+                    let t = sirInstType(f.typeArena,defs[a])
+                    var lit = ""
+                    if a == c && (t == "i64" || t == "i1"):
+                        if sirInstOp(f.typeArena,ins) == sirOpSub() || sirInstOp(f.typeArena,ins) == sirOpNe() || sirInstOp(f.typeArena,ins) == sirOpSlt() || sirInstOp(f.typeArena,ins) == sirOpSgt():
+                            lit = "0"
+                        else if sirInstOp(f.typeArena,ins) == sirOpEq() || sirInstOp(f.typeArena,ins) == sirOpSle() || sirInstOp(f.typeArena,ins) == sirOpSge():
+                            lit = "1"
+                    if sirInstOp(f.typeArena,ins) == sirOpMul() && t == "i64":
+                        let ak = intToString(a)
+                        let ck = intToString(c)
+                        if (sirCount(local.kinds, ak) == 1 && local.values[ak] == "0") || (sirCount(local.kinds, ck) == 1 && local.values[ck] == "0"):
+                            lit = "0"
+                    if lit != "":
+                        ins = sirMakeInstructionEmpty(out.typeArena, sirInstId(f.typeArena,ins), sirInstType(f.typeArena,ins), sirOpConst(), lit)
+            if sirInstOp(f.typeArena,ins) == sirOpConst() && (sirInstTypeCode(f.typeArena,ins) == 1 || sirInstTypeCode(f.typeArena,ins) == 2):
+                sirPathPut(local, sirInstId(f.typeArena,ins), sirCallConstantKind(sirInstType(f.typeArena,ins)), sirInstLiteral(f.typeArena,ins))
+                if sirInstOp(f.typeArena,src) != sirOpConst():
+                    changed = true
+            compilerPackedPush(dst.instructions, ins)
+            i += 1
+        var v = b.end.value
+        if b.end.kind == "cond" && sirCount(local.kinds, intToString(v)) == 2 && sirInstOp(f.typeArena,defs[v]) != sirOpConst():
+            let lit: string = local.values[intToString(v)]
+            v = sirEmit0(out,bi,"i1",sirOpConst(),lit)
+            changed = true
+        dst.end = SIRTerminator{kind: b.end.kind, value: v, targets: b.end.targets}
+        var j = 0
+        while j < len(b.end.targets):
+            let t = b.end.targets[j]
+            let edge = sirEmptyPathFacts()
+            i = 0
+            while i < len(local.keys):
+                let id = local.keys[i]
+                let k = intToString(id)
+                let kind = sirCount(local.kinds, k)
+                if kind > 0:
+                    let lit: string = local.values[k]
+                    sirPathPut(edge, id, kind, lit)
+                i += 1
+            if b.end.kind == "cond" && len(b.end.targets) == 2 && b.end.targets[0] != b.end.targets[1]:
+                let v0 = b.end.value
+                var lit = "0"
+                if j == 0:
+                    lit = "1"
+                sirPathPut(edge, v0, 2, lit)
+                let d = defs[v0]
+                if sirInstArgCount(f.typeArena,d) == 2 && ((sirInstOp(f.typeArena,d) == sirOpEq() && j == 0) || (sirInstOp(f.typeArena,d) == sirOpNe() && j == 1)):
+                    let a = intToString(sirInstArgGet(f.typeArena,d,0))
+                    let c = intToString(sirInstArgGet(f.typeArena,d,1))
+                    let ak = sirCount(local.kinds, a)
+                    let ck = sirCount(local.kinds, c)
+                    if ak > 0 && sirCallConstantKind(sirInstType(f.typeArena,defs[sirInstArgGet(f.typeArena, d,1)])) > 0:
+                        let av: string = local.values[a]
+                        sirPathPut(edge, sirInstArgGet(f.typeArena,d,1), ak, av)
+                    else if ck > 0 && sirCallConstantKind(sirInstType(f.typeArena,defs[sirInstArgGet(f.typeArena, d,0)])) > 0:
+                        let cv: string = local.values[c]
+                        sirPathPut(edge, sirInstArgGet(f.typeArena,d,0), ck, cv)
+            let target = facts[t]
+            if !target.seen:
+                edge.seen = true
+                facts[t] = edge
+            else:
+                i = 0
+                while i < len(target.keys):
+                    let k = intToString(target.keys[i])
+                    let kind = sirCount(target.kinds, k)
+                    if kind > 0 && (sirCount(edge.kinds, k) != kind || edge.values[k] != target.values[k]):
+                        target.kinds[k] = 0
+                    i += 1
+            j += 1
+        step += 1
+    if changed && sirVerifyFast(out).ok:
+        return out
+    return f
+
+struct SIRPathComparison:
+    ok: bool
+    value: int
+    op: string
+    bound: int
+
+fn sirPathComparison(arena:SIRTypeArena,ins: int, defs: []int, local: SIRPathFacts) -> SIRPathComparison:
+    let bad = SIRPathComparison{ok: false, value: -1, op: "", bound: 0}
+    if !sirCompareCode(sirInstOp(arena,ins)) || sirInstArgCount(arena,ins) != 2:
+        return bad
+    let a = sirInstArgGet(arena,ins,0)
+    let b = sirInstArgGet(arena,ins,1)
+    if sirInstType(arena,defs[a]) != "i64" || sirInstType(arena,defs[b]) != "i64":
+        return bad
+    let ak = intToString(a)
+    let bk = intToString(b)
+    let ac = sirCount(local.kinds, ak) == 1 || sirInstOp(arena,defs[a]) == sirOpConst()
+    let bc = sirCount(local.kinds, bk) == 1 || sirInstOp(arena,defs[b]) == sirOpConst()
+    if ac == bc:
+        return bad
+    var v = a
+    var op = sirOpcodeName(sirInstOp(arena,ins))
+    var lit = sirInstLiteral(arena,defs[b])
+    if sirCount(local.kinds, bk) == 1:
+        lit = local.values[bk]
+    if ac:
+        v = b
+        lit = sirInstLiteral(arena,defs[a])
+        if sirCount(local.kinds, ak) == 1:
+            lit = local.values[ak]
+        if op == "slt":
+            op = "sgt"
+        else if op == "sle":
+            op = "sge"
+        else if op == "sgt":
+            op = "slt"
+        else if op == "sge":
+            op = "sle"
+    if len(lit) > 8 || !sirValidInt(lit):
+        return bad
+    let n = toInt(lit)
+    if n < -1000000 || n > 1000000:
+        return bad
+    return SIRPathComparison{ok: true, value: v, op: op, bound: n}
+
+# -1 unknown, 0 false, 1 true. Bounded constants avoid endpoint overflow.
+fn sirPathImplication(original: string, k: int, truth: bool, want: string, w: int) -> int:
+    var known = original
+    if !truth:
+        if known == "eq":
+            known = "ne"
+        else if known == "ne":
+            known = "eq"
+        else if known == "slt":
+            known = "sge"
+        else if known == "sle":
+            known = "sgt"
+        else if known == "sgt":
+            known = "sle"
+        else if known == "sge":
+            known = "slt"
+    var lo = 0
+    var hi = 0
+    var hasLo = false
+    var hasHi = false
+    if known == "eq":
+        lo = k
+        hi = k
+        hasLo = true
+        hasHi = true
+    else if known == "ne":
+        if w == k:
+            if want == "eq":
+                return 0
+            if want == "ne":
+                return 1
+        return -1
+    else if known == "slt" || known == "sle":
+        hi = k
+        if known == "slt":
+            hi -= 1
+        hasHi = true
+    else if known == "sgt" || known == "sge":
+        lo = k
+        if known == "sgt":
+            lo += 1
+        hasLo = true
+    if want == "eq" || want == "ne":
+        if (hasLo && lo > w) || (hasHi && hi < w):
+            if want == "ne":
+                return 1
+            return 0
+        if hasLo && hasHi && lo == w && hi == w:
+            if want == "eq":
+                return 1
+            return 0
+    else if want == "slt":
+        if hasHi && hi < w:
+            return 1
+        if hasLo && lo >= w:
+            return 0
+    else if want == "sle":
+        if hasHi && hi <= w:
+            return 1
+        if hasLo && lo > w:
+            return 0
+    else if want == "sgt":
+        if hasLo && lo > w:
+            return 1
+        if hasHi && hi <= w:
+            return 0
+    else if want == "sge":
+        if hasLo && lo >= w:
+            return 1
+        if hasHi && hi < w:
+            return 0
+    return -1
+
+fn sirPathCompareConstant(arena:SIRTypeArena,ins: int, defs: []int, local: SIRPathFacts) -> int:
+    let w = sirPathComparison(arena,ins, defs, local)
+    if !w.ok:
+        return ins
+    var best = len(defs)
+    var result = -1
+    var i = 0
+    while i < len(local.keys):
+        let id = local.keys[i]
+        i += 1
+        let key = intToString(id)
+        if id >= best || id == sirInstId(arena,ins) || sirCount(local.kinds, key) != 2:
+            continue
+        let k = sirPathComparison(arena,defs[id], defs, local)
+        if !k.ok || k.value != w.value:
+            continue
+        let val = sirPathImplication(k.op, k.bound, local.values[key] == "1", w.op, w.bound)
+        if val >= 0:
+            best = id
+            result = val
+    if result >= 0:
+        return sirMakeInstructionEmpty(arena, sirInstId(arena,ins), "i1", sirOpConst(), intToString(result))
+    return ins

@@ -1,0 +1,24 @@
+import "lib/functional"
+fn makeCounter(start: int) -> (Callable[int],Callable[int]):
+    let count: CaptureCell[int] = CaptureCell[int]{value:start}
+    let increment: Callable[int] = lambda[int]():
+        count.value += 1
+        return count.value
+    let inspect: Callable[int] = lambda[int](: count.value)
+    return increment,inspect
+fn makeSum(base: int) -> Callable[int,int]:
+    return lambda[int,int](n):
+        var total = base
+        for i in []int{1,2,3}:
+            total += i
+        if n>0:
+            return total+n
+        return total
+fn main():
+    let inc,read = makeCounter(40)
+    println(inc.call(),read.call(),inc.call(),read.call())
+    let sum: Callable[int,int] = makeSum(30)
+    println(sum.call(6),sum.call(0))
+    let callback: Callable[void] = lambda[void]():
+        println("void block")
+    callback()

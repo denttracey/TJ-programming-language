@@ -1,0 +1,194 @@
+# Single-owner nonblocking TCP handles. Use absolute monotonic deadlines.
+namespace tcp
+
+enum Timeout:
+    Expired(operation: string)
+
+struct Stream:
+    fd: int
+    tlsHandle: int
+
+struct Listener:
+    fd: int
+    port: int
+
+fn deadline(timeoutMs: int) -> int:
+    if timeoutMs<1 || timeoutMs>120000:
+        throw "invalid TCP timeout"
+    return monotonicMillis()+timeoutMs
+
+fn waitReady(fd: int, mask: int, until: int):
+    let remaining = until-monotonicMillis()
+    if remaining<=0 || remaining>120000:
+        throw tcp::Timeout.Expired("wait")
+    let ready = tcpPollMany([]int{fd},[]int{mask},remaining)
+    if len(ready)!=1 || ready[0]==0:
+        throw tcp::Timeout.Expired("wait")
+
+fn connect(host: string, port: int, timeoutMs: int) -> tcp::Stream:
+    let until = tcp::deadline(timeoutMs)
+    let fd = tcpConnectStart(host,port)
+    if fd<0:
+        throw "TCP numeric endpoint connection failed"
+    try:
+        var state = tcpConnectStatus(fd)
+        while state==0:
+            tcp::waitReady(fd,2,until)
+            state = tcpConnectStatus(fd)
+        if state!=1:
+            throw "TCP connect failed"
+        return tcp::Stream{fd:fd,tlsHandle:0}
+    catch err:
+        tcpClose(fd)
+        throw err
+
+fn listenLocal(port: int) -> tcp::Listener:
+    let fd = tcpListenLocal(port,64)
+    if fd<0:
+        throw "TCP listen failed"
+    let actual = tcpLocalPort(fd)
+    if actual<1:
+        tcpClose(fd)
+        throw "TCP local port failed"
+    return tcp::Listener{fd:fd,port:actual}
+
+fn accept(listener: tcp::Listener, until: int) -> tcp::Stream:
+    while monotonicMillis()<until:
+        let fd = tcpAcceptReady(listener.fd)
+        if fd>=0:
+            return tcp::Stream{fd:fd,tlsHandle:0}
+        if fd!=-2:
+            throw "TCP accept failed"
+        tcp::waitReady(listener.fd,1,until)
+    throw tcp::Timeout.Expired("accept")
+
+fn close(stream: tcp::Stream):
+    if stream.fd>=0:
+        let fd = stream.fd
+        stream.fd = -1
+        if stream.tlsHandle>0:
+            tlsNativeClose(stream.tlsHandle)
+            stream.tlsHandle=0
+        tcpClose(fd)
+
+fn closeListener(listener: tcp::Listener):
+    if listener.fd>=0:
+        let fd = listener.fd
+        listener.fd = -1
+        tcpClose(fd)
+
+fn sendAll(stream: tcp::Stream, data: bytes, until: int):
+    var offset = 0
+    while offset<len(data):
+        if monotonicMillis()>=until:
+            throw tcp::Timeout.Expired("send")
+        var n = 0
+        if stream.tlsHandle>0:
+            n=tlsNativeWrite(stream.tlsHandle,data,offset)
+            if n==-2 || n==-3:
+                var mask = 1
+                if n==-3:
+                    mask=2
+                tcp::waitReady(stream.fd,mask,until)
+                continue
+        else:
+            n=tcpSendSomeBytes(stream.fd,data,offset)
+        if n<0:
+            throw "TCP send failed"
+        if n==0:
+            tcp::waitReady(stream.fd,2,until)
+        else:
+            offset+=n
+
+# Returns -1 for EOF or receive error, otherwise positive progress.
+fn readInto(stream: tcp::Stream, buffer: bytearray, maximum: int, until: int) -> int:
+    if maximum<1 || maximum>1048576:
+        throw "invalid TCP read size"
+    while monotonicMillis()<until:
+        var n = 0
+        if stream.tlsHandle>0:
+            n=tlsNativeRead(stream.tlsHandle,buffer,maximum)
+            if n==-2 || n==-3:
+                var mask = 1
+                if n==-3:
+                    mask=2
+                tcp::waitReady(stream.fd,mask,until)
+                continue
+            if n==-4:
+                throw "TLS receive failed"
+        else:
+            n=tcpRecvInto(stream.fd,buffer,maximum)
+        if n!=0:
+            return n
+        tcp::waitReady(stream.fd,1,until)
+    throw tcp::Timeout.Expired("read")
+
+fn receiveExact(stream: tcp::Stream, count: int, until: int) -> bytes:
+    if count<0 || count>1048576:
+        throw "invalid TCP exact read size"
+    let buffer = bytearray()
+    while len(buffer)<count:
+        if tcp::readInto(stream,buffer,count-len(buffer),until)<0:
+            throw "TCP premature EOF"
+    return buffer.freeze()
+
+# A quiet listening socket is not an application error.
+fn acceptMaybe(listener: tcp::Listener, timeoutMs: int) -> tcp::Stream:
+    try:
+        return tcp::accept(listener,tcp::deadline(timeoutMs))
+    catch err: tcp::Timeout:
+        return tcp::Stream{fd:-1,tlsHandle:0}
+
+# DNS runs on the bounded native network worker pool, not on a request task.
+# Cancelling abandons the result; libc getaddrinfo may finish later.
+fn resolve(host: string, timeoutMs: int) -> []string:
+    let until = tcp::deadline(timeoutMs)
+    if len(host)<1 || len(host)>253:
+        throw "invalid DNS host"
+    for c in host.encode():
+        if !((c>=48 && c<=57) || (c>=65 && c<=90) || (c>=97 && c<=122) || c==45 || c==46 || c==58):
+            throw "invalid DNS host"
+    let job = netJobStart(4,host,0,"",timeoutMs)
+    if job<1:
+        throw "DNS worker unavailable"
+    try:
+        while monotonicMillis()<until:
+            let result = netJobPoll(job)
+            if result.startswith("D"):
+                if len(result)==1:
+                    throw "DNS resolution failed"
+                let values: []string = []string{}
+                let seen: map[string]bool = {}
+                for address in split(bytesFromHex(substr(result,1,len(result)-1)).decode(),"\n"):
+                    if len(address)>0 && !mapHas(seen,address):
+                        seen[address]=true
+                        push(values,address)
+                if len(values)==0:
+                    throw "DNS resolution failed"
+                return values
+            if result!="P":
+                throw "DNS resolution failed"
+            tcpPollMany([]int{-1},[]int{0},5)
+        throw tcp::Timeout.Expired("DNS")
+    finally:
+        netJobCancel(job)
+
+fn connectHost(host: string, port: int, timeoutMs: int) -> tcp::Stream:
+    let until = tcp::deadline(timeoutMs)
+    let addresses = tcp::resolve(host,timeoutMs)
+    var i = 0
+    while i<len(addresses):
+        let remaining = until-monotonicMillis()
+        if remaining<=0:
+            throw tcp::Timeout.Expired("connect")
+        # Give subsequent candidates a chance before the overall deadline.
+        var budget = remaining
+        if i+1<len(addresses) && budget>1000:
+            budget=1000
+        try:
+            return tcp::connect(addresses[i],port,budget)
+        catch err:
+            if taskCancelled():
+                throw err
+        i+=1
+    throw "DNS endpoints connection failed"

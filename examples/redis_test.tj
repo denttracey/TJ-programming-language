@@ -1,0 +1,34 @@
+import "lib/redis"
+
+fn check(db:redis::Database, words:[]string, expected:string):
+    let args=[]bytes{}
+    for word in words:
+        push(args,word.encode())
+    let result=redis::execute(db,args)
+    if result != expected.encode():
+        throw "Redis reply mismatch"
+
+fn main():
+    let db=redis::new()
+    check(db,["PING"],"+PONG\r\n")
+    check(db,["SET","a","41"],"+OK\r\n")
+    check(db,["INCR","a"],":42\r\n")
+    check(db,["GET","a"],"$2\r\n42\r\n")
+    check(db,["SET","a","x","NX"],"$-1\r\n")
+    check(db,["EXISTS","a","a","missing"],":2\r\n")
+    check(db,["EXPIRE","a","0"],":1\r\n")
+    check(db,["GET","a"],"$-1\r\n")
+    check(db,["MSET","x","1","y","2"],"+OK\r\n")
+    check(db,["MGET","x","z","y"],"*3\r\n$1\r\n1\r\n$-1\r\n$1\r\n2\r\n")
+    let raw="*2\r\n$4\r\nECHO\r\n$3\r\n".encode().concat(bytesFromHex("00ff80")).concat("\r\n".encode())
+    let frame=redis::parse(raw)
+    if frame.status!=1 || frame.consumed!=len(raw) || redis::execute(db,frame.args)!=bytesFromHex("24330d0a00ff800d0a"):
+        throw "binary RESP failure"
+    var i=0
+    while i<len(raw):
+        if redis::parse(bytesSlice(raw,0,i)).status!=0:
+            throw "partial RESP failure"
+        i+=1
+    if redis::parse("*1\r\n$2\r\nxx!!".encode()).status!=-1:
+        throw "malformed RESP failure"
+    println("Redis core: PASS")

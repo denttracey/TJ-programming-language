@@ -1,0 +1,150 @@
+struct CFGPair:
+    x: int
+    y: int
+
+struct CFGHolder:
+    child: CFGPair
+    label: int
+
+fn cfgPair(n: int, flag: bool) -> int:
+    let p = CFGPair{x: n, y: 2}
+    if flag:
+        p.x = n + 5
+    else:
+        p.y = n + 7
+    return p.x + p.y
+
+fn cfgLoop(n: int) -> int:
+    let p = CFGPair{x: n, y: 2}
+    var i = 0
+    while i < 4:
+        p.x = p.x + i
+        i += 1
+    return p.x + p.y
+
+fn cfgChild(p: CFGPair, n: int, flag: bool) -> int:
+    let h = CFGHolder{child: p, label: n}
+    if flag:
+        h.child = CFGPair{x: n + 10, y: 4}
+    else:
+        h.label = n + 2
+    let q = h.child
+    return q.x + q.y + h.label
+
+fn cfgEscape(n: int, flag: bool) -> CFGPair:
+    let p = CFGPair{x: n, y: 2}
+    if flag:
+        p.x = n + 5
+    return p
+
+fn escapeRead(p: CFGPair) -> int:
+    return p.x + p.y
+
+fn conditionalEscape(n: int, flag: bool) -> int:
+    let p = CFGPair{x: n, y: 2}
+    p.x = n + 5
+    if flag:
+        return escapeRead(p)
+    return p.x + 10
+
+fn escapedChild(p: CFGPair, n: int, flag: bool) -> CFGPair:
+    let h = CFGHolder{child: p, label: n}
+    if flag:
+        h.child = CFGPair{x: n + 10, y: 4}
+    return h.child
+
+fn afterCall(n: int) -> int:
+    let p = CFGPair{x: n, y: 3}
+    let a = escapeRead(p)
+    let q = CFGPair{x: a, y: 1}
+    return escapeRead(q)
+
+fn cfgArray(n: int, index: int, flag: bool) -> int:
+    let a = [n, n + 1, n + 2]
+    let alias = a
+    if flag:
+        alias[index] = n + 10
+    else:
+        a[1] = n + 20
+    var i = 0
+    var total = 0
+    while i < 3:
+        total += a[i]
+        i += 1
+    return total + alias[index]
+
+fn passRef(p: CFGPair) -> CFGPair:
+    return p
+
+fn rootAfterCall(n: int) -> int:
+    let p = CFGPair{x: n, y: 2}
+    let q = passRef(p)
+    let r = CFGPair{x: n + 2, y: 4}
+    return q.x + r.x
+
+fn conditionalHolder(p: CFGPair, n: int, flag: bool) -> CFGHolder:
+    let h = CFGHolder{child: p, label: n}
+    h.child = CFGPair{x: n + 10, y: 4}
+    h.label = n + 5
+    if flag:
+        return h
+    return CFGHolder{child: p, label: n + 1}
+
+fn twoEscapes(n: int, flag: bool) -> CFGPair:
+    let p = CFGPair{x: n, y: 2}
+    if flag:
+        return passRef(p)
+    return passRef(p)
+
+fn cfgWorker(n: int) -> int:
+    return cfgPair(n, true) + cfgLoop(n) + cfgChild(CFGPair{x: 1, y: 2}, n, true)
+
+fn main():
+    if cfgPair(10, true) != 17 || cfgPair(10, false) != 27 || cfgLoop(10) != 18:
+        throw "private CFG scalar mismatch"
+    let p = CFGPair{x: 1, y: 2}
+    if cfgChild(p, 10, true) != 34 || cfgChild(p, 10, false) != 15 || p.x != 1:
+        throw "private CFG managed child mismatch"
+    if cfgEscape(10, true).x != 15 || cfgEscape(10, false).x != 10:
+        throw "private CFG escaping result mismatch"
+    if conditionalEscape(10, true) != 17 || conditionalEscape(10, false) != 25 || afterCall(10) != 14:
+        throw "conditional materialization mismatch"
+    if escapedChild(p, 10, true).x != 20 || escapedChild(p, 10, false).x != 1:
+        throw "managed child lifetime mismatch"
+    if cfgArray(10, 1, true) != 62 || cfgArray(10, 0, false) != 62:
+        throw "private CFG array mismatch"
+    try:
+        cfgArray(10, -1, true)
+        throw "expected index error"
+    catch err:
+        if toString(err) != "array index out of range":
+            throw err
+    try:
+        cfgArray(10, -1, false)
+        throw "expected index error"
+    catch err:
+        if toString(err) != "array index out of range":
+            throw err
+    try:
+        cfgArray(10, 3, true)
+        throw "expected index error"
+    catch err:
+        if toString(err) != "array index out of range":
+            throw err
+    try:
+        cfgArray(10, 3, false)
+        throw "expected index error"
+    catch err:
+        if toString(err) != "array index out of range":
+            throw err
+    if rootAfterCall(10) != 22:
+        throw "caller root lifetime mismatch"
+    let h = conditionalHolder(p, 10, true)
+    let other = conditionalHolder(p, 10, false)
+    if h.child.x != 20 || h.label != 15 || other.child.x != 1 || other.label != 11 || twoEscapes(10, true).x != 10 || twoEscapes(10, false).x != 10:
+        throw "managed materialization or multiple escape mismatch"
+    let a = spawn(cfgWorker, 2)
+    let b = spawn(cfgWorker, 3)
+    if join(a) != 37 || join(b) != 41:
+        throw "private CFG task mismatch"
+    println("Private CFG: PASS")

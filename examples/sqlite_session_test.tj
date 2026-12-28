@@ -1,0 +1,25 @@
+import "lib/sqlite"
+
+fn main():
+    let session=sqlite::newSession()
+    let none=[]sqlite::Value{}
+    sqlite::execute(session,"CREATE TABLE players (id INTEGER PRIMARY KEY, name TEXT NOT NULL)",none)
+    sqlite::execute(session,"INSERT INTO players VALUES (?, ?)",[sqlite::integerValue(1),sqlite::textValue("Ada")])
+    sqlite::execute(session,"INSERT INTO players (name) VALUES ('Grace')",none)
+    sqlite::execute(session,"BEGIN",none)
+    sqlite::execute(session,"UPDATE players SET name = 'Changed' WHERE id = 1",none)
+    sqlite::execute(session,"DELETE FROM players WHERE id = 2",none)
+    if len(sqlite::querySession(session,"SELECT * FROM players",none))!=1:
+        throw "Transaction update failed"
+    sqlite::execute(session,"ROLLBACK",none)
+    let rows=sqlite::querySession(session,"SELECT id,name FROM players WHERE name = ?",[sqlite::textValue("Ada")])
+    if len(rows)!=1 || rows[0].values[0].integer!=1 || rows[0].values[1].data!="Ada".encode():
+        throw "Rollback or query failed"
+    sqlite::execute(session,"BEGIN TRANSACTION",none)
+    sqlite::execute(session,"UPDATE players SET name = 'Linus' WHERE id = 2",none)
+    sqlite::execute(session,"COMMIT",none)
+    sqlite::saveSession(session,arg(0))
+    let loaded=sqlite::loadSession(arg(0))
+    if len(sqlite::querySession(loaded,"SELECT * FROM players",none))!=2:
+        throw "SQLite workspace reload failed"
+    println("SQLite SQL workspace: PASS")

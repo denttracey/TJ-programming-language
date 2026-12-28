@@ -1,0 +1,125 @@
+# SQLite values use UTF-8 inside TJ. Convert only TEXT serial values at the
+# page boundary. BLOB bytes never pass through this conversion.
+namespace sqlite_encoding
+
+fn appendUtf8(out:bytearray,code:int):
+    if code<128:
+        out.append(code)
+    elif code<2048:
+        out.append(192+code/64)
+        out.append(128+code%64)
+    elif code<65536:
+        out.append(224+code/4096)
+        out.append(128+code/64%64)
+        out.append(128+code%64)
+    else:
+        out.append(240+code/262144)
+        out.append(128+code/4096%64)
+        out.append(128+code/64%64)
+        out.append(128+code%64)
+
+# A code point and the offset of the next UTF-8 scalar.
+fn scalar(data:bytes,at:int)->[]int:
+    let lead=data[at]
+    var n=0
+    var value=lead
+    var i=at+1
+    if lead>=194 && lead<=223:
+        n=1
+        value=lead-192
+    elif lead>=224 && lead<=239:
+        n=2
+        value=lead-224
+    elif lead>=240 && lead<=244:
+        n=3
+        value=lead-240
+    elif lead>=128:
+        return [65533,i]
+    var j=0
+    while j<n:
+        if i>=len(data) || data[i]<128 || data[i]>=192:
+            return [65533,i]
+        value=value*64+data[i]-128
+        i+=1
+        j+=1
+    if (n==2 && value<2048) || (n==3 && value<65536) || value>1114111 || (value>=55296 && value<57344):
+        value=65533
+    return [value,i]
+
+private fn unit(data:bytes,i:int,little:bool)->int:
+    if little:
+        return data[i]+256*data[i+1]
+    return 256*data[i]+data[i+1]
+
+private fn appendUnit(out:bytearray,value:int,little:bool):
+    if little:
+        out.append(value%256)
+        out.append(value/256)
+    else:
+        out.append(value/256)
+        out.append(value%256)
+
+fn decode(data:bytes,encoding:int)->bytes:
+    if encoding==1:
+        return data
+    if (encoding!=2 && encoding!=3) || len(data)%2!=0:
+        throw "Invalid SQLite UTF-16 text"
+    let little=encoding==2
+    let out=bytearray()
+    var i=0
+    while i<len(data):
+        var code=sqlite_encoding::unit(data,i,little)
+        i+=2
+        if code>=55296 && code<56320:
+            if i>=len(data):
+                throw "Truncated SQLite UTF-16 surrogate"
+            let second=sqlite_encoding::unit(data,i,little)
+            if second<56320 || second>=57344:
+                throw "Invalid SQLite UTF-16 surrogate"
+            code=65536+(code-55296)*1024+second-56320
+            i+=2
+        elif code>=56320 && code<57344:
+            throw "Invalid SQLite UTF-16 surrogate"
+        sqlite_encoding::appendUtf8(out,code)
+    return out.freeze()
+
+fn encode(data:bytes,encoding:int)->bytes:
+    if encoding==1:
+        return data
+    if encoding!=2 && encoding!=3:
+        throw "Unsupported SQLite text encoding"
+    let little=encoding==2
+    let out=bytearray()
+    var i=0
+    while i<len(data):
+        let lead=data[i]
+        i+=1
+        var code=lead
+        var count=0
+        if lead>=194 && lead<=223:
+            code=lead-192
+            count=1
+        elif lead>=224 && lead<=239:
+            code=lead-224
+            count=2
+        elif lead>=240 && lead<=244:
+            code=lead-240
+            count=3
+        elif lead>=128:
+            throw "Invalid SQLite UTF-8 text"
+        var j=0
+        while j<count:
+            if i>=len(data) || data[i]<128 || data[i]>=192:
+                throw "Truncated SQLite UTF-8 scalar"
+            code=code*64+data[i]-128
+            i+=1
+            j+=1
+        if (count==2 && code<2048) || (count==3 && code<65536) || code>1114111 || (code>=55296 && code<57344):
+            throw "Invalid SQLite UTF-8 scalar"
+        if code>=65536:
+            code-=65536
+            sqlite_encoding::appendUnit(out,55296+code/1024,little)
+            sqlite_encoding::appendUnit(out,56320+code%1024,little)
+        else:
+            sqlite_encoding::appendUnit(out,code,little)
+    return out.freeze()

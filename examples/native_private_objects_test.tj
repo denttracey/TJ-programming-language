@@ -1,0 +1,191 @@
+struct PrivatePair:
+    x: int
+    y: int
+
+struct PrivateNest:
+    first: PrivatePair
+    second: PrivatePair
+
+class PrivateCounter:
+    value: int
+    fn init(self, n: int):
+        self.value = n
+    fn bump(self, n: int) -> int:
+        self.value = self.value + n
+        return self.value
+
+class OpaqueCounter:
+    value: int
+    fn init(self, n: int):
+        println(n)
+        self.value = n
+
+fn localClass(n: int) -> int:
+    let c = PrivateCounter(n)
+    let alias = c
+    let result = c.bump(3)
+    return alias.value + result
+
+fn opaqueClass(n: int) -> int:
+    let c = OpaqueCounter(n)
+    return c.value
+
+fn privateRead(p: PrivatePair) -> int:
+    return p.x + p.y
+
+fn privateWrite(p: PrivatePair, n: int) -> int:
+    p.x = n
+    return p.y
+
+fn localPair(n: int) -> int:
+    let p = PrivatePair{x: n, y: 2}
+    let alias = p
+    alias.x = n + 1
+    return p.x + alias.y
+
+fn localNested(n: int) -> int:
+    let p = PrivatePair{x: n, y: 2}
+    let h = PrivateNest{first: p, second: p}
+    let q = h.first
+    q.x = n + 3
+    return h.second.x + q.y
+
+fn localCalls(n: int) -> int:
+    let p = PrivatePair{x: n, y: 2}
+    let a = privateWrite(p, n + 5)
+    return a + privateRead(p)
+
+fn localArray(n: int) -> int:
+    let a = [n, n + 1, n + 2]
+    let b = a
+    b[1] = n + 6
+    return a[0] + a[1] + b[2]
+
+fn readPrivateMap(m: map[int]int, key: int) -> int:
+    return m[key]
+
+fn localMap(n: int) -> int:
+    let m = {1: n, 2: n + 1}
+    let alias = m
+    alias[1] = n + 2
+    alias[3] = n + 3
+    return readPrivateMap(m, 1) + m[3]
+
+fn dynamicMap(n: int, key: int) -> int:
+    let m = {1: n, 2: n + 1}
+    return m[key]
+
+fn readPrivateArray(a: []int, i: int) -> int:
+    return a[i]
+
+fn privateArrayCall(n: int, i: int) -> int:
+    let a = [n, n + 1]
+    return readPrivateArray(a, i)
+
+fn returnAlias(p: PrivatePair) -> PrivatePair:
+    return p
+
+fn escapeThroughCall(n: int) -> int:
+    let p = PrivatePair{x: n, y: 2}
+    let q = returnAlias(p)
+    return q.x
+
+fn escapedPair(n: int) -> PrivatePair:
+    return PrivatePair{x: n, y: 2}
+
+fn opaquePair(p: PrivatePair) -> int:
+    println(p.x)
+    return p.y
+
+fn retainedPair(n: int) -> int:
+    let p = PrivatePair{x: n, y: 2}
+    return opaquePair(p)
+
+fn dynamicArray(n: int, i: int) -> int:
+    let a = [n, n + 1]
+    return a[i]
+
+fn dynamicMutation(n: int, i: int) -> int:
+    let a = [n, n + 1]
+    let b = a
+    b[0] = n + 3
+    b[i] = n + 6
+    return a[0] + b[1] + a[i]
+
+fn dynamicBool(i: int) -> bool:
+    let a = [true, false]
+    return a[i]
+
+fn dynamicFloat(n: float64, i: int) -> float64:
+    let a = [n, 2.0]
+    a[i] = 3.0
+    return a[i]
+
+fn worker(n: int) -> int:
+    return localCalls(n) + localArray(n) + localClass(n) + dynamicMutation(n, 1)
+
+fn main():
+    let p = escapedPair(10)
+    if localPair(10) != 13 || localNested(10) != 15 || localCalls(10) != 19 || localArray(10) != 38 || p.x != 10 || retainedPair(10) != 2 || dynamicArray(10, 1) != 11:
+        throw "private structure/array semantics changed"
+    if localClass(10) != 26 || opaqueClass(5) != 5:
+        throw "private class semantics changed"
+    if dynamicMutation(10, 1) != 45 || dynamicMutation(10, 0) != 43:
+        throw "private array mutation semantics changed"
+    if !dynamicBool(0) || dynamicBool(1) || dynamicFloat(1.5, 0) != 3.0:
+        throw "typed stack array semantics changed"
+    if localMap(10) != 25 || dynamicMap(10, 2) != 11 || privateArrayCall(10, 1) != 11 || escapeThroughCall(10) != 10:
+        throw "private map or call escape semantics changed"
+    try:
+        dynamicArray(10, 4)
+        throw "expected index error"
+    catch err:
+        if toString(err) != "array index out of range":
+            throw err
+    try:
+        dynamicArray(10, -1)
+        throw "expected index error"
+    catch err:
+        if toString(err) != "array index out of range":
+            throw err
+    try:
+        dynamicMutation(10, 2)
+        throw "expected index error"
+    catch err:
+        if toString(err) != "array index out of range":
+            throw err
+    try:
+        dynamicMutation(10, -1)
+        throw "expected index error"
+    catch err:
+        if toString(err) != "array index out of range":
+            throw err
+    try:
+        dynamicBool(-1)
+        throw "expected index error"
+    catch err:
+        if toString(err) != "array index out of range":
+            throw err
+    try:
+        dynamicFloat(1.5, 2)
+        throw "expected index error"
+    catch err:
+        if toString(err) != "array index out of range":
+            throw err
+    try:
+        dynamicMap(10, -1)
+        throw "expected index error"
+    catch err:
+        if toString(err) != "map key does not exist":
+            throw err
+    try:
+        privateArrayCall(10, -1)
+        throw "expected index error"
+    catch err:
+        if toString(err) != "array index out of range":
+            throw err
+    let first = spawn(worker, 2)
+    let second = spawn(worker, 3)
+    if join(first) != 56 || join(second) != 65:
+        throw "private object task semantics changed"
+    println("Private objects: PASS")

@@ -1,0 +1,51 @@
+struct BarrierCell:
+    child: string
+
+fn identical(s: string) -> BarrierCell:
+    let p = BarrierCell{child: s}
+    p.child = s
+    return p
+
+fn change(p: BarrierCell, replacement: string) -> int:
+    p.child = replacement
+    return len(p.child)
+
+fn afterEscape(s: string, replacement: string) -> BarrierCell:
+    let p = BarrierCell{child: s}
+    let n = change(p, replacement)
+    p.child = s
+    return p
+
+fn afterWrite(s: string, replacement: string) -> BarrierCell:
+    let p = BarrierCell{child: s}
+    p.child = replacement
+    p.child = s
+    return p
+
+fn newMap(s: string, replacement: string) -> map[int]string:
+    return {1: s, 2: replacement, 1: replacement}
+
+fn barrierTask(n: int) -> int:
+    return n + 1
+
+fn main():
+    let job = spawn(barrierTask, 3)
+    if join(job) != 4:
+        exit(1)
+    let a = identical("original")
+    let b = afterEscape("original", "changed")
+    let c = afterWrite("original", "changed")
+    let m = newMap("original", "changed")
+    if a.child != "original" || b.child != "original" || c.child != "original" || m[1] != "changed" || m[2] != "changed":
+        println("bad initialization")
+        exit(1)
+    var i = 0
+    while i < 80:
+        let noise = [i, i + 1, i + 2]
+        i += len(noise) - 2
+    m[1] = "late"
+    a.child = "late field"
+    if m[1] != "late" || a.child != "late field" || b.child != "original":
+        println("bad mutation")
+        exit(1)
+    println("Static barrier proofs: PASS")

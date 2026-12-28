@@ -1,0 +1,15 @@
+class Counter:
+    value: int
+    fn init(self, initial: int):
+        self.value = initial
+    fn add(self, amount: int) -> int:
+        self.value = self.value + amount
+        return self.value
+    fn describe(self, amount: int) -> string:
+        return "counter"
+
+fn main():
+    let counter = Counter(40)
+    let first = counter.add(1)
+    let second = counter.add(1)
+    println(first, second, counter.describe(2))

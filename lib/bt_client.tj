@@ -1,0 +1,973 @@
+# End-to-end BitTorrent v1 download coordinator.
+# This first CLI workflow supports .torrent files and compact IPv4 peers.
+import "bittorrent"
+import "torrent"
+import "bt_download"
+import "bt_async"
+import "bt_discovery"
+import "bt_tracker_async"
+
+fn btClientWebSeedUrls(torrent: Torrent) -> []string:
+    var urls = []string{}
+    let encoded = torrent.webSeeds
+    if len(encoded) == 0:
+        return urls
+    if beByte(encoded, 0) == 108:
+        var cursor = 1
+        while cursor < len(encoded) && beByte(encoded, cursor) != 101:
+            let end = beSkipBytes(encoded, cursor, 1)
+            if end <= cursor:
+                break
+            let url = beStringBytes(encoded.slice(cursor, end - cursor)).decode()
+            if url.find("\0") < 0 && (url.startswith("http://") || url.startswith("https://")):
+                push(urls, url)
+            cursor = end
+    else:
+        let url = beStringBytes(encoded).decode()
+        if url.find("\0") < 0 && (url.startswith("http://") || url.startswith("https://")):
+            push(urls, url)
+    return urls
+
+# BEP 19 multi-file URLs encode each path component independently.
+fn btClientWebFileUrl(base: string, name: string, path: string) -> string:
+    var url = base
+    if !url.endswith("/"):
+        url = url + "/"
+    url = url + btPercentHex(btTextHex(name)) + "/"
+    let encoded = []string{}
+    for component in split(path, "/"):
+        push(encoded, btPercentHex(btTextHex(component)))
+    url = url + joinStrings(encoded, "/")
+    return url
+
+# One complete logical piece is reserved for HTTP. Each file fragment is
+# fetched independently; no bytes are committed until the whole SHA-1 matches.
+struct MultiWebState:
+    done: bool
+    ok: bool
+    base: string
+    piece: int
+    offset: int
+    size: int
+    buffer: bytearray
+    file: int
+    job: int
+    fragment: int
+    wholeFile: bool
+
+fn btClientMultiWebStart(engine: DownloadEngine, base: string, piece: int) -> MultiWebState:
+    let size = btDownloadPieceLength(engine, piece)
+    let buffer = bytearray()
+    buffer.reserve(size)
+    return MultiWebState{done: base.find("?") >= 0 || base.find("#") >= 0, ok: false, base: base, piece: piece, offset: piece * engine.pieceLength, size: size, buffer: buffer, file: btDownloadFirstFile(engine, piece * engine.pieceLength), job: -1, fragment: 0, wholeFile: false}
+
+fn btClientMultiWebPoll(engine: DownloadEngine, state: MultiWebState) -> MultiWebState:
+    if state.done == true:
+        return state
+    let buffer = state.buffer
+    let offset = state.offset
+    let size = state.size
+    let job = state.job
+    if job > 0:
+        let result = netJobPoll(job)
+        if result == "P":
+            return state
+        state.job = -1
+        let fragment = state.fragment
+        var prefix = "D206|"
+        if state.wholeFile == true && result.startswith("D200|"):
+            prefix = "D200|"
+        if !result.startswith(prefix) || len(result) != len(prefix) + fragment * 2:
+            state.done = true
+            return state
+        let data = beTryHex(substr(result, len(prefix), len(result) - len(prefix)))
+        if len(data) != fragment:
+            state.done = true
+            return state
+        buffer.extend(data)
+        state.file = state.file + 1
+    var i = state.file
+    while i < engine.fileCount && len(buffer) < size:
+        let key = toString(i)
+        let start = engine.files[i].offset
+        let length = engine.files[i].length
+        var lo = offset
+        if start > lo:
+            lo = start
+        var hi = offset + size
+        if start + length < hi:
+            hi = start + length
+        if hi > lo:
+            let url = btClientWebFileUrl(state.base, engine.name, engine.files[i].path)
+            let range = toString(lo - start) + "-" + toString(hi - start - 1)
+            let nextJob = netJobStart(3, url, 0, range, 20000)
+            if nextJob < 1:
+                state.done = true
+                return state
+            state.job = nextJob
+            state.file = i
+            state.fragment = hi - lo
+            state.wholeFile = lo == start && hi - lo == length
+            return state
+        i += 1
+    state.done = true
+    let piece = state.piece
+    if len(buffer) == size && sha1Bytes(buffer) == engine.pieceHashes.slice(piece * 20, 20).hex():
+        state.ok = btDownloadCommitRange(engine, offset, buffer)
+    return state
+
+fn btClientMultiWebPiece(engine: DownloadEngine, base: string, piece: int) -> bool:
+    var state = btClientMultiWebStart(engine, base, piece)
+    while state.done != true:
+        state = btClientMultiWebPoll(engine, state)
+        if state.done != true:
+            tcpPollMany([]int{-1}, []int{1}, 5)
+    return state.ok == true
+
+struct WebSeedReport:
+    ok: bool
+    downloadedBytes: int
+    error: string
+
+fn btClientMultiWebDownload(torrent: Torrent, destination: string, urls: []string) -> WebSeedReport:
+    var engine = btDownloadResumeDisk(torrent, destination)
+    if engine.ok != true:
+        return WebSeedReport{ok: false, downloadedBytes: 0, error: "invalid multi-file destination or layout"}
+    var done = engine.completedBytes
+    var piece = 0
+    while piece < engine.pieceCount:
+        if !engine.verified[piece]:
+            var seed = 0
+            var ok = false
+            while seed < len(urls) && !ok:
+                if urls[seed].find("?") < 0 && urls[seed].find("#") < 0:
+                    ok = btClientMultiWebPiece(engine, urls[seed], piece)
+                seed += 1
+            if !ok:
+                return WebSeedReport{ok: false, downloadedBytes: done, error: "multi-file web seed range or piece verification failed at piece " + toString(piece)}
+            done += btDownloadPieceLength(engine, piece)
+        piece += 1
+    if !btDownloadNormalizeDisk(engine):
+        return WebSeedReport{ok: false, downloadedBytes: done, error: "multi-file destination normalization failed"}
+    return WebSeedReport{ok: true, downloadedBytes: done, error: ""}
+
+fn btClientWebSeedDownload(torrent: Torrent, destination: string) -> WebSeedReport:
+    let urls = btClientWebSeedUrls(torrent)
+    let total = torrent.length
+    let pieceLength = torrent.pieceLength
+    let pieceCount = torrent.pieceCount
+    let hashes = torrent.pieces
+    if len(urls) == 0 || pieceLength <= 0 || pieceLength > 4194304:
+        return WebSeedReport{ok: false, downloadedBytes: 0, error: "no supported web seed or piece length exceeds 4 MiB"}
+    println("Starting verified HTTP web seed fallback")
+    if torrent.multiFile == true:
+        return btClientMultiWebDownload(torrent, destination, urls)
+    var piece = 0
+    var done = 0
+    let start = monotonicMillis()
+    # Limit parallel range memory to 16 MiB and at most eight HTTP requests.
+    var batch = 16777216 / pieceLength
+    if batch > 8:
+        batch = 8
+    while piece < pieceCount:
+        let offset = piece * pieceLength
+        var count = batch
+        if count > pieceCount - piece:
+            count = pieceCount - piece
+        var seedIndex = 0
+        var verified = 0
+        while seedIndex < len(urls) && verified == 0:
+            var url = urls[seedIndex]
+            if url.endswith("/"):
+                url = url + btPercentHex(btTextHex(torrent.name))
+            let batchHashes = hashes.slice(piece * 20, count * 20).hex()
+            if httpSeedBatchStart(url, destination, offset, pieceLength, total, batchHashes) == 1:
+                verified = httpSeedBatchPoll(50)
+                while verified < 0:
+                    verified = httpSeedBatchPoll(50)
+            else:
+                verified = httpSeedBatch(url, destination, offset, pieceLength, total, batchHashes)
+            if verified == 0:
+                # Older libcurl versions or a rejected parallel batch can still
+                # use the single-range path. Never skip an unverified piece.
+                var size = pieceLength
+                if total - offset < size:
+                    size = total - offset
+                if httpSeedPiece(url, destination, offset, size, total, hashes.slice(piece * 20, 20).hex()):
+                    verified = 1
+            seedIndex += 1
+        if verified <= 0 || verified > count:
+            return WebSeedReport{ok: false, downloadedBytes: done, error: "web seed range request, piece hash, or disk write failed at piece " + toString(piece)}
+        piece += verified
+        done = piece * pieceLength
+        if done > total:
+            done = total
+        let elapsed = monotonicMillis() - start + 1
+        println("Web seed verified " + toString(done) + "/" + toString(total) + " bytes; " + toString(piece) + " pieces; average=" + toString(done * 1000 / elapsed) + " B/s")
+    return WebSeedReport{ok: true, downloadedBytes: done, error: ""}
+
+fn btClientStartEndpoint(endpoint: string, infoHash: string, peerId: string, timeoutMs: int) -> PeerSession:
+    var host = ""
+    var port = 0
+    if endpoint.startswith("["):
+        let bracket = endpoint.find("]")
+        if bracket > 1 && bracket + 2 < len(endpoint) && charAt(endpoint, bracket + 1) == ":":
+            host = substr(endpoint, 1, bracket - 1)
+            port = btDecimalOrInvalid(substr(endpoint, bracket + 2, len(endpoint) - bracket - 2))
+    else:
+        let colon = endpoint.find(":")
+        if colon > 0:
+            host = substr(endpoint, 0, colon)
+            port = btDecimalOrInvalid(substr(endpoint, colon + 1, len(endpoint) - colon - 1))
+    if host == "" || port < 1 || port > 65535:
+        return btPeerFailure("invalid peer endpoint")
+    return btPeerStartConnection(host, port, infoHash, peerId, timeoutMs)
+
+# Advertise only established outgoing sessions, never unverified tracker or
+# PEX candidates. Maintain a per-recipient snapshot and send changes at most
+# once per minute. Private torrents cannot enter this path.
+fn btClientSendPex(peer: PeerSession, states: []PeerSession, count: int, slot: int, privateTorrent: bool) -> bool:
+    let remoteId = peer.pexId
+    if privateTorrent || peer.connected != true || peer.pexEnabled != true || remoteId < 1:
+        return false
+    let now = monotonicMillis()
+    let last = peer.pexLastSent
+    if last > 0 && now - last < 60000:
+        return false
+    var current4 = ""
+    var current6 = ""
+    var i = 0
+    while i < count && len(current4) / 12 + len(current6) / 36 < 50:
+        let key = toString(i)
+        if i != slot && states[i].connected:
+            let host = states[i].host
+            let port = toString(states[i].port)
+            let v4 = btDhtCacheRecord(host + ":" + port)
+            let v6 = btDhtCacheRecord6("[" + host + "]:" + port)
+            if v4 != "":
+                current4 = btClientMergeCompact(current4, v4, 6, 50)
+            elif v6 != "":
+                current6 = btClientMergeCompact(current6, v6, 18, 50)
+        i += 1
+    var previous4 = ""
+    var previous6 = ""
+    if last > 0:
+        previous4 = peer.pexSent4
+        previous6 = peer.pexSent6
+    let added4 = btPeerPexDifference(current4, previous4, 6)
+    let added6 = btPeerPexDifference(current6, previous6, 18)
+    let dropped4 = btPeerPexDifference(previous4, current4, 6)
+    let dropped6 = btPeerPexDifference(previous6, current6, 18)
+    if added4 == "" && added6 == "" && dropped4 == "" && dropped6 == "":
+        return false
+    let payload = btPeerPexPayload(added4, added6, dropped4, dropped6)
+    if payload != "" && btPeerSendExtended(peer, remoteId, payload):
+        peer.pexLastSent = now
+        peer.pexSent4 = current4
+        peer.pexSent6 = current6
+        return true
+    return false
+
+# Start discovery alongside slow/unreachable tracker peers, before exhausting all endpoints.
+fn btClientShouldStartDht(discovered: int, attempted: int, trackersDone: bool, elapsedMs: int, timeoutMs: int) -> bool:
+    if discovered == 0:
+        return trackersDone || elapsedMs >= 1000
+    return attempted > 0 && elapsedMs >= timeoutMs
+
+# Bounded, adaptive handshake pool. Active sessions and pending handshakes
+# share the caller's peer limit. IPv4 and IPv6 candidates alternate when available.
+struct PeerConnectPool:
+    slots: []PeerSession
+    slotEndpoints: []string
+    tried: map[string]bool
+    successful: map[string]bool
+    retryPenalty: map[string]int
+    sessionEndpoints: []string
+    history: []string
+    retry: []string
+    retryIndex: int
+    retryNotBefore: int
+    pending: int
+    next4: int
+    next6: int
+    prefer6: bool
+    attempted: int
+    connected: int
+    lastError: string
+
+fn btClientConnectionTarget(maxPeers: int, active: int) -> int:
+    var target = 2
+    if active == 0:
+        target = 8
+    elif active < 4:
+        target = 4
+    if target > maxPeers-active:
+        target = maxPeers-active
+    if target < 0:
+        target = 0
+    return target
+
+fn btClientNewConnectionPool(maxPeers: int) -> PeerConnectPool:
+    let slots = []PeerSession{}
+    let endpoints = []string{}
+    var n = btClientConnectionTarget(maxPeers,0)
+    while n > 0:
+        push(slots,btPeerNew())
+        push(endpoints,"")
+        n -= 1
+    return PeerConnectPool{slots:slots,slotEndpoints:endpoints,tried:{},successful:{},retryPenalty:{},sessionEndpoints:[]string{},history:[]string{},retry:[]string{},retryIndex:0,retryNotBefore:0,pending:0,next4:0,next6:0,prefer6:false,attempted:0,connected:0,lastError:"tracker and DHT returned no usable peers"}
+
+fn btClientNextEndpoint(pool: PeerConnectPool,peers4: string,peers6: string) -> string:
+    let has4 = pool.next4 < btCompactPeerCount(peers4)
+    let has6 = pool.next6 < btCompactPeer6Count(peers6)
+    if has6 && (pool.prefer6 || !has4):
+        let endpoint = btCompactPeer6At(peers6,pool.next6)
+        pool.next6 += 1
+        pool.prefer6 = false
+        return endpoint
+    if has4:
+        let endpoint = btCompactPeerAt(peers4,pool.next4)
+        pool.next4 += 1
+        pool.prefer6 = true
+        return endpoint
+    if pool.retryIndex<len(pool.retry) && monotonicMillis()>=pool.retryNotBefore:
+        let endpoint = pool.retry[pool.retryIndex]
+        pool.retryIndex += 1
+        return endpoint
+    return ""
+
+# Start a bounded second chance round only after the fresh cursor has been
+# exhausted. Previously successful peers are more valuable than failed ones.
+# Keep the fresh cursors: new tracker/DHT records take precedence over retries.
+fn btClientPrepareRetry(pool: PeerConnectPool,maxPeers: int,now: int):
+    pool.retry = []string{}
+    pool.retryIndex = 0
+    pool.retryNotBefore = now+250
+    let limit = maxPeers*2
+    # Do not permanently ban peers: a corrupt piece may have several sources.
+    # Rank established clean endpoints first, unproven endpoints second, and
+    # endpoints with observed protocol/integrity penalties last.
+    for endpoint in pool.history:
+        if len(pool.retry)<limit && mapHas(pool.successful,endpoint) && mapGet(pool.retryPenalty,endpoint,0)==0:
+            push(pool.retry,endpoint)
+    for endpoint in pool.history:
+        if len(pool.retry)<limit && !mapHas(pool.successful,endpoint):
+            push(pool.retry,endpoint)
+    for endpoint in pool.history:
+        if len(pool.retry)<limit && mapHas(pool.successful,endpoint) && mapGet(pool.retryPenalty,endpoint,0)>0:
+            push(pool.retry,endpoint)
+
+fn btClientRecordPeerPenalty(pool: PeerConnectPool,index: int,bad: int):
+    if index>=0 && index<len(pool.sessionEndpoints) && bad>0:
+        let endpoint = pool.sessionEndpoints[index]
+        # Saturate the score, even for a malicious long-running peer.
+        let previous = mapGet(pool.retryPenalty,endpoint,0)
+        var next = previous
+        if bad>=1000-previous:
+            next = 1000
+        else:
+            next += bad
+        pool.retryPenalty[endpoint] = next
+
+fn btClientPoolExhausted(pool: PeerConnectPool,count4: int,count6: int) -> bool:
+    return pool.pending==0 && pool.next4>=count4 && pool.next6>=count6 && pool.retryIndex>=len(pool.retry)
+
+fn btClientRefillPool(pool: PeerConnectPool,peers4: string,peers6: string,infoHash: string,peerId: string,timeoutMs: int,maxPeers: int,active: int,initial: bool):
+    let target = btClientConnectionTarget(maxPeers,active)
+    var i = 0
+    while i<len(pool.slots) && pool.pending<target:
+        if pool.slots[i].state=="none":
+            let endpoint = btClientNextEndpoint(pool,peers4,peers6)
+            if endpoint=="":
+                return
+            pool.attempted += 1
+            if !mapHas(pool.tried,endpoint):
+                pool.tried[endpoint] = true
+                push(pool.history,endpoint)
+            if initial:
+                println("Trying initial peer: "+endpoint)
+            else:
+                println("Trying additional peer: "+endpoint)
+            let pending = btClientStartEndpoint(endpoint,infoHash,peerId,timeoutMs)
+            if pending.state=="failed":
+                pool.lastError = pending.error
+            else:
+                pool.slots[i] = pending
+                pool.slotEndpoints[i] = endpoint
+                pool.pending += 1
+        i += 1
+
+fn btClientAdvancePool(pool: PeerConnectPool,fds: []int,states: []PeerSession,privateTorrent: bool) -> int:
+    var readyCount = 0
+    var i = 0
+    while i<len(pool.slots):
+        if pool.slots[i].state!="none":
+            let connection = btPeerAdvanceConnection(pool.slots[i])
+            if connection.state=="ready":
+                let peer = btPeerSessionCreate(connection)
+                peer.pexEnabled = btPeerPexHandshake(peer,privateTorrent)
+                if btPeerSendInterested(peer):
+                    peer.amInterested = true
+                push(fds,peer.fd)
+                push(states,peer)
+                push(pool.sessionEndpoints,pool.slotEndpoints[i])
+                pool.connected += 1
+                pool.successful[pool.slotEndpoints[i]] = true
+                readyCount += 1
+                pool.slots[i] = btPeerNew()
+                pool.slotEndpoints[i] = ""
+                pool.pending -= 1
+            elif connection.state=="failed":
+                pool.lastError = connection.error
+                pool.slots[i] = btPeerNew()
+                pool.slotEndpoints[i] = ""
+                pool.pending -= 1
+            else:
+                pool.slots[i] = connection
+        i += 1
+    return readyCount
+
+fn btClientPollPool(pool: PeerConnectPool,waitMs: int):
+    let fds = []int{}
+    let interests = []int{}
+    for peer in pool.slots:
+        if peer.state!="none" && peer.fd>=0:
+            push(fds,peer.fd)
+            var interest = 1
+            if peer.state=="connecting" || peer.state=="sending":
+                interest = 2
+            push(interests,interest)
+    tcpPollMany(fds,interests,waitMs)
+
+fn btClientCancelPool(pool: PeerConnectPool):
+    var i = 0
+    while i<len(pool.slots):
+        if pool.slots[i].state!="none":
+            btPeerFailConnection(pool.slots[i],"download stopped")
+            pool.slots[i] = btPeerNew()
+            pool.slotEndpoints[i] = ""
+        i += 1
+    pool.pending = 0
+
+fn btClientDownloadWithSeedOptions(torrent: Torrent, destination: string, maxPeers: int, maxTicks: int, connectTimeoutMs: int, refreshTicks: int, dhtMaxQueries: int, seedSeconds: int) -> Result[DownloadReport, DownloadFailure]:
+    if connectTimeoutMs < 1 || connectTimeoutMs > 300000 || refreshTicks < 1 || refreshTicks > 10000000 || dhtMaxQueries < 1 || dhtMaxQueries > 128 || maxPeers < 1 || maxPeers > 1024 || maxTicks < 1 || maxTicks > 1728000 || seedSeconds < 0 || seedSeconds > 86400:
+        return downloadFailure(DownloadError.InvalidOptions( "network limits, timeouts, or seed duration are invalid"), DownloadReport{downloadedBytes: 0, uploadedBytes: 0, discoveredPeers: 0, attemptedPeers: 0, connectedPeers: 0, trackerFailures: 0, peerFailures: 0, expiredRequests: 0, invalidBlocks: 0, pieceHashFailures: 0, diskWriteFailures: 0, resumeWriteFailures: 0, totalBytes: 0, writtenBytes: 0, duplicateRequests: 0, cancelledDuplicates: 0, badPieceCount: 0, reputationEvents: 0, adaptiveWindowChanges: 0, endgame: false})
+    var engine = btDownloadResumeDisk(torrent, destination)
+    if engine.ok != true:
+        return downloadFailure(DownloadError.InvalidMetadata( engine.error + engine.lastError), DownloadReport{downloadedBytes: 0, uploadedBytes: 0, discoveredPeers: 0, attemptedPeers: 0, connectedPeers: 0, trackerFailures: 0, peerFailures: 0, expiredRequests: 0, invalidBlocks: 0, pieceHashFailures: 0, diskWriteFailures: 0, resumeWriteFailures: 0, totalBytes: 0, writtenBytes: 0, duplicateRequests: 0, cancelledDuplicates: 0, badPieceCount: 0, reputationEvents: 0, adaptiveWindowChanges: 0, endgame: false})
+    if engine.complete == true && seedSeconds == 0:
+        return Result[DownloadReport, DownloadFailure].Ok(DownloadReport{downloadedBytes: engine.completedBytes, uploadedBytes: engine.uploadedBytes, discoveredPeers: 0, attemptedPeers: 0, connectedPeers: 0, trackerFailures: 0, peerFailures: 0, expiredRequests: 0, invalidBlocks: 0, pieceHashFailures: 0, diskWriteFailures: 0, resumeWriteFailures: 0, totalBytes: engine.totalLength, writtenBytes: 0, duplicateRequests: 0, cancelledDuplicates: 0, badPieceCount: 0, reputationEvents: 0, adaptiveWindowChanges: 0, endgame: false})
+    let peerId = btClientPeerId()
+    var peerListHex = ""
+    var peer6ListHex = ""
+    var trackerErrors = ""
+    var trackerFailures: int = 0
+    var trackerFailureBase: int = 0
+    let peerLimit = maxPeers * 4
+    var trackerBatch = btTrackerBatchStart(torrent, peerId, engine.completedBytes, engine.uploadedBytes, peerLimit)
+    var trackerSeen: int = -1
+    var peerListCount: int = 0
+    var peer6ListCount: int = 0
+    let dhtAllowed = torrent.isPrivate != true && getEnv("TJ_DISABLE_DHT") != "1"
+    var dhtState = btDhtIdle()
+    var dhtSeen: int = 0
+    var nextDhtRound: int = 0
+    let discoveryStarted = monotonicMillis()
+    println("TCP connection timeout: " + toString(connectTimeoutMs) + " ms")
+    var peerFds = []int{}
+    var peerStates: []PeerSession = []PeerSession{}
+    let pool = btClientNewConnectionPool(maxPeers)
+    let seedUrls = btClientWebSeedUrls(torrent)
+    var initialDht = false
+    var hybridInitial = false
+    let hybridSupported = len(seedUrls) > 0 && torrent.pieceLength <= 4194304
+    # Race bounded initial handshakes and retain outstanding attempts when
+    # the first usable peer arrives.
+    while len(peerFds) == 0:
+        if trackerBatch.done != true:
+            trackerBatch = btTrackerBatchPoll(trackerBatch)
+        if trackerBatch.finished != trackerSeen:
+            trackerSeen = trackerBatch.finished
+            trackerFailures = trackerFailureBase + trackerBatch.failures
+            trackerErrors = trackerBatch.errors
+            peerListHex = btClientMergeCompact(peerListHex, trackerBatch.peersHex, 6, peerLimit)
+            peer6ListHex = btClientMergeCompact(peer6ListHex, trackerBatch.peers6Hex, 18, peerLimit)
+            peerListCount = btCompactPeerCount(peerListHex)
+            peer6ListCount = btCompactPeer6Count(peer6ListHex)
+        if dhtAllowed && !initialDht && btClientShouldStartDht(peerListCount + peer6ListCount, pool.attempted, trackerBatch.done, monotonicMillis() - discoveryStarted, connectTimeoutMs):
+            initialDht = true
+            println("Starting asynchronous DHT lookup")
+            dhtState = btDhtAsyncStart(torrent.infoHash.hex(), dhtMaxQueries, getEnv("TJ_DHT_CACHE"))
+            nextDhtRound = monotonicMillis() + 900000
+        if dhtState.done != true:
+            dhtState = btDhtAsyncPoll(dhtState)
+        if dhtState.generation != dhtSeen:
+            dhtSeen = dhtState.generation
+            peerListHex = btClientMergeCompact(peerListHex, dhtState.peersHex, 6, peerLimit)
+            peer6ListHex = btClientMergeCompact(peer6ListHex, dhtState.peers6Hex, 18, peerLimit)
+            peerListCount = btCompactPeerCount(peerListHex)
+            peer6ListCount = btCompactPeer6Count(peer6ListHex)
+        btClientRefillPool(pool,peerListHex,peer6ListHex,torrent.infoHash.hex(),peerId,connectTimeoutMs,maxPeers,0,true)
+        let ready = btClientAdvancePool(pool,peerFds,peerStates,torrent.isPrivate)
+        if len(peerFds)>0:
+            break
+        if hybridSupported && (pool.pending>0 || dhtState.done != true || (trackerBatch.done != true && monotonicMillis() - discoveryStarted >= 100)):
+            hybridInitial = true
+            break
+        if btClientPoolExhausted(pool,peerListCount,peer6ListCount):
+            if trackerBatch.done == true && dhtState.done == true:
+                if len(seedUrls) > 0:
+                    let web = btClientWebSeedDownload(torrent, destination)
+                    if web.ok == true:
+                        return Result[DownloadReport, DownloadFailure].Ok(DownloadReport{downloadedBytes: web.downloadedBytes, uploadedBytes: 0, discoveredPeers: peerListCount + peer6ListCount, attemptedPeers: pool.attempted, connectedPeers: 0, trackerFailures: trackerFailures, peerFailures: pool.attempted, expiredRequests: 0, invalidBlocks: 0, pieceHashFailures: 0, diskWriteFailures: 0, resumeWriteFailures: 0, totalBytes: 0, writtenBytes: 0, duplicateRequests: 0, cancelledDuplicates: 0, badPieceCount: 0, reputationEvents: 0, adaptiveWindowChanges: 0, endgame: false})
+                    println("Web seed fallback failed: " + web.error)
+                if !initialDht && dhtAllowed:
+                    initialDht = true
+                    dhtState = btDhtAsyncStart(torrent.infoHash.hex(), dhtMaxQueries, getEnv("TJ_DHT_CACHE"))
+                    nextDhtRound = monotonicMillis() + 900000
+                else:
+                    break
+        btClientPollPool(pool,10)
+    println("Discovered compact IPv4 peer records: " + toString(peerListCount))
+    println("Discovered compact IPv6 peer records: " + toString(peer6ListCount))
+    if len(peerFds) == 0 && !hybridInitial:
+        if peerListCount == 0 && peer6ListCount == 0:
+            var discoveryCategory = "peer-discovery"
+            if trackerFailures > 0:
+                discoveryCategory = "tracker"
+            return downloadFailure(downloadErrorFromCategory(discoveryCategory, "all tracker tiers and DHT lookup returned no usable peers. " + trackerErrors), DownloadReport{downloadedBytes: 0, uploadedBytes: 0, discoveredPeers: peerListCount + peer6ListCount, attemptedPeers: pool.attempted, connectedPeers: 0, trackerFailures: trackerFailures, peerFailures: 0, expiredRequests: 0, invalidBlocks: 0, pieceHashFailures: 0, diskWriteFailures: 0, resumeWriteFailures: 0, totalBytes: 0, writtenBytes: 0, duplicateRequests: 0, cancelledDuplicates: 0, badPieceCount: 0, reputationEvents: 0, adaptiveWindowChanges: 0, endgame: false})
+        return downloadFailure(DownloadError.PeerConnection( "could not connect to discovered peers; last error: " + pool.lastError), DownloadReport{downloadedBytes: 0, uploadedBytes: 0, discoveredPeers: peerListCount + peer6ListCount, attemptedPeers: pool.attempted, connectedPeers: 0, trackerFailures: trackerFailures, peerFailures: pool.attempted, expiredRequests: 0, invalidBlocks: 0, pieceHashFailures: 0, diskWriteFailures: 0, resumeWriteFailures: 0, totalBytes: 0, writtenBytes: 0, duplicateRequests: 0, cancelledDuplicates: 0, badPieceCount: 0, reputationEvents: 0, adaptiveWindowChanges: 0, endgame: false})
+    var activePeerCount: int = len(peerFds)
+    println("Active peer connections: " + toString(activePeerCount))
+    engine.wallClockRequests = true
+    var nextExpiryScan: int = 0
+    var tick: int = 0
+    var recoveryRounds: int = 0
+    var lastProgressLog: int = -1000
+    var lastDiagLog: int = -1000
+    var lastProgressAt: int = monotonicMillis()
+    var lastProgressBytes: int = engine.completedBytes
+    var lastReceivedBytes: int = engine.receivedBytes
+    var idleFds: []int = []int{}
+    var idleInterests: []int = []int{}
+    var webActive = false
+    var multiWeb = MultiWebState{done: true, ok: false, base: "", piece: 0, offset: 0, size: 0, buffer: bytearray(), file: 0, job: -1, fragment: 0, wholeFile: false}
+    var webFailures: int = 0
+    var webUrlIndex: int = 0
+    var webLimit: int = 16777216 / torrent.pieceLength
+    if webLimit > 8:
+        webLimit = 8
+    if torrent.multiFile == true:
+        webLimit = 1
+    # Leave work for the TCP side even in a very small hybrid torrent.
+    let halfPieces = torrent.pieceCount / 2
+    if halfPieces > 0 && webLimit > halfPieces:
+        webLimit = halfPieces
+    var seedUntilMs: int = -1
+    if engine.complete == true && seedSeconds > 0:
+        seedUntilMs = monotonicMillis() + seedSeconds * 1000
+        println("Torrent is already complete; seeding to connected peers for " + toString(seedSeconds) + " seconds")
+    # After completion, optionally retain established peer sessions for a
+    # bounded seeding window instead of immediately closing every connection.
+    while monotonicMillis() - lastProgressAt < maxTicks * 50 && (engine.complete != true || (seedSeconds > 0 && seedUntilMs >= 0 && monotonicMillis() < seedUntilMs)):
+        engine.currentTick = tick
+        if trackerBatch.done != true:
+            trackerBatch = btTrackerBatchPoll(trackerBatch)
+        if trackerBatch.finished != trackerSeen:
+            trackerSeen = trackerBatch.finished
+            trackerFailures = trackerFailureBase + trackerBatch.failures
+            peerListHex = btClientMergeCompact(peerListHex, trackerBatch.peersHex, 6, peerLimit * 2)
+            peer6ListHex = btClientMergeCompact(peer6ListHex, trackerBatch.peers6Hex, 18, peerLimit * 2)
+            peerListCount = btCompactPeerCount(peerListHex)
+            peer6ListCount = btCompactPeer6Count(peer6ListHex)
+        if dhtAllowed && dhtState.done == true && monotonicMillis() >= nextDhtRound && (!initialDht || nextDhtRound > 0) && (trackerBatch.done == true || monotonicMillis() - discoveryStarted >= 1000):
+            if peerListCount + peer6ListCount < maxPeers || initialDht:
+                initialDht = true
+                println("Starting asynchronous DHT lookup")
+                dhtState = btDhtAsyncStart(torrent.infoHash.hex(), dhtMaxQueries, getEnv("TJ_DHT_CACHE"))
+                dhtSeen = 0
+                nextDhtRound = monotonicMillis() + 900000
+        if dhtState.done != true:
+            dhtState = btDhtAsyncPoll(dhtState)
+        if dhtState.generation != dhtSeen:
+            dhtSeen = dhtState.generation
+            peerListHex = btClientMergeCompact(peerListHex, dhtState.peersHex, 6, peerLimit * 2)
+            peer6ListHex = btClientMergeCompact(peer6ListHex, dhtState.peers6Hex, 18, peerLimit * 2)
+            peerListCount = btCompactPeerCount(peerListHex)
+            peer6ListCount = btCompactPeer6Count(peer6ListHex)
+        if webActive:
+            var webWait: int = 0
+            if activePeerCount == 0:
+                webWait = 5
+            var committed: int = -1
+            if torrent.multiFile == true:
+                multiWeb = btClientMultiWebPoll(engine, multiWeb)
+                if multiWeb.done == true:
+                    committed = 0
+                    if multiWeb.ok == true:
+                        committed = 1
+                elif webWait > 0:
+                    tcpPollMany(idleFds, idleInterests, webWait)
+            else:
+                committed = httpSeedBatchPoll(webWait)
+            if committed >= 0:
+                let reserved = engine.webCount
+                engine = btDownloadWebFinish(engine, committed)
+                webActive = false
+                if committed > 0:
+                    println("Shared scheduler: web seed verified " + toString(committed) + " pieces; total HTTP pieces=" + toString(engine.webVerifiedPieces))
+                if committed == reserved:
+                    webFailures = 0
+                else:
+                    webFailures += 1
+                    webUrlIndex += 1
+                    println("Shared scheduler: released unverified web-seed pieces for retry")
+        # Reserve only after prior results are consumed. After a failed batch,
+        # let peers see the newly released pieces before HTTP tries again.
+        if !webActive && hybridSupported && engine.complete != true && webFailures < len(seedUrls) * 2 && (webFailures == 0 || tick % 10 == 0):
+            engine = btDownloadWebReserve(engine, webLimit)
+            let reserved = engine.webCount
+            if reserved > 0:
+                let first = engine.webStart
+                var seedUrl = seedUrls[webUrlIndex % len(seedUrls)]
+                if torrent.multiFile == true:
+                    multiWeb = btClientMultiWebStart(engine, seedUrl, first)
+                    webActive = multiWeb.done != true
+                else:
+                    if seedUrl.endswith("/"):
+                        seedUrl = seedUrl + btPercentHex(btTextHex(torrent.name))
+                    webActive = httpSeedBatchStart(seedUrl, destination, first * engine.pieceLength, engine.pieceLength, engine.totalLength, engine.pieceHashes.slice(first * 20, reserved * 20).hex()) == 1
+                if !webActive:
+                    engine = btDownloadWebFinish(engine, 0)
+                    webFailures += 1
+                    webUrlIndex += 1
+        var peerIndex: int = 0
+        # Wait on all live sockets at once, rather than sleeping on one idle peer.
+        var pollFds: []int = []int{}
+        var pollInterests: []int = []int{}
+        var bufferedWork = false
+        var scan: int = 0
+        while scan < len(peerFds):
+            let scanKey = toString(scan)
+            if peerStates[scan].connected:
+                push(pollFds, asInt(peerFds[scan]))
+                var interest: int = 1
+                if peerStates[scan].asyncTransport && len(peerStates[scan].txBuffer) > 0:
+                    interest = 3
+                let pending = peerStates[scan].rxBuffer
+                if len(pending) >= 4:
+                    let size = btReadU32Bytes(pending.readAt(0, 4), 0)
+                    if size < 0 || size > 1048576 || len(pending) >= size + 4:
+                        bufferedWork = true
+                push(pollInterests, interest)
+            scan += 1
+        if !bufferedWork && len(pollFds) > 0:
+            var waitMs: int = 50
+            if webActive || trackerBatch.done != true || dhtState.done != true || pool.pending>0:
+                waitMs = 5
+            let ready = tcpPollMany(pollFds, pollInterests, asInt(waitMs))
+        let scanDeadlines = monotonicMillis() >= nextExpiryScan
+        if scanDeadlines:
+            nextExpiryScan = monotonicMillis() + 250
+        activePeerCount = 0
+        while peerIndex < len(peerFds):
+            let slotKey = toString(peerIndex)
+            var activePeer = btPeerSessionRestore(asInt(peerFds[peerIndex]), peerStates, peerIndex)
+            activePeer.pieceCountExpected = torrent.pieceCount
+            let wasConnected = activePeer.connected == true
+            activePeer = btPeerSessionStep(activePeer, 0)
+            if activePeer.connected == true:
+                engine = btDownloadSendPendingCancels(engine, activePeer, peerIndex)
+            var queueGuard: int = 0
+            while queueGuard < 64:
+                activePeer = btPeerEventQueuePop(activePeer)
+                if activePeer.queueReady != true:
+                    break
+                if activePeer.queuedType == "piece":
+                    engine = btDownloadAcceptBlockBytes(engine, peerIndex, activePeer.queuedPiece, activePeer.queuedBegin, activePeer.queuedBlockBytes)
+                    if engine.lastVerified == true && activePeer.amChoking == false:
+                        btPeerSendHave(activePeer, activePeer.queuedPiece)
+                elif activePeer.queuedType == "extended" && activePeer.pexEnabled == true && torrent.isPrivate != true:
+                    let pex = btPeerPexDecode(activePeer.queuedExtensionId, activePeer.queuedExtensionPayload, false)
+                    if pex.ok == true:
+                        if pex.handshake == true:
+                            activePeer.pexId = pex.pexId
+                        elif activePeer.pexId > 0:
+                            let lastPex = activePeer.pexLastReceived
+                            let nowPex = monotonicMillis()
+                            if lastPex == 0 || nowPex - lastPex >= 60000:
+                                activePeer.pexLastReceived = nowPex
+                                peerListHex = btClientMergeCompact(peerListHex, pex.peersHex, 6, peerLimit)
+                                peer6ListHex = btClientMergeCompact(peer6ListHex, pex.peers6Hex, 18, peerLimit)
+                                peerListCount = btCompactPeerCount(peerListHex)
+                                peer6ListCount = btCompactPeer6Count(peer6ListHex)
+                elif activePeer.queuedType == "interested":
+                    if engine.verifiedCount > 0 && activePeer.amChoking == true:
+                        if btPeerSendUnchoke(activePeer):
+                            activePeer.amChoking = false
+                elif activePeer.queuedType == "request":
+                    if activePeer.amChoking == false:
+                        let uploadPiece = activePeer.queuedPiece
+                        let uploadBegin = activePeer.queuedBegin
+                        let uploadLength = activePeer.queuedBlockLength
+                        let uploadBlock: bytes = btDownloadUploadBlockBytes(engine, uploadPiece, uploadBegin, uploadLength)
+                        if len(uploadBlock) > 0 && btPeerSendPieceBytes(activePeer, uploadPiece, uploadBegin, uploadBlock):
+                            engine.uploadedBytes = engine.uploadedBytes + len(uploadBlock)
+                elif activePeer.queuedType == "reject_request":
+                    engine = btDownloadRejectRequest(engine, peerIndex, activePeer.queuedPiece, activePeer.queuedBegin)
+                elif activePeer.queuedType == "choke":
+                    let beforeChokeRelease = engine.releasedRequests
+                    engine = btDownloadReleasePeer(engine, peerIndex)
+                    let chokeReleased = engine.releasedRequests - beforeChokeRelease
+                    if chokeReleased > 0:
+                        println("Peer " + slotKey + " choked us; released " + toString(chokeReleased) + " outstanding requests for retry")
+                # Apply and act on each wire message in order. In particular,
+                # schedule immediately after an unchoke rather than waiting
+                # until the whole socket read has been consumed: a later
+                # choke in the same read must not erase that opportunity.
+                if activePeer.connected == true && activePeer.choked == false:
+                    engine = btDownloadSchedulePeer(engine, activePeer, peerIndex, 16)
+                queueGuard += 1
+            if scanDeadlines:
+                btClientSendPex(activePeer, peerStates, len(peerFds), peerIndex, torrent.isPrivate == true)
+            if activePeer.connected == true && scanDeadlines:
+                engine = btDownloadExpirePeerRequests(engine, activePeer, peerIndex, btDownloadPeerTimeout(engine, peerIndex))
+            if activePeer.connected == true && activePeer.choked == false:
+                engine = btDownloadSchedulePeer(engine, activePeer, peerIndex, 16)
+            if activePeer.connected != true:
+                if wasConnected:
+                    println("Peer session " + slotKey + " closed: " + activePeer.eventError)
+                    btClientRecordPeerPenalty(pool,peerIndex,mapGet(engine.slotInts,"peerBad:"+slotKey,0))
+                    let beforeRelease = engine.releasedRequests
+                    engine = btDownloadReleasePeer(engine, peerIndex)
+                    let releasedNow = engine.releasedRequests - beforeRelease
+                    if releasedNow > 0:
+                        println("Released " + toString(releasedNow) + " abandoned block requests from peer " + slotKey)
+                    activePeer = btPeerSessionClose(activePeer)
+            else:
+                activePeerCount += 1
+            peerStates = btPeerSessionStore(peerStates, peerIndex, activePeer)
+            peerIndex += 1
+        if engine.complete == true && seedUntilMs < 0:
+            seedUntilMs = monotonicMillis() + seedSeconds * 1000
+            if seedSeconds > 0:
+                println("Download complete; seeding to connected peers for " + toString(seedSeconds) + " seconds")
+                trackerBatch = btTrackerBatchCancel(trackerBatch)
+                trackerFailureBase = trackerFailures
+                trackerBatch = btTrackerBatchStart(torrent, peerId, engine.completedBytes, engine.uploadedBytes, peerLimit)
+                trackerSeen = -1
+        # Upload verified pieces to interested connected peers. HAVE messages
+        # are sent once per peer/piece; no unverified block is ever advertised.
+        var uploadPeerIndex: int = 0
+        while uploadPeerIndex < len(peerFds):
+            let uploadSlot = toString(uploadPeerIndex)
+            var uploadPeer = btPeerSessionRestore(asInt(peerFds[uploadPeerIndex]), peerStates, uploadPeerIndex)
+            if uploadPeer.connected == true:
+                if uploadPeer.peerInterested == true && uploadPeer.amChoking == true && engine.verifiedCount > 0:
+                    if btPeerSendUnchoke(uploadPeer):
+                        uploadPeer.amChoking = false
+                let advertisedCountKey = "advertisedCount:" + uploadSlot
+                if uploadPeer.amChoking == false && mapGet(engine.slotInts, advertisedCountKey, -1) != engine.verifiedCount:
+                    var allAdvertised = true
+                    var uploadPieceIndex: int = 0
+                    while uploadPieceIndex < engine.pieceCount:
+                        let haveKey = "haveSent:" + uploadSlot + ":" + toString(uploadPieceIndex)
+                        if engine.verified[uploadPieceIndex] && mapGet(engine.slotBools, haveKey, false) != true:
+                            if btPeerSendHave(uploadPeer, uploadPieceIndex):
+                                engine.slotBools[haveKey] = true
+                            else:
+                                allAdvertised = false
+                        uploadPieceIndex += 1
+                    if allAdvertised:
+                        engine.slotInts[advertisedCountKey] = engine.verifiedCount
+            peerStates = btPeerSessionStore(peerStates, uploadPeerIndex, uploadPeer)
+            uploadPeerIndex += 1
+        if monotonicMillis() - lastDiagLog >= 1000:
+            lastDiagLog = monotonicMillis()
+            var diagIndex: int = 0
+            while diagIndex < len(peerFds):
+                let diagPeer = btPeerSessionRestore(asInt(peerFds[diagIndex]), peerStates, diagIndex)
+                var advertised = btBitfieldCount(diagPeer.bitfield, torrent.pieceCount)
+                if diagPeer.peerHasAll == true:
+                    advertised = torrent.pieceCount
+                if diagPeer.peerHasNone == true:
+                    advertised = 0
+                println("Peer " + toString(diagIndex) + ": connected=" + toString(diagPeer.connected) + " choked=" + toString(diagPeer.choked) + " interested=" + toString(diagPeer.amInterested) + " pieces=" + toString(advertised) + "/" + toString(torrent.pieceCount) + " bitfieldBytes=" + toString(len(diagPeer.bitfield) / 2) + " unchoke=" + toString(diagPeer.msg_unchoke) + " bitfieldMsgs=" + toString(diagPeer.msg_bitfield) + " have=" + toString(diagPeer.msg_have) + " pieceMsgs=" + toString(diagPeer.msg_piece) + " rejects=" + toString(diagPeer.msg_reject_request) + " last=" + diagPeer.lastMessage)
+                diagIndex += 1
+            println("Piece strategy: endgame=" + toString(engine.endgame) + " duplicateRequests=" + toString(engine.duplicateRequests) + " duplicateCancels=" + toString(engine.cancelledDuplicates) + " badPieces=" + toString(engine.failures.badPieceCount) + " reputationEvents=" + toString(engine.reputationEvents))
+            println("Request totals: sent=" + toString(engine.requestsSent) + " blocks=" + toString(engine.blocksReceived) + " rejected=" + toString(engine.failures.rejectedRequests) + " outstanding=" + toString(engine.pendingCount) + " released=" + toString(engine.releasedRequests) + " unmatched=" + toString(engine.failures.unmatchedBlocks) + " mismatched=" + toString(engine.failures.mismatchedBlocks) + " lateBlocks=" + toString(engine.failures.lateBlocks) + " expiredRequests=" + toString(engine.failures.expiredRequests) + " invalidBlocks=" + toString(engine.failures.invalidBlocks) + " invalidBitfields=" + toString(engine.failures.invalidBitfields) + " hashFailures=" + toString(engine.failures.pieceHashFailures) + " diskWriteFailures=" + toString(engine.failures.diskWriteFailures) + " resumeWriteFailures=" + toString(engine.failures.resumeWriteFailures))
+        if monotonicMillis() - lastProgressLog >= 500:
+            lastProgressLog = monotonicMillis()
+            let progress = btDownloadProgress(engine)
+            println("Downloaded " + toString(progress.downloadedBytes) + "/" + toString(progress.totalBytes) + " bytes; " + toString(progress.verifiedPieces) + " verified pieces; " + toString(activePeerCount) + " active peer sessions; received=" + toString(progress.receivedBytes) + " B; verified speed=" + toString(progress.bytesPerSecond) + " B/s; average=" + toString(progress.averageBytesPerSecond) + " B/s; peak=" + toString(progress.peakBytesPerSecond) + " B/s")
+        activePeerCount += btClientAdvancePool(pool,peerFds,peerStates,torrent.isPrivate)
+        if engine.complete != true:
+            btClientRefillPool(pool,peerListHex,peer6ListHex,torrent.infoHash.hex(),peerId,connectTimeoutMs,maxPeers,activePeerCount,false)
+            if activePeerCount==0 && btClientPoolExhausted(pool,peerListCount,peer6ListCount) && !webActive && trackerBatch.done==true && dhtState.done==true && !(hybridSupported && webFailures>0 && webFailures<len(seedUrls)*2 && tick%10!=0):
+                # Prefer a verified web seed to a long rediscovery stall.
+                # Without one, perform one bounded rediscovery round and retry.
+                if recoveryRounds >= 1 || len(btClientWebSeedUrls(torrent)) > 0:
+                    println("No active peers and no untried endpoints; saving progress")
+                    break
+                recoveryRounds += 1
+                println("All peers disconnected; refreshing tracker and DHT discovery")
+                trackerFailureBase = trackerFailures
+                trackerBatch = btTrackerBatchStart(torrent, peerId, engine.completedBytes, engine.uploadedBytes, peerLimit * 2)
+                trackerSeen = -1
+                if dhtAllowed:
+                    dhtState = btDhtAsyncStart(torrent.infoHash.hex(), dhtMaxQueries, getEnv("TJ_DHT_CACHE"))
+                    dhtSeen = 0
+                    initialDht = true
+                    nextDhtRound = monotonicMillis() + 900000
+                btClientPrepareRetry(pool,maxPeers,monotonicMillis())
+        if activePeerCount==0 && !webActive:
+            btClientPollPool(pool,5)
+        let verifiedNow = engine.completedBytes
+        let receivedNow = engine.receivedBytes
+        if verifiedNow > lastProgressBytes || receivedNow > lastReceivedBytes:
+            lastProgressAt = monotonicMillis()
+            lastProgressBytes = verifiedNow
+            lastReceivedBytes = receivedNow
+        tick += 1
+    trackerBatch = btTrackerBatchCancel(trackerBatch)
+    dhtState = btDhtAsyncCancel(dhtState)
+    if webActive:
+        if torrent.multiFile == true:
+            let job = multiWeb.job
+            if job > 0:
+                netJobCancel(job)
+        else:
+            httpSeedBatchCancel()
+        engine = btDownloadWebFinish(engine, 0)
+    btClientCancelPool(pool)
+    var closeIndex: int = 0
+    while closeIndex < len(peerFds):
+        let closeKey = toString(closeIndex)
+        if peerStates[closeIndex].connected:
+            btPeerClose(peerStates[closeIndex])
+            peerStates[closeIndex].connected = false
+        closeIndex += 1
+    btDownloadSaveResume(engine)
+    if engine.complete != true && len(btClientWebSeedUrls(torrent)) > 0:
+        let web = btClientWebSeedDownload(torrent, destination)
+        if web.ok == true:
+            return Result[DownloadReport, DownloadFailure].Ok(DownloadReport{downloadedBytes: web.downloadedBytes, uploadedBytes: engine.uploadedBytes, discoveredPeers: peerListCount + peer6ListCount, attemptedPeers: pool.attempted, connectedPeers: pool.connected, trackerFailures: trackerFailures, peerFailures: pool.attempted - pool.connected, expiredRequests: engine.failures.expiredRequests, invalidBlocks: engine.failures.invalidBlocks, pieceHashFailures: engine.failures.pieceHashFailures, diskWriteFailures: engine.failures.diskWriteFailures, resumeWriteFailures: engine.failures.resumeWriteFailures, totalBytes: 0, writtenBytes: 0, duplicateRequests: 0, cancelledDuplicates: 0, badPieceCount: 0, reputationEvents: 0, adaptiveWindowChanges: 0, endgame: false})
+        println("Web seed fallback failed: " + web.error)
+    if engine.complete == true:
+        if engine.webVerifiedPieces > 0:
+            println("Shared scheduler: completed with " + toString(engine.webVerifiedPieces) + " HTTP pieces and " + toString(engine.blocksReceived) + " TCP blocks")
+        return Result[DownloadReport, DownloadFailure].Ok(DownloadReport{downloadedBytes: engine.writtenBytes, uploadedBytes: engine.uploadedBytes, discoveredPeers: peerListCount + peer6ListCount, attemptedPeers: pool.attempted, connectedPeers: pool.connected, trackerFailures: trackerFailures, peerFailures: pool.attempted - pool.connected, expiredRequests: engine.failures.expiredRequests, invalidBlocks: engine.failures.invalidBlocks, pieceHashFailures: engine.failures.pieceHashFailures, diskWriteFailures: engine.failures.diskWriteFailures, resumeWriteFailures: engine.failures.resumeWriteFailures, totalBytes: engine.totalLength, writtenBytes: 0, duplicateRequests: engine.duplicateRequests, cancelledDuplicates: engine.cancelledDuplicates, badPieceCount: engine.failures.badPieceCount, reputationEvents: engine.reputationEvents, adaptiveWindowChanges: engine.adaptiveWindowChanges, endgame: engine.endgame})
+    var stopError = "download stopped after inactivity or peer disconnection; verified pieces were saved for resume"
+    if engine.lastError != "":
+        stopError = engine.lastErrorCategory + ": " + engine.lastError
+    return downloadFailure(downloadErrorFromCategory(engine.lastErrorCategory, stopError), DownloadReport{downloadedBytes: engine.completedBytes, uploadedBytes: engine.uploadedBytes, discoveredPeers: peerListCount + peer6ListCount, attemptedPeers: pool.attempted, connectedPeers: pool.connected, trackerFailures: trackerFailures, peerFailures: pool.attempted - pool.connected, expiredRequests: engine.failures.expiredRequests, invalidBlocks: engine.failures.invalidBlocks, pieceHashFailures: engine.failures.pieceHashFailures, diskWriteFailures: engine.failures.diskWriteFailures, resumeWriteFailures: engine.failures.resumeWriteFailures, totalBytes: engine.totalLength, writtenBytes: engine.writtenBytes, duplicateRequests: engine.duplicateRequests, cancelledDuplicates: engine.cancelledDuplicates, badPieceCount: engine.failures.badPieceCount, reputationEvents: engine.reputationEvents, adaptiveWindowChanges: engine.adaptiveWindowChanges, endgame: engine.endgame})
+
+
+# Typed, named-field option record and fallible download result.
+struct BTDownloadOptions:
+    maxPeers: int
+    maxTicks: int
+    connectTimeoutMs: int
+    refreshTicks: int
+    dhtMaxQueries: int
+    seedSeconds: int
+
+fn btDefaultDownloadOptions(maxPeers: int = 32, maxTicks: int = 12000, connectTimeoutMs: int = 5000, refreshTicks: int = 1200, dhtMaxQueries: int = 16, seedSeconds: int = 0) -> BTDownloadOptions:
+    return BTDownloadOptions{maxPeers: maxPeers, maxTicks: maxTicks, connectTimeoutMs: connectTimeoutMs, refreshTicks: refreshTicks, dhtMaxQueries: dhtMaxQueries, seedSeconds: seedSeconds}
+
+struct DownloadReport:
+    downloadedBytes: int
+    uploadedBytes: int
+    discoveredPeers: int
+    attemptedPeers: int
+    connectedPeers: int
+    trackerFailures: int
+    peerFailures: int
+    expiredRequests: int
+    invalidBlocks: int
+    pieceHashFailures: int
+    diskWriteFailures: int
+    resumeWriteFailures: int
+    totalBytes: int
+    writtenBytes: int
+    duplicateRequests: int
+    cancelledDuplicates: int
+    badPieceCount: int
+    reputationEvents: int
+    adaptiveWindowChanges: int
+    endgame: bool
+
+enum DownloadError:
+    InvalidOptions(message: string)
+    InvalidMetadata(message: string)
+    Tracker(message: string)
+    Discovery(message: string)
+    PeerConnection(message: string)
+    PeerProtocol(message: string)
+    RejectedBlock(message: string)
+    PieceHash(message: string)
+    DiskWrite(message: string)
+    ResumeWrite(message: string)
+    Stopped(message: string)
+
+struct DownloadDiagnostic:
+    category: string
+    message: string
+
+fn downloadErrorFromCategory(category: string, message: string) -> DownloadError:
+    if category == "options":
+        return DownloadError.InvalidOptions(message)
+    if category == "metadata":
+        return DownloadError.InvalidMetadata(message)
+    if category == "tracker":
+        return DownloadError.Tracker(message)
+    if category == "peer-discovery":
+        return DownloadError.Discovery(message)
+    if category == "peer-connection":
+        return DownloadError.PeerConnection(message)
+    if category == "peer-protocol":
+        return DownloadError.PeerProtocol(message)
+    if category == "rejected-block":
+        return DownloadError.RejectedBlock(message)
+    if category == "piece-hash":
+        return DownloadError.PieceHash(message)
+    if category == "disk-write":
+        return DownloadError.DiskWrite(message)
+    if category == "resume-write":
+        return DownloadError.ResumeWrite(message)
+    return DownloadError.Stopped(message)
+
+fn describeDownloadError(error: DownloadError) -> DownloadDiagnostic:
+    match error:
+        DownloadError.InvalidOptions(message):
+            return DownloadDiagnostic{category: "options", message: message}
+        InvalidMetadata(message):
+            return DownloadDiagnostic{category: "metadata", message: message}
+        Tracker(message):
+            return DownloadDiagnostic{category: "tracker", message: message}
+        Discovery(message):
+            return DownloadDiagnostic{category: "peer-discovery", message: message}
+        PeerConnection(message):
+            return DownloadDiagnostic{category: "peer-connection", message: message}
+        PeerProtocol(message):
+            return DownloadDiagnostic{category: "peer-protocol", message: message}
+        RejectedBlock(message):
+            return DownloadDiagnostic{category: "rejected-block", message: message}
+        PieceHash(message):
+            return DownloadDiagnostic{category: "piece-hash", message: message}
+        DiskWrite(message):
+            return DownloadDiagnostic{category: "disk-write", message: message}
+        ResumeWrite(message):
+            return DownloadDiagnostic{category: "resume-write", message: message}
+        Stopped(message):
+            return DownloadDiagnostic{category: "", message: message}
+
+struct DownloadFailure:
+    error: DownloadError
+    report: DownloadReport
+
+fn downloadFailure(error: DownloadError, report: DownloadReport) -> Result[DownloadReport, DownloadFailure]:
+    return Result[DownloadReport, DownloadFailure].Err(DownloadFailure{error: error, report: report})
+
+fn btDownloadResult(torrent: Torrent, destination: string, options: BTDownloadOptions) -> Result[DownloadReport, DownloadFailure]:
+    return btClientDownloadWithSeedOptions(torrent, destination, options.maxPeers, options.maxTicks, options.connectTimeoutMs, options.refreshTicks, options.dhtMaxQueries, options.seedSeconds)

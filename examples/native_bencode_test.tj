@@ -1,0 +1,9 @@
+import "../lib/bencode"
+
+fn main():
+    let data = "d1:k4:".encode().concat(bytes.fromhex("00017fff")).concat("e".encode())
+    if !bencodeValidBytes(data) || bencodeGetBytes(data, "k").hex() != "00017fff":
+        throw "binary dictionary failed"
+    if bencodeValidBytes("i-0e".encode()) || bencodeValidBytes("999999999999999999999999:x".encode()) || bencodeIsValid("zz"):
+        throw "invalid bencode accepted"
+    println("Native bencode: PASS")

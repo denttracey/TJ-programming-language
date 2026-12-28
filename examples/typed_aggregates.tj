@@ -1,0 +1,9 @@
+struct Point:
+    x: int
+    y: int
+
+fn main():
+    let point = Point{x: 20, y: 22}
+    let values = [20, 22]
+    let weights = {"left": 20, "right": 22}
+    println(point.x + point.y, values[0] + values[1], weights["left"] + weights["right"])

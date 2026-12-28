@@ -1,0 +1,15 @@
+fn main():
+    var values: map[string]int = {"initial": 1}
+    var i = 0
+    while i < 30000:
+        values["key:" + toString(i)] = i
+        i += 1
+    i = 0
+    while i < 30000:
+        if values["key:" + toString(i)] != i:
+            exit(1)
+        i += 1
+    values["key:100"] = 42
+    if len(values) != 30001 || values["key:100"] != 42:
+        exit(1)
+    println("Native map scale: PASS")

@@ -1,0 +1,540 @@
+# The LZMA2 filter used in an .xz block. A chunk can reuse previous
+# dictionary bytes while independently resetting the probability model.
+namespace lzma2
+
+import "lib/binary"
+import "lib/archive_io"
+
+private struct RangeReader:
+    data: bytes
+    pos: int
+    end: int
+    width: int
+    code: int
+
+private fn normalize(r: lzma2::RangeReader):
+    if r.width < 16777216:
+        if r.pos == r.end:
+            throw "truncated LZMA range stream"
+        r.width *= 256
+        r.code = (r.code * 256 + r.data[r.pos]) % 4294967296
+        r.pos += 1
+
+private fn bit(r: lzma2::RangeReader, model: []int, slot: int) -> int:
+    lzma2::normalize(r)
+    let probability = model[slot]
+    let bound = r.width / 2048 * probability
+    if r.code < bound:
+        r.width = bound
+        model[slot] = probability + (2048 - probability) / 32
+        return 0
+    r.width -= bound
+    r.code -= bound
+    model[slot] = probability - probability / 32
+    return 1
+
+private fn tree(r: lzma2::RangeReader, model: []int, start: int, bits: int) -> int:
+    var cursor = 1
+    var size = 1
+    var i = 0
+    while i < bits:
+        cursor = cursor * 2 + lzma2::bit(r, model, start + cursor)
+        size *= 2
+        i += 1
+    return cursor - size
+
+private fn reverseTree(r: lzma2::RangeReader, model: []int, start: int, bits: int) -> int:
+    var cursor = 1
+    var size = 1
+    var value = 0
+    var i = 0
+    while i < bits:
+        let bit = lzma2::bit(r, model, start + cursor)
+        cursor = cursor * 2 + bit
+        value += size * bit
+        size *= 2
+        i += 1
+    return value
+
+private fn direct(r: lzma2::RangeReader, bits: int) -> int:
+    var value = 0
+    var i = 0
+    while i < bits:
+        lzma2::normalize(r)
+        r.width /= 2
+        value *= 2
+        if r.code >= r.width:
+            r.code -= r.width
+            value += 1
+        i += 1
+    return value
+
+private fn probabilities(count: int) -> []int:
+    let values = []int{}
+    var i = 0
+    while i < count:
+        push(values, 1024)
+        i += 1
+    return values
+
+private struct Model:
+    lc: int
+    lp: int
+    pb: int
+    powers: []int
+    state: int
+    reps: []int
+    matchFlag: []int
+    repeated: []int
+    rep0: []int
+    rep1: []int
+    rep2: []int
+    repByte: []int
+    literal: []int
+    length: []int
+    repLength: []int
+    distance: []int
+    special: []int
+    align: []int
+
+private fn model(properties: int) -> lzma2::Model:
+    let lc = properties % 9
+    let lp = properties / 9 % 5
+    let pb = properties / 45
+    if pb > 4 || lc + lp > 4:
+        throw "invalid LZMA2 literal properties"
+    let powers = binary::powers()
+    let literal = lzma2::probabilities(768 * powers[lc + lp])
+    return lzma2::Model{lc: lc, lp: lp, pb: pb, powers: powers, state: 0, reps: []int{0, 0, 0, 0}, matchFlag: lzma2::probabilities(192), repeated: lzma2::probabilities(12), rep0: lzma2::probabilities(12), rep1: lzma2::probabilities(12), rep2: lzma2::probabilities(12), repByte: lzma2::probabilities(192), literal: literal, length: lzma2::probabilities(514), repLength: lzma2::probabilities(514), distance: lzma2::probabilities(256), special: lzma2::probabilities(128), align: lzma2::probabilities(16)}
+
+private fn literalIndex(model: lzma2::Model, pos: int, previous: int) -> int:
+    return 768 * (pos % model.powers[model.lp] * model.powers[model.lc] + previous / model.powers[8 - model.lc])
+
+private fn afterLiteral(model: lzma2::Model):
+    if model.state < 4:
+        model.state = 0
+    elif model.state < 10:
+        model.state -= 3
+    else:
+        model.state -= 6
+
+private fn literal(r: lzma2::RangeReader, model: lzma2::Model, at: int, previous: int, matchByte: int) -> int:
+    let index = lzma2::literalIndex(model, at, previous)
+    var cursor = 1
+    var weight = 128
+    var matchFlag = model.state >= 7
+    while cursor < 256:
+        var extra = 0
+        let other = matchByte / weight % 2
+        if matchFlag:
+            extra = 256 + other * 256
+        let bit = lzma2::bit(r, model.literal, index + extra + cursor)
+        if bit != other:
+            matchFlag = false
+        cursor = cursor * 2 + bit
+        weight /= 2
+    lzma2::afterLiteral(model)
+    return cursor - 256
+
+private fn length(r: lzma2::RangeReader, probabilities: []int, posState: int) -> int:
+    if lzma2::bit(r, probabilities, 0) == 0:
+        return 2 + lzma2::tree(r, probabilities, 2 + posState * 8, 3)
+    if lzma2::bit(r, probabilities, 1) == 0:
+        return 10 + lzma2::tree(r, probabilities, 130 + posState * 8, 3)
+    return 18 + lzma2::tree(r, probabilities, 258, 8)
+
+private fn distance(r: lzma2::RangeReader, model: lzma2::Model, count: int) -> int:
+    var state = count - 2
+    if state > 3:
+        state = 3
+    let slot = lzma2::tree(r, model.distance, state * 64, 6)
+    if slot < 4:
+        return slot
+    let bits = slot / 2 - 1
+    let base = (2 + slot % 2) * model.powers[bits]
+    if slot < 14:
+        return base + lzma2::reverseTree(r, model.special, base - slot - 1, bits)
+    return base + lzma2::direct(r, bits - 4) * 16 + lzma2::reverseTree(r, model.align, 0, 4)
+
+private fn moveRep(model: lzma2::Model, index: int) -> int:
+    let value = model.reps[index]
+    var i = index
+    while i > 0:
+        model.reps[i] = model.reps[i - 1]
+        i -= 1
+    model.reps[0] = value
+    return value
+
+private struct Reference:
+    back: int
+    count: int
+
+private fn reference(r: lzma2::RangeReader, model: lzma2::Model, i: int, posState: int) -> lzma2::Reference:
+    let state = model.state
+    var count = 0
+    var back = 0
+    if lzma2::bit(r, model.repeated, state) == 0:
+        count = lzma2::length(r, model.length, posState)
+        back = lzma2::distance(r, model, count)
+        model.reps[3] = model.reps[2]
+        model.reps[2] = model.reps[1]
+        model.reps[1] = model.reps[0]
+        model.reps[0] = back
+        model.state = 7
+        if state >= 7:
+            model.state = 10
+    else:
+        var repeat = 0
+        if lzma2::bit(r, model.rep0, state) == 0:
+            if lzma2::bit(r, model.repByte, i) == 0:
+                model.state = 9
+                if state >= 7:
+                    model.state = 11
+                return lzma2::Reference{back: model.reps[0] + 1, count: 1}
+        elif lzma2::bit(r, model.rep1, state) == 0:
+            repeat = 1
+        else:
+            repeat = 2 + lzma2::bit(r, model.rep2, state)
+        back = lzma2::moveRep(model, repeat)
+        count = lzma2::length(r, model.repLength, posState)
+        model.state = 8
+        if state >= 7:
+            model.state = 11
+    return lzma2::Reference{back: back + 1, count: count}
+
+private fn decompressChunk(data: bytes, start: int, end: int, out: bytearray, model: lzma2::Model, dictionaryStart: int, dictionarySize: int, size: int):
+    if end - start < 5 || data[start] != 0:
+        throw "invalid LZMA range header"
+    let r = lzma2::RangeReader{data: data, pos: start + 5, end: end, width: 4294967295, code: binary::big(data, start + 1, 4)}
+    if r.code >= r.width:
+        throw "invalid LZMA range value"
+    let finish = len(out) + size
+    while len(out) < finish:
+        let position = len(out) - dictionaryStart
+        let posState = position % model.powers[model.pb]
+        let slot = model.state * 16 + posState
+        if lzma2::bit(r, model.matchFlag, slot) == 0:
+            var previous = 0
+            var matchByte = 0
+            if position > 0:
+                previous = out[len(out) - 1]
+            if model.state >= 7:
+                let back = model.reps[0] + 1
+                if back > position || back > dictionarySize:
+                    throw "invalid LZMA matched literal distance"
+                matchByte = out[len(out) - back]
+            out.append(lzma2::literal(r, model, position, previous, matchByte))
+        else:
+            let matchFlag = lzma2::reference(r, model, slot, posState)
+            if matchFlag.back > position || matchFlag.back > dictionarySize || matchFlag.count > finish - len(out):
+                throw "invalid LZMA match bounds"
+            archiveCopyMatch(out, matchFlag.back, matchFlag.count)
+    lzma2::normalize(r)
+    if r.pos != end || r.code != 0:
+        throw "invalid LZMA range stream end"
+
+struct Decoded:
+    data: bytes
+    next: int
+
+fn decodeAt(source: bytes, start: int, dictionaryProperty: int, limit: int) -> lzma2::Decoded:
+    if dictionaryProperty < 0 || dictionaryProperty > 40 || limit < 0 || limit > 67108864:
+        throw "invalid LZMA2 dictionary or output limit"
+    let scale = binary::powers()
+    var dictionarySize = 4294967295
+    if dictionaryProperty < 40:
+        dictionarySize = (2 + dictionaryProperty % 2) * scale[11 + dictionaryProperty / 2]
+    let out = bytearray()
+    var pos = start
+    var dictionaryStart = 0
+    var needDictionary = true
+    var needState = true
+    var properties = -1
+    var current = lzma2::model(93)
+    while pos < len(source):
+        let control = source[pos]
+        pos += 1
+        if control == 0:
+            return lzma2::Decoded{data: out.freeze(), next: pos}
+        if control == 1 || control >= 224:
+            dictionaryStart = len(out)
+            needDictionary = false
+            properties = -1
+        if needDictionary:
+            throw "LZMA2 dictionary must be initialized"
+        if control == 1 || control == 2:
+            let size = binary::big(source, pos, 2) + 1
+            pos += 2
+            binary::requireSpan(source, pos, size)
+            if size > limit - len(out):
+                throw "LZMA2 output limit"
+            out.extend(source.slice(pos, size))
+            pos += size
+            needState = true
+        elif control >= 128:
+            let size = control % 32 * 65536 + binary::big(source, pos, 2) + 1
+            let packed = binary::big(source, pos + 2, 2) + 1
+            pos += 4
+            if control >= 192:
+                binary::requireSpan(source, pos, 1)
+                properties = source[pos]
+                pos += 1
+            if control >= 160 && properties >= 0:
+                current = lzma2::model(properties)
+                needState = false
+            if needState || properties < 0 || size > limit - len(out):
+                throw "missing LZMA2 state or output limit"
+            binary::requireSpan(source, pos, packed)
+            lzma2::decompressChunk(source, pos, pos + packed, out, current, dictionaryStart, dictionarySize, size)
+            pos += packed
+        else:
+            throw "invalid LZMA2 chunk control byte"
+    throw "missing LZMA2 end marker"
+    return lzma2::Decoded{data: out.freeze(), next: pos}
+
+private struct RangeWriter:
+    out: bytearray
+    width: int
+    low: int
+    cache: int
+    pending: int
+
+private fn writeLow(r: lzma2::RangeWriter):
+    let low = r.low % 4294967296
+    let carry = r.low / 4294967296
+    if low < 4278190080 || carry != 0:
+        var value = r.cache
+        while r.pending > 0:
+            r.out.append((value + carry) % 256)
+            r.pending -= 1
+            value = 255
+        r.cache = low / 16777216
+    r.pending += 1
+    r.low = low % 16777216 * 256
+
+private fn writeBit(r: lzma2::RangeWriter, model: []int, slot: int, value: int):
+    let probability = model[slot]
+    let bound = r.width / 2048 * probability
+    if value == 0:
+        r.width = bound
+        model[slot] = probability + (2048 - probability) / 32
+    else:
+        r.low += bound
+        r.width -= bound
+        model[slot] = probability - probability / 32
+    if r.width < 16777216:
+        r.width *= 256
+        lzma2::writeLow(r)
+
+private fn writeTree(r: lzma2::RangeWriter, model: []int, start: int, value: int, weight: int):
+    var w = weight
+    var cursor = 1
+    while w > 0:
+        let bit = value / w % 2
+        lzma2::writeBit(r, model, start + cursor, bit)
+        cursor = cursor * 2 + bit
+        w /= 2
+
+private fn emitLiteral(r: lzma2::RangeWriter, model: lzma2::Model, pos: int, previous: int, value: int, matchByte: int):
+    let index = lzma2::literalIndex(model, pos, previous)
+    var weight = 128
+    var cursor = 1
+    var matchFlag = model.state >= 7
+    while weight > 0:
+        var extra = 0
+        let other = matchByte / weight % 2
+        let bit = value / weight % 2
+        if matchFlag:
+            extra = 256 + other * 256
+        lzma2::writeBit(r, model.literal, index + extra + cursor, bit)
+        if bit != other:
+            matchFlag = false
+        cursor = cursor * 2 + bit
+        weight /= 2
+    lzma2::afterLiteral(model)
+
+private fn emitLength(r: lzma2::RangeWriter, model: lzma2::Model, posState: int, size: int):
+    if size < 10:
+        lzma2::writeBit(r, model.length, 0, 0)
+        lzma2::writeTree(r, model.length, 2 + posState * 8, size - 2, 4)
+    else:
+        lzma2::writeBit(r, model.length, 0, 1)
+        if size < 18:
+            lzma2::writeBit(r, model.length, 1, 0)
+            lzma2::writeTree(r, model.length, 130 + posState * 8, size - 10, 4)
+        else:
+            lzma2::writeBit(r, model.length, 1, 1)
+            lzma2::writeTree(r, model.length, 258, size - 18, 128)
+
+private fn emitDistance(r: lzma2::RangeWriter, model: lzma2::Model, size: int, distance: int):
+    var lenState = size - 2
+    if lenState > 3:
+        lenState = 3
+    var slot = distance
+    var bits = 0
+    var base = 0
+    if distance >= 4:
+        var top = 2
+        while model.powers[top + 1] <= distance:
+            top += 1
+        bits = top - 1
+        slot = top * 2 + distance / model.powers[bits] % 2
+        base = (2 + slot % 2) * model.powers[bits]
+    lzma2::writeTree(r, model.distance, lenState * 64, slot, 32)
+    # The preview encoder uses nearby matches. These distances are short
+    # enough that their extra bits are always probability-coded.
+    if slot >= 4:
+        var cursor = 1
+        var delta = distance - base
+        var remaining = bits
+        while remaining > 0:
+            let bit = delta % 2
+            lzma2::writeBit(r, model.special, base - slot - 1 + cursor, bit)
+            cursor = cursor * 2 + bit
+            delta /= 2
+            remaining -= 1
+
+private fn compressChunk(data: bytes, start: int, size: int) -> bytes:
+    let model = lzma2::model(93)
+    let r = lzma2::RangeWriter{out: bytearray(), width: 4294967295, low: 0, cache: 0, pending: 1}
+    let recent = binary::zeros(8192)
+    var pos = 0
+    while pos < size:
+        let at = start + pos
+        var count = 0
+        var back = 0
+        if pos + 2 < size:
+            let hash = (data[at] * 251 + data[at + 1] * 31 + data[at + 2]) % len(recent)
+            let previous = recent[hash] - 1
+            recent[hash] = pos + 1
+            if previous >= 0 && pos - previous <= 128:
+                back = pos - previous
+                var limit = size - pos
+                if limit > 273:
+                    limit = 273
+                count = archiveMatchLength(data, at - back, at, limit)
+        let posState = pos % 4
+        let slot = model.state * 16 + posState
+        if count >= 3:
+            lzma2::writeBit(r, model.matchFlag, slot, 1)
+            lzma2::writeBit(r, model.repeated, model.state, 0)
+            lzma2::emitLength(r, model, posState, count)
+            lzma2::emitDistance(r, model, count, back - 1)
+            model.reps[0] = back - 1
+            if model.state < 7:
+                model.state = 7
+            else:
+                model.state = 10
+            pos += count
+        else:
+            lzma2::writeBit(r, model.matchFlag, slot, 0)
+            var previous = 0
+            var matchByte = 0
+            if pos > 0:
+                previous = data[at - 1]
+            if model.state >= 7:
+                matchByte = data[at - model.reps[0] - 1]
+            lzma2::emitLiteral(r, model, pos, previous, data[at], matchByte)
+            pos += 1
+    var i = 0
+    while i < 5:
+        lzma2::writeLow(r)
+        i += 1
+    return r.out.freeze()
+
+fn encode(data: bytes) -> bytes:
+    return lzma2::encodeLevel(data, 2)
+
+fn encodeLevel(data: bytes, level: int) -> bytes:
+    var chunkSize = 32768
+    if level == 1:
+        chunkSize = 8192
+    if len(data) > 16777216:
+        throw "LZMA2 input limit"
+    let output = bytearray()
+    var pos = 0
+    while pos < len(data):
+        var count = len(data) - pos
+        if count > chunkSize:
+            count = chunkSize
+        var packed = bytes.fromhex("")
+        if level > 0:
+            packed = lzma2::compressChunk(data, pos, count)
+        if level > 0 && len(packed) + 3 < count:
+            output.append(224)
+            binary::putBig(output, count - 1, 2)
+            binary::putBig(output, len(packed) - 1, 2)
+            output.append(93)
+            output.extend(packed)
+        else:
+            output.append(1)
+            binary::putBig(output, count - 1, 2)
+            output.extend(data.slice(pos, count))
+        pos += count
+    output.append(0)
+    return output.freeze()
+
+# Keep the LZMA2 dictionary and at most one decoded chunk in memory.
+fn decodeFile(source: archiveio::Reader, start: int, dictionaryProperty: int, limit: int, output: archiveio::Writer) -> int:
+    if dictionaryProperty < 0 || dictionaryProperty > 27 || limit < 0:
+        throw "XZ dictionary exceeds the streaming decoder's 48 MiB limit."
+    let powers = binary::powers()
+    let dictionary = (2 + dictionaryProperty % 2) * powers[11 + dictionaryProperty / 2]
+    var window = bytearray()
+    var dictionaryStart = 0
+    var needDictionary = true
+    var needState = true
+    var properties = -1
+    var current = lzma2::model(93)
+    var pos = start
+    var total = 0
+    while pos < source.size:
+        let control = archiveio::octet(source, pos)
+        pos += 1
+        if control == 0:
+            return pos
+        if control == 1 || control >= 224:
+            window = bytearray()
+            dictionaryStart = 0
+            needDictionary = false
+            properties = -1
+        if needDictionary:
+            throw "LZMA2 dictionary must be initialized."
+        let previous = len(window)
+        var size = 0
+        if control == 1 || control == 2:
+            size = binary::big(archiveio::read(source, pos, 2), 0, 2) + 1
+            pos += 2
+            if size > limit - total:
+                throw "LZMA2 output exceeds the archive limit."
+            window.extend(archiveio::read(source, pos, size))
+            pos += size
+            needState = true
+        elif control >= 128:
+            let lengths = archiveio::read(source, pos, 4)
+            size = control % 32 * 65536 + binary::big(lengths, 0, 2) + 1
+            let packed = binary::big(lengths, 2, 2) + 1
+            pos += 4
+            if control >= 192:
+                properties = archiveio::octet(source, pos)
+                pos += 1
+            if control >= 160 && properties >= 0:
+                current = lzma2::model(properties)
+                needState = false
+            if needState || properties < 0 || size > limit - total:
+                throw "Missing LZMA2 decoder state or invalid output size."
+            let data = archiveio::read(source, pos, packed)
+            lzma2::decompressChunk(data, 0, packed, window, current, dictionaryStart, dictionary, size)
+            pos += packed
+        else:
+            throw "Invalid LZMA2 control byte."
+        archiveio::write(output, window.readAt(previous, size))
+        total += size
+        if len(window) > dictionary + 2097152:
+            let drop = len(window) - dictionary
+            let tail = window.readAt(drop, dictionary)
+            window = bytearray()
+            window.extend(tail)
+            dictionaryStart -= drop
+    throw "Missing LZMA2 end marker."
+    return pos

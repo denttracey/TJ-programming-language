@@ -1,0 +1,23 @@
+fn makeAdder(offset: int) -> Callable[int,int]:
+    return lambda[int,int](value: value+offset)
+fn counter(initial: int) -> Callable[int,int]:
+    let state: []int = []int{initial}
+    return lambda[int,int](value: state[0]+value)
+fn main():
+    let add: Callable[int,int,int] = lambda[int,int,int](a,b: a+b)
+    let forty: Callable[int] = lambda[int](: 40)
+    var offset = 1
+    let capture: Callable[int,int] = lambda[int,int](value: value+offset)
+    offset = 100
+    let first = makeAdder(2)
+    let second = makeAdder(3)
+    let stored = counter(7)
+    println(add.call(20,22),forty.call(),capture.call(41))
+    println(first.call(40),second.call(40),stored.call(35))
+    let cells: []int = []int{1}
+    let readCell: Callable[int] = lambda[int](: cells[0])
+    cells[0] = 42
+    println(readCell.call())
+    let message = "callback"
+    let callback: Callable[string,void] = lambda[string,void](suffix: println(message,suffix))
+    callback.call("ok")

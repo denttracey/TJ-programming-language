@@ -1,0 +1,55 @@
+import "lib/functional"
+
+fn pair(a: int, b: int, counter: []int) -> (int,int):
+    counter[0] += 1
+    return a, b
+
+fn parseOption(s: string) -> Option[int]:
+    try:
+        return Option[int].Some(parseInt(s))
+    catch err:
+        return Option[int].None
+
+fn parseResult(s: string) -> Result[int,string]:
+    try:
+        return Result[int,string].Ok(parseInt(s))
+    catch err:
+        return Result[int,string].Err(toString(err))
+
+fn errorLength(s: string) -> int:
+    return len(s)
+
+fn main():
+    var a = 1
+    var b = 2
+    let counter = []int{0}
+    a,b = pair(b,a,counter)
+    if a != 2 || b != 1 || counter[0] != 1:
+        throw "tuple assignment must evaluate once and swap correctly"
+    try:
+        a,b = pair(a+1,b+1,counter)
+    finally:
+        if a != 3 || b != 2 || counter[0] != 2:
+            throw "tuple assignment through finally"
+    let o = optionAndThen[string,int](Option[string].Some("42"), fnref[string,Option[int]](parseOption))
+    match o:
+        Option[int].Some(n):
+            if n != 42:
+                throw "option composition"
+        None:
+            throw "missing option"
+    let r = resultAndThen[string,int,string](Result[string,string].Ok("17"), fnref[string,Result[int,string]](parseResult))
+    match r:
+        Result[int,string].Ok(n):
+            if n != 17:
+                throw "result composition"
+        Err(e):
+            throw e
+    let mapped = resultMapErr[int,string,int](Result[int,string].Err("bad"), fnref[string,int](errorLength))
+    match mapped:
+        Result[int,int].Ok(n):
+            throw "unexpected success"
+        Err(n):
+            if n != 3:
+                throw "error transform"
+    println("tuple assignment and result composition: PASS")

@@ -1,0 +1,20 @@
+fn main():
+    var count = 0
+    var total = 0
+    for ch in "Aé中😀":
+        count += 1
+        total += ord(ch)
+    println(count,total)
+    var text = "é😀"
+    for i in []int{1,2,3,4,5,6,7,8,9,10,11}:
+        text = text+text
+    var n = 0
+    for ch in text:
+        if ch=="😀":
+            n += 1
+    println(n)
+    for ch in text:
+        println(ch)
+        break
+    for ch in "":
+        throw "empty string iterated"

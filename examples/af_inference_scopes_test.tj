@@ -1,0 +1,13 @@
+fn id[T](x: T) -> T:
+    return x
+fn first[T](a: []T) -> T:
+    return a[0]
+fn main():
+    let a: []int = []int{42}
+    let m: map[string]string = {"k":"yes"}
+    if true:
+        let value = 42
+        println(id(value),id(a[0]),id(m["k"]),first([]int{42}),id((42)))
+        let value2 = "ok"
+        println(id(value2))
+    println(id(a[0]))

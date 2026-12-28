@@ -1,0 +1,85 @@
+fn leaf(x: int, factor: int) -> int:
+    return x * factor + 1
+
+fn constantCall() -> int:
+    return leaf(6, 7)
+
+fn specializedLeaf(x: int, factor: int) -> int:
+    return x * (factor * factor + 2) + factor * 3 - 4
+
+fn specializedCall(x: int) -> int:
+    return specializedLeaf(x, 3)
+
+fn inlineCall(x: int, y: int) -> int:
+    return leaf(x, y)
+
+fn identity(x: int) -> int:
+    return x
+
+fn aliasCall(x: int) -> int:
+    return identity(x) + 2
+
+fn nestedCall(x: int) -> int:
+    return leaf(identity(x), constantCall())
+
+fn zeroIndex() -> int:
+    return 1 - 1
+
+fn privateBoxCall(n: int) -> int:
+    let a = []int{n, n + 1}
+    return a[zeroIndex()]
+
+fn recursiveCall(x: int) -> int:
+    if x <= 0:
+        return 0
+    return 1 + recursiveCall(x - 1)
+
+fn divisionLeaf(x: int, y: int) -> int:
+    return x / y
+
+fn divisionCall(x: int) -> int:
+    return divisionLeaf(x, 2)
+
+fn sideEffect(x: int) -> int:
+    println(x)
+    return x
+
+fn preserveEffect(x: int) -> int:
+    return leaf(sideEffect(x), 2)
+
+fn branchAlias(x: int, b: bool) -> int:
+    if b:
+        return identity(x)
+    return identity(x + 1)
+
+fn identityBool(x: bool) -> bool:
+    return x
+
+fn phiAlias(a: bool, b: bool) -> bool:
+    return identityBool(a) && identityBool(b)
+
+fn budgetCall(x: int) -> int:
+    let a = leaf(x, x) + leaf(x, x) + leaf(x, x) + leaf(x, x) + leaf(x, x)
+    let b = leaf(x, x) + leaf(x, x) + leaf(x, x) + leaf(x, x) + leaf(x, x)
+    let c = leaf(x, x) + leaf(x, x) + leaf(x, x) + leaf(x, x) + leaf(x, x)
+    return a + b + c
+
+fn callWorker(x: int) -> int:
+    return privateBoxCall(x) + nestedCall(x) + specializedCall(x)
+
+fn main():
+    if constantCall() != 43 || specializedCall(5) != 60 || inlineCall(4, 3) != 13:
+        throw "call optimization changed values"
+    if aliasCall(5) != 7 || nestedCall(2) != 87 || privateBoxCall(41) != 41:
+        throw "alias or private boxing changed values"
+    if recursiveCall(9) != 9 || divisionCall(9) != 4 || preserveEffect(5) != 11:
+        throw "fallback changed values"
+    if branchAlias(5, true) != 5 || branchAlias(5, false) != 6:
+        throw "branch alias changed values"
+    if !phiAlias(true, true) || phiAlias(true, false) || phiAlias(false, true) || budgetCall(3) != 150:
+        throw "phi or inline budget changed values"
+    let first = spawn(callWorker, 2)
+    let second = spawn(callWorker, 3)
+    if join(first) != 116 || join(second) != 171:
+        throw "optimized task result changed"
+    println("Scalar call optimization: PASS")

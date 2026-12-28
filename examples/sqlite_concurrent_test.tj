@@ -1,0 +1,66 @@
+import "lib/sqlite"
+import "lib/sqlite_wal"
+
+fn waitFor(path:string):
+    let start=monotonicMillis()
+    while !fileExists(path):
+        if monotonicMillis()-start>30000:
+            throw "Test barrier timeout"
+        taskYield()
+
+fn main():
+    let mode=arg(0)
+    let path=arg(1)
+    let none=[]sqlite::Value{}
+    if mode=="hold":
+        let snapshot=wal::snapshot(path)
+        let tx=wal::beginDetached(path)
+        wal::execute(tx.tx,"UPDATE details SET label = 'cccc' WHERE id = 1",none)
+        if !writeFile(arg(2),"ready"):
+            throw "Marker failed"
+        waitFor(arg(3))
+        let old=wal::querySnapshot(snapshot,"SELECT label FROM details WHERE id = 1",none)
+        if len(old)!=1 || old[0].values[0].data.decode()!="aaaa":
+            throw "Snapshot changed"
+        var conflict=false
+        try:
+            wal::commitDetached(tx)
+        catch err:
+            conflict=true
+        if !conflict:
+            throw "Expected snapshot conflict"
+        wal::rollback(tx.tx)
+        println("Stable snapshot and conflict: PASS")
+    elif mode=="write":
+        let tx=wal::beginDetached(path)
+        wal::execute(tx.tx,"UPDATE details SET label = 'dddd' WHERE id = 2",none)
+        wal::commitDetached(tx)
+        println("Detached commit: PASS")
+    elif mode=="delta":
+        let store=wal::open(path)
+        try:
+            wal::prepare(store,store.state)
+            println("WAL bytes: "+toString(dbFileSize(store.log)))
+            wal::checkpoint(store)
+        finally:
+            wal::close(store)
+    elif mode=="patch":
+        let store=wal::create(path)
+        try:
+            let seed=wal::begin(store)
+            wal::execute(seed,"CREATE TABLE details (id INTEGER PRIMARY KEY, label TEXT)",none)
+            var i=1
+            while i<=200:
+                wal::execute(seed,"INSERT INTO details VALUES (?, 'aaaa')",[sqlite::integerValue(i)])
+                i+=1
+            wal::commitTransaction(store,seed)
+            let tx=wal::begin(store)
+            wal::execute(tx,"UPDATE details SET label = 'bbbb' WHERE id = 100",none)
+            wal::prepare(store,sqlite::TreeState{tables:tx.session.tables,indexes:tx.indexes})
+            println("WAL bytes: "+toString(dbFileSize(store.log)))
+            if arg(2)!="leave":
+                wal::checkpoint(store)
+        finally:
+            wal::close(store)
+    else:
+        throw "Unknown mode"

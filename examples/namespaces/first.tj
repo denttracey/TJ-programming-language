@@ -1,0 +1,9 @@
+namespace first
+struct Box[T]:
+    value: T
+fn make[T](value: T) -> first::Box[T]:
+    return first::Box[T]{value: value}
+fn number() -> int:
+    return 20
+fn total() -> int:
+    return first::number()+1

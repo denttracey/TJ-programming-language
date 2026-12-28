@@ -1,0 +1,67 @@
+# Shared object graph retained by suspended tasks and a main-thread root.
+struct Leaf:
+    label: string
+    values: []int
+
+struct Batch:
+    ready: int
+    resume: int
+    offset: int
+
+fn holdGraph(b: Batch) -> int:
+    let graph: []Leaf = []Leaf{}
+    var i = 0
+    while i < 512:
+        let n = b.offset + i
+        push(graph, Leaf{label: "item-" + intToString(n), values: []int{n, n + 1}})
+        i += 1
+    channelSend(b.ready, 1)
+    channelReceiveInt(b.resume)
+    i = 0
+    var sum = 0
+    while i < 512:
+        let n = b.offset + i
+        if graph[i].label != "item-" + intToString(n) || graph[i].values[0] != n || graph[i].values[1] != n + 1:
+            throw "collector lost a suspended task graph"
+        sum += n
+        i += 1
+    return sum
+
+fn main():
+    let ready = channelCreate(8)
+    let resume = channelCreate(8)
+    let jobs: []int = []int{}
+    var i = 0
+    while i < 8:
+        push(jobs, spawn(holdGraph, Batch{ready: ready, resume: resume, offset: i * 512}))
+        i += 1
+    i = 0
+    while i < 8:
+        if channelReceiveInt(ready) != 1:
+            throw "worker did not publish readiness"
+        i += 1
+    # Temporary allocations force collections with all worker graphs live.
+    i = 0
+    var sum = 0
+    while i < 6000:
+        let item = Leaf{label: "temporary-" + intToString(i), values: []int{i, i + 1}}
+        sum += item.values[0]
+        i += 1
+    if sum != 17997000:
+        throw "temporary checksum mismatch"
+    i = 0
+    while i < 8:
+        channelSend(resume, 1)
+        i += 1
+    i = 0
+    var total = 0
+    while i < 8:
+        total += join(jobs[i])
+        i += 1
+    if total != 8386560:
+        throw "live graph checksum mismatch"
+    channelClose(ready)
+    channelClose(resume)
+    channelDestroy(ready)
+    channelDestroy(resume)
+    println("Native parallel GC live graphs and suspended roots: PASS checksum=" + intToString(total))

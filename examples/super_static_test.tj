@@ -1,0 +1,30 @@
+class Parent:
+    name: string
+    fn init(self, name: string):
+        self.name = name
+    fn speak(self) -> string:
+        return self.name
+    fn count(self, n: int) -> int:
+        return n + 1
+    static fn add(n: int, m: int) -> int:
+        return n + m
+    static fn label() -> string:
+        return "parent"
+
+class Child extends Parent:
+    fn init(self, name: string):
+        super().init(name)
+    fn speak(self) -> string:
+        return super.speak() + " child"
+    fn count(self, n: int) -> int:
+        return super().count(n) + 1
+    static fn label() -> string:
+        return Parent.label() + " child"
+
+fn main():
+    let child = Child("TJ")
+    if child.speak() != "TJ child" || child.count(40) != 42:
+        throw "super dispatch failed"
+    if Child.add(20, 22) != 42 || Child.label() != "parent child":
+        throw "static dispatch failed"
+    println("super and static methods: PASS")

@@ -1,0 +1,55 @@
+import "lib/gui"
+
+fn main():
+    let first=gui::openWindow("TJ rendering event A",400,240)
+    try:
+        let layout=gui::column(12,12,360,8)
+        let button=gui::button(layout,"Shortcut")
+        gui::shortcut(button,"k")
+        gui::anchorWidth(button,12)
+        let canvas=gui::canvas(layout,130)
+        gui::rectangle(canvas,10,10,40,40,16711680)
+        gui::rectangle(canvas,25,25,40,40,65280)
+        if !gui::setClipboard("TJ cross-process clipboard"):
+            throw "clipboard ownership"
+        let second=gui::openWindow("TJ rendering event B",240,180)
+        let list=gui::list(gui::column(12,12,210,8),[]string{"one","two","three"},100)
+        println("READY",first.id,second.id)
+        var shortcut=false
+        var selected=false
+        var secondClosed=false
+        var firstClosed=false
+        let until=monotonicMillis()+60000
+        while !firstClosed && monotonicMillis()<until:
+            let e=gui::poll()
+            match e.kind:
+                gui::EventKind.Idle:
+                    taskYield()
+                Click:
+                    if e.widget==button.id:
+                        shortcut=true
+                        println("SHORTCUT")
+                    if e.widget==list.widget.id:
+                        let index=gui::selection(list)
+                        println("SELECTION",index)
+                        if index==2:
+                            selected=true
+                            println("SELECTED")
+                        else:
+                            selected=false
+                            println("Select the third row in window B")
+                Closed:
+                    if e.widget==second.id:
+                        if gui::useWindow(second) || !gui::useWindow(first):
+                            throw "multi-window close lifecycle"
+                        secondClosed=true
+                        println("SECOND CLOSED")
+                    if e.widget==first.id:
+                        firstClosed=true
+                Failed:
+                    throw "GUI event failure"
+        if !shortcut || !selected || !secondClosed || !firstClosed:
+            throw "multi-window event timeout"
+    finally:
+        gui::close()
+    println("Native GUI multi events: PASS")

@@ -1,0 +1,13 @@
+import "../lib/torrent"
+
+fn main():
+    match torrentRead("examples/sample.torrent"):
+        Result[Torrent, TorrentError].Ok(torrent):
+            println(true)
+            println(torrent.name)
+            println(torrent.pieceLength)
+            println(torrent.pieceCount)
+            println(torrent.infoHash.hex())
+        Err(error):
+            println(torrentDescribeError(error))
+            exit(1)

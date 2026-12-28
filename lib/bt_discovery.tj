@@ -1,0 +1,609 @@
+import "torrent"
+import "bittorrent"
+import "bt_dht_routing"
+
+fn btClientPeerId() -> string:
+    return "2d544a3030312d31323334353637383930313233"
+
+fn btClientUdpTrackerParts(url: string) -> TrackerUrl:
+    if url.find("\0") >= 0 || !url.startswith("udp://"):
+        return btTrackerUrlError("invalid UDP tracker URL")
+    let rest = substr(url, 6, len(url) - 6)
+    var end = 0
+    while end < len(rest) && charAt(rest, end) != "/":
+        end += 1
+    let authority = substr(rest, 0, end)
+    var colon = -1
+    var i = 0
+    while i < len(authority):
+        if charAt(authority, i) == ":":
+            colon = i
+        i += 1
+    if colon < 1:
+        return btTrackerUrlError("invalid UDP tracker URL")
+    var host = substr(authority, 0, colon)
+    if host.startswith("[") && host.endswith("]"):
+        host = substr(host, 1, len(host) - 2)
+    let port = btDecimalOrInvalid(substr(authority, colon + 1, len(authority) - colon - 1))
+    if host == "" || port < 1 || port > 65535:
+        return btTrackerUrlError("invalid UDP tracker URL")
+    return TrackerUrl{ok: true, error: "", scheme: "udp", host: host, port: port, path: ""}
+
+fn btClientAnnounce(torrent: Torrent, peerId: string) -> TrackerReply:
+    let url = torrent.announce
+    let left = torrent.length
+    if url.find("\0") < 0 && (url.startswith("http://") || url.startswith("https://")):
+        return btHttpTrackerAnnounce(url, torrent.infoHash.hex(), peerId, 6881, 0, 0, left)
+    if url.startswith("udp://"):
+        let parsed = btClientUdpTrackerParts(url)
+        if parsed.ok != true:
+            return btTrackerError("invalid UDP tracker URL")
+        return btUdpTrackerAnnounce(parsed.host, parsed.port, torrent.infoHash.hex(), peerId, 6881, 0, 0, left, 3000)
+    return btTrackerError("unsupported tracker URL; use http://, https://, or udp://")
+
+
+# Flatten BEP 12 announce-list tiers into tracker:0..N entries.
+fn btClientTrackerUrls(torrent: Torrent) -> []string:
+    let result = []string{}
+    if torrent.announce != "" && torrent.announce.find("\0") < 0:
+        push(result, torrent.announce)
+    let encoded = torrent.announceList
+    if len(encoded) < 2 || beByte(encoded, 0) != 108:
+        return result
+    var cursor = 1
+    while cursor < len(encoded) && beByte(encoded, cursor) != 101:
+        let tierEnd = beSkipBytes(encoded, cursor, 1)
+        if tierEnd <= cursor:
+            break
+        let tier = encoded.slice(cursor, tierEnd - cursor)
+        if len(tier) >= 2 && beByte(tier, 0) == 108:
+            var item = 1
+            while item < len(tier) && beByte(tier, item) != 101:
+                let itemEnd = beSkipBytes(tier, item, 2)
+                if itemEnd <= item:
+                    break
+                let url = beStringBytes(tier.slice(item, itemEnd - item)).decode()
+                var duplicate = false
+                for previous in result:
+                    if previous == url:
+                        duplicate = true
+                if url != "" && url.find("\0") < 0 && !duplicate:
+                    push(result, url)
+                item = itemEnd
+        cursor = tierEnd
+    return result
+
+fn btClientAnnounceUrlWithStats(url: string, torrent: Torrent, peerId: string, downloaded: int, uploaded: int) -> TrackerReply:
+    let total = torrent.length
+    var left = total - downloaded
+    if left < 0:
+        left = 0
+    if url.find("\0") < 0 && (url.startswith("http://") || url.startswith("https://")):
+        return btHttpTrackerAnnounce(url, torrent.infoHash.hex(), peerId, 6881, uploaded, downloaded, left)
+    if url.startswith("udp://"):
+        let parsed = btClientUdpTrackerParts(url)
+        if parsed.ok != true:
+            return btTrackerError("invalid UDP tracker URL")
+        return btUdpTrackerAnnounce(parsed.host, parsed.port, torrent.infoHash.hex(), peerId, 6881, uploaded, downloaded, left, 3000)
+    return btTrackerError("unsupported tracker URL; use http://, https://, or udp://")
+
+fn btClientAnnounceUrl(url: string, torrent: Torrent, peerId: string) -> TrackerReply:
+    return btClientAnnounceUrlWithStats(url, torrent, peerId, 0, 0)
+
+# Optional persistent cache of IPv4 DHT contacts that actually replied.
+fn btDhtCacheDecimal(text: string, maxDigits: int) -> int:
+    if len(text) < 1 || len(text) > maxDigits:
+        return -1
+    var value = 0
+    var i = 0
+    while i < len(text):
+        let digit = ord(charAt(text, i)) - 48
+        if digit < 0 || digit > 9:
+            return -1
+        value = value * 10 + digit
+        i += 1
+    return value
+
+fn btDhtCacheRecord(endpoint: string) -> string:
+    let parts = split(endpoint, ":")
+    if len(parts) != 2:
+        return ""
+    let port = btDhtCacheDecimal(parts[1], 5)
+    let octets = split(parts[0], ".")
+    if len(octets) != 4 || port < 1 || port > 65535:
+        return ""
+    var record = ""
+    var i = 0
+    while i < 4:
+        let value = btDhtCacheDecimal(octets[i], 3)
+        if value < 0 || value > 255:
+            return ""
+        record = record + substr(btNetU32(value), 6, 2)
+        i += 1
+    record = record + substr(btNetU32(port), 4, 4)
+    if btCompactPeerAt(record, 0) != endpoint:
+        return ""
+    return record
+
+fn btDhtCacheLoad(path: string) -> string:
+    var records = ""
+    if path == "" || !fileExists(path):
+        return records
+    var i = 0
+    while i < 32:
+        let record = readFileHexAt(path, i * 6, 6)
+        if len(record) != 12:
+            break
+        records = btClientMergeCompact(records, record, 6, 32)
+        i += 1
+    return records
+
+# Keep a distinct random BEP 5 identity rather than deriving it from a clock.
+# A caller can isolate its identity by selecting a separate cache or path.
+fn btDhtNodeId(path: string) -> string:
+    if path != "" && fileExists(path):
+        let saved = readFileHexAt(path, 0, 20)
+        if len(saved) == 40 && saved != "0000000000000000000000000000000000000000" && readFileHexAt(path, 20, 1) == "":
+            return saved
+    let fresh = secureRandom(20).hex()
+    if len(fresh) != 40:
+        return ""
+    if path != "" && !writeFileHex(path, fresh):
+        println("DHT node identity could not be saved")
+    return fresh
+
+fn btDhtIdentityPath(cachePath: string) -> string:
+    let override = getEnv("TJ_DHT_IDENTITY")
+    if override != "":
+        return override
+    if cachePath != "":
+        return cachePath + ".node-id"
+    let home = getEnv("HOME")
+    if home != "" && makeDirs(home + "/.tj"):
+        return home + "/.tj/dht-node-id"
+    return ""
+
+# Canonical compact IPv6 endpoints produced by btCompactPeer6At.
+fn btDhtCacheRecord6(endpoint: string) -> string:
+    if !endpoint.startswith("["):
+        return ""
+    let parts = split(endpoint, "]:")
+    if len(parts) != 2:
+        return ""
+    let port = btDhtCacheDecimal(parts[1], 5)
+    let groups = split(substr(parts[0], 1, len(parts[0]) - 1), ":")
+    if len(groups) != 8 || port < 1 || port > 65535:
+        return ""
+    var record = ""
+    var i = 0
+    while i < 8:
+        if len(groups[i]) != 4:
+            return ""
+        record = record + groups[i]
+        i += 1
+    record = record + substr(btNetU32(port), 4, 4)
+    if btCompactPeer6At(record, 0) != endpoint:
+        return ""
+    return record
+
+struct DhtJob:
+    job: int
+    endpoint: string
+    kind: string
+    expected: string
+    transaction: string
+    deadline: int
+    attempt: int
+
+struct DhtState:
+    count: int
+    tx: int
+    replies: int
+    active: int
+    maxQueries: int
+    probes: int
+    probeReserve: int
+    promoted: int
+    refreshed: int
+    generation: int
+    target: string
+    localId: string
+    cachePath: string
+    routePath: string
+    cached: string
+    verified: string
+    peersHex: string
+    peers6Hex: string
+    error: string
+    ok: bool
+    done: bool
+    nodes: []string
+    hints: []string
+    seen: map[string]string
+    probed: map[string]bool
+    refresh: map[string]bool
+    timed: map[string]string
+    replacements: map[string]string
+    jobs: []DhtJob
+
+fn btDhtIdle() -> DhtState:
+    return DhtState{ok:true,done:true,count:0,tx:0,replies:0,active:0,maxQueries:0,target:"",localId:"",cachePath:"",routePath:"",cached:"",verified:"",peersHex:"",peers6Hex:"",probes:0,probeReserve:0,promoted:0,refreshed:0,generation:0,error:"",nodes:[]string{},hints:[]string{},seen:{},probed:{},refresh:{},timed:{"4":"","6":""},replacements:{"4":"","6":""},jobs:[]DhtJob{}}
+
+fn btClientDiscoverDht(infoHashHex: string, peerId: string, maxQueries: int) -> DhtState:
+    return btClientDiscoverDhtCached(infoHashHex, peerId, maxQueries, getEnv("TJ_DHT_CACHE"))
+
+# Bounded alpha=4 iterative DHT lookup. Jobs carry only raw transport data;
+# routing state and response validation stay on the native TJ mutator.
+fn btDhtQueue(s: DhtState, endpoint: string, nodeId: string) -> DhtState:
+    if endpoint == "" || mapGet(s.seen, endpoint, "") == "queued" || mapGet(s.seen, endpoint, "") == "queried" || s.count >= 128:
+        return s
+    let index = s.count
+    push(s.nodes, endpoint)
+    push(s.hints, nodeId)
+    s.seen[endpoint] = "queued"
+    s.count = index + 1
+    return s
+
+fn btDhtTakeClosest(s: DhtState) -> int:
+    var best = -1
+    var bestId = ""
+    let target = s.target
+    var i = 0
+    while i < s.count:
+        let endpoint = s.nodes[i]
+        if mapGet(s.seen, endpoint, "") == "queued":
+            let id = s.hints[i]
+            if best < 0 || (len(id) == 40 && (len(bestId) != 40 || btDhtCloser(target, id, bestId))):
+                best = i
+                bestId = id
+        i += 1
+    return best
+
+fn btDhtQueueRecords(initial_s: DhtState, records: string, width: int) -> DhtState:
+    var s = initial_s
+    if width != 6 && width != 18:
+        return s
+    let stride = 40 + width * 2
+    if len(records) % stride != 0:
+        return s
+    var i = 0
+    while i + stride <= len(records) && s.count < 128:
+        let id = substr(records, i, 40)
+        let compact = substr(records, i + 40, width * 2)
+        var endpoint = ""
+        if width == 6:
+            endpoint = btCompactPeerAt(compact, 0)
+        else:
+            endpoint = btCompactPeer6At(compact, 0)
+        if id != s.localId:
+            s = btDhtQueue(s, endpoint, id)
+        i += stride
+    return s
+
+fn btDhtAsyncStart(infoHashHex: string, maxQueries: int, cachePath: string) -> DhtState:
+    var limit = maxQueries
+    if limit > 128:
+        limit = 128
+    let local = btDhtNodeId(btDhtIdentityPath(cachePath))
+    var s = DhtState{ok:true, done:false, count:0, tx:0, replies:0, active:0, maxQueries:limit, target:infoHashHex, localId:local, cachePath:cachePath, routePath:cachePath, cached:"", verified:"", peersHex:"", peers6Hex:"", probes:0, probeReserve:0, promoted:0, refreshed:0, generation:0, error:"", nodes:[]string{}, hints:[]string{}, seen:{}, probed:{}, refresh:{}, timed:{"4":"","6":""}, replacements:{"4":"","6":""}, jobs:[]DhtJob{}}
+    if len(local) != 40 || len(infoHashHex) != 40 || limit <= 0:
+        s.ok = false
+        s.done = true
+        s.error = "invalid DHT arguments or unavailable node identity"
+        return s
+    var slot = 0
+    while slot < 4:
+        push(s.jobs, DhtJob{job:-1, endpoint:"", kind:"", expected:"", transaction:"", deadline:0, attempt:0})
+        slot += 1
+    var routePath = cachePath
+    if routePath == "":
+        routePath = btDhtIdentityPath(cachePath)
+    s.routePath = routePath
+    var cached = btDhtCacheLoad(cachePath)
+    var routes4 = ""
+    var routes6 = ""
+    let now = unixSeconds()
+    if routePath != "":
+        if fileExists(routePath + ".routes4.v2"):
+            cached = ""
+        s.timed["4"] = btDhtRoutingTimedLoad(routePath + ".routes4.v2", local, 6, now)
+        routes4 = btDhtRoutingStrip(s.timed["4"], 6)
+        s.timed["6"] = btDhtRoutingTimedLoad(routePath + ".routes6.v2", local, 18, now)
+        routes6 = btDhtRoutingStrip(s.timed["6"], 18)
+        s.replacements["4"] = btDhtRoutingTimedLoad(routePath + ".replacements4.v2", local, 6, now)
+        s.replacements["6"] = btDhtRoutingTimedLoad(routePath + ".replacements6.v2", local, 18, now)
+    s.cached = cached
+    # Keep endpoint-only cache hints; known IDs are selected by XOR distance.
+    if len(cached) >= 12:
+        s = btDhtQueue(s, btCompactPeerAt(cached, 0), "")
+    s = btDhtQueueRecords(s, btDhtClosestRecords(routes4, infoHashHex, 6, 16), 6)
+    s = btDhtQueueRecords(s, btDhtClosestRecords(routes6, infoHashHex, 18, 16), 18)
+    var routers = ["router.bittorrent.com:6881", "router.utorrent.com:6881", "dht.transmissionbt.com:6881", "dht.aelitis.com:6881"]
+    let override = getEnv("TJ_DHT_ROUTERS")
+    if override != "":
+        routers = split(override, ",")
+    var i = 0
+    while i < len(routers):
+        s = btDhtQueue(s, routers[i], "")
+        i += 1
+    i = 1
+    while i < len(cached) / 12:
+        s = btDhtQueue(s, btCompactPeerAt(cached, i), "")
+        i += 1
+    return s
+
+fn btDhtRecordEndpoint(record: string, width: int) -> string:
+    if len(record) != 48 + width * 2:
+        return ""
+    let contact = substr(record, 48, width * 2)
+    if width == 6:
+        return btCompactPeerAt(contact, 0)
+    return btCompactPeer6At(contact, 0)
+
+fn btDhtVerifiedContact(s: DhtState, endpoint: string, nodeId: string) -> DhtState:
+    var width = 6
+    var family = "4"
+    var contact = btDhtCacheRecord(endpoint)
+    if contact == "":
+        contact = btDhtCacheRecord6(endpoint)
+        width = 18
+        family = "6"
+    if contact == "" || len(nodeId) != 40:
+        return s
+    let local = s.localId
+    let now = unixSeconds()
+    let records = btDhtRoutingTimedInsert(s.timed[family], local, nodeId, contact, width, now)
+    s.timed[family] = records
+    if btDhtRoutingFind(records, nodeId, contact, width) == "":
+        s.replacements[family] = btDhtRoutingTimedInsert(s.replacements[family], local, nodeId, contact, width, now)
+    else:
+        s.replacements[family] = btDhtRoutingRemove(s.replacements[family], nodeId, contact, width)
+    if width == 6:
+        s.verified = btClientMergeCompact(s.verified, contact, 6, 32)
+    return s
+
+fn btDhtPromoteReplacement(s: DhtState, family: string, width: int, bucket: int) -> DhtState:
+    let now = unixSeconds()
+    let local = s.localId
+    let candidates = btDhtRoutingAge(s.replacements[family], width, now)
+    let stride = 48 + width * 2
+    var i = 0
+    while i + stride <= len(candidates):
+        let id = substr(candidates, i + 8, 40)
+        let contact = substr(candidates, i + 48, width * 2)
+        if btDhtBucket(local, id) == bucket:
+            let records = btDhtRoutingTimedInsertAt(s.timed[family], local, id, contact, width, btReadU32(candidates, i), now)
+            if btDhtRoutingFind(records, id, contact, width) != "":
+                s.timed[family] = records
+                s.replacements[family] = btDhtRoutingRemove(candidates, id, contact, width)
+                s.promoted = s.promoted + 1
+                println("DHT promoted verified replacement contact")
+                return s
+        i += stride
+    return s
+
+fn btDhtStartJob(s: DhtState, slot: int, endpoint: string, kind: string, expected: string, target: string, attempt: int) -> DhtState:
+    if s.tx >= s.maxQueries:
+        return s
+    var colon = -1
+    var i = 0
+    while i < len(endpoint):
+        if charAt(endpoint, i) == ":":
+            colon = i
+        i += 1
+    if colon < 1:
+        return s
+    var host = substr(endpoint, 0, colon)
+    if host.startswith("[") && host.endswith("]"):
+        host = substr(host, 1, len(host) - 2)
+    let port = btDecimalOrInvalid(substr(endpoint, colon + 1, len(endpoint) - colon - 1))
+    let transaction = secureRandom(2).hex()
+    let local = s.localId
+    var query = dhtGetPeersQuery(local, target, transaction)
+    if kind == "probe":
+        query = dhtPingQuery(local, transaction)
+    elif kind == "refresh":
+        query = btTextHex("d1:ad2:id20:") + local + btTextHex("6:target20:") + target + btTextHex("e1:q9:find_node1:t") + btEncodeBytesHex(transaction) + btTextHex("1:y1:qe")
+    s.tx = s.tx + 1
+    if len(transaction) != 4 || query == "":
+        return s
+    let id = netJobStart(0, host, port, query, 2500)
+    if id < 1:
+        return s
+    s.jobs[slot].job = id
+    s.jobs[slot].endpoint = endpoint
+    s.jobs[slot].kind = kind
+    s.jobs[slot].expected = expected
+    s.jobs[slot].transaction = transaction
+    s.jobs[slot].deadline = monotonicMillis() + 2500
+    s.jobs[slot].attempt = attempt
+    s.active = s.active + 1
+    if kind == "probe":
+        s.probes = s.probes + 1
+        if attempt == 1:
+            s.probeReserve = s.probeReserve + 1
+    return s
+
+fn btDhtMaintenance(s: DhtState, slot: int) -> DhtState:
+    if s.maxQueries - s.tx - s.probeReserve < 2 || s.maxQueries < 4:
+        return s
+    let now = unixSeconds()
+    let local = s.localId
+    var familyIndex = 0
+    while familyIndex < 2:
+        var family = "4"
+        var width = 6
+        if familyIndex == 1:
+            family = "6"
+            width = 18
+        let records = s.timed[family]
+        let candidates = s.replacements[family]
+        let stride = 48 + width * 2
+        var i = 0
+        while i + stride <= len(candidates):
+            let candidate = substr(candidates, i + 8, 40)
+            let bucket = btDhtBucket(local, candidate)
+            let record = btDhtRoutingOldest(records, local, bucket, width, now)
+            if record != "":
+                let endpoint = btDhtRecordEndpoint(record, width)
+                if endpoint != "" && mapGet(s.probed, endpoint, false) != true:
+                    s.probed[endpoint] = true
+                    return btDhtStartJob(s, slot, endpoint, "probe", substr(record, 8, 40), s.target, 1)
+            i += stride
+        # Refresh one stale bucket per family in each maintenance round, using
+        # a random target at that bucket's XOR distance.
+        if mapGet(s.refresh, family, false) != true:
+            s.refresh[family] = true
+            let bucket = btDhtRoutingStaleBucket(records, local, width, now)
+            if bucket >= 0:
+                let record = btDhtRoutingOldest(records, local, bucket, width, now)
+                let endpoint = btDhtRecordEndpoint(record, width)
+                let target = btDhtRefreshTarget(local, bucket, secureRandom(20).hex())
+                if endpoint != "" && target != "":
+                    return btDhtStartJob(s, slot, endpoint, "refresh", substr(record, 8, 40), target, 1)
+        familyIndex += 1
+    return s
+
+fn btDhtAdvanceJob(initial_s: DhtState, slot: int) -> DhtState:
+    var s = initial_s
+    let id = s.jobs[slot].job
+    if id < 1:
+        return s
+    var polled = netJobPoll(id)
+    if polled == "P":
+        if monotonicMillis() < s.jobs[slot].deadline:
+            return s
+        netJobCancel(id)
+        polled = "D"
+    s.jobs[slot].job = -1
+    s.active = s.active - 1
+    var response = ""
+    if polled.startswith("D"):
+        response = substr(polled, 1, len(polled) - 1)
+    let result = dhtParseReply(response, s.jobs[slot].transaction)
+    let endpoint = s.jobs[slot].endpoint
+    let kind = s.jobs[slot].kind
+    let expected = s.jobs[slot].expected
+    if kind == "probe" && s.jobs[slot].attempt == 1:
+        s.probeReserve = s.probeReserve - 1
+    if result.ok == true && (expected == "" || result.nodeIdHex == expected):
+        s.replies = s.replies + 1
+        s = btDhtVerifiedContact(s, endpoint, result.nodeIdHex)
+        if kind == "refresh":
+            s.refreshed = s.refreshed + 1
+            println("DHT refreshed inactive routing bucket")
+        if kind == "lookup":
+            s.peersHex = btClientMergeCompact(s.peersHex, result.valuesHex, 6, 256)
+            s.peers6Hex = btClientMergeCompact(s.peers6Hex, result.values6Hex, 18, 256)
+            s.generation = s.generation + 1
+        if kind != "probe":
+            s = btDhtQueueRecords(s, result.nodesHex, 6)
+            s = btDhtQueueRecords(s, result.nodes6Hex, 18)
+    elif kind == "probe" && polled.startswith("D"):
+        let attempt = s.jobs[slot].attempt
+        if attempt == 1:
+            # A second independent query is required before eviction.
+            return btDhtStartJob(s, slot, endpoint, "probe", expected, s.target, 2)
+        var family = "4"
+        var width = 6
+        var contact = btDhtCacheRecord(endpoint)
+        if contact == "":
+            family = "6"
+            width = 18
+            contact = btDhtCacheRecord6(endpoint)
+        let record = btDhtRoutingFind(s.timed[family], expected, contact, width)
+        # Do not remove a contact reverified by another concurrent lookup.
+        if record != "" && btReadU32(record, 0) <= unixSeconds() - 900:
+            s.timed[family] = btDhtRoutingRemove(s.timed[family], expected, contact, width)
+            s = btDhtPromoteReplacement(s, family, width, btDhtBucket(s.localId, expected))
+    return s
+
+fn btDhtAsyncFinish(s: DhtState) -> DhtState:
+    if s.done == true:
+        return s
+    let routePath = s.routePath
+    let now = unixSeconds()
+    if routePath != "":
+        let live4 = btDhtRoutingAge(s.timed["4"], 6, now)
+        let live6 = btDhtRoutingAge(s.timed["6"], 18, now)
+        writeFileHex(routePath + ".routes4.v2", live4)
+        writeFileHex(routePath + ".routes6.v2", live6)
+        writeFileHex(routePath + ".replacements4.v2", btDhtRoutingAge(s.replacements["4"], 6, now))
+        writeFileHex(routePath + ".replacements6.v2", btDhtRoutingAge(s.replacements["6"], 18, now))
+    let cachePath = s.cachePath
+    if cachePath != "" && s.verified != "":
+        writeFileHex(cachePath, btClientMergeCompact(s.verified, s.cached, 6, 32))
+    s.done = true
+    println("DHT queried " + toString(s.tx) + " nodes; valid replies=" + toString(s.replies) + "; IPv4 peer records=" + toString(btCompactPeerCount(s.peersHex)) + "; IPv6 peer records=" + toString(btCompactPeer6Count(s.peers6Hex)) + "; probes=" + toString(s.probes) + "; refreshed=" + toString(s.refreshed) + "; replacements=" + toString(s.promoted))
+    return s
+
+fn btDhtAsyncCancel(s: DhtState) -> DhtState:
+    if s.done == true:
+        return s
+    var slot = 0
+    while slot < 4:
+        let id = s.jobs[slot].job
+        if id > 0:
+            netJobCancel(id)
+            s.jobs[slot].job = -1
+        slot += 1
+    s.active = 0
+    return btDhtAsyncFinish(s)
+
+fn btDhtAsyncPoll(initial_s: DhtState) -> DhtState:
+    var s = initial_s
+    if s.done == true:
+        return s
+    var slot = 0
+    while slot < 4:
+        s = btDhtAdvanceJob(s, slot)
+        slot += 1
+    slot = 0
+    while slot < 4 && s.tx + s.probeReserve < s.maxQueries:
+        if s.jobs[slot].job < 1:
+            s = btDhtMaintenance(s, slot)
+            if s.jobs[slot].job < 1:
+                let next = btDhtTakeClosest(s)
+                if next >= 0:
+                    let endpoint = s.nodes[next]
+                    s.seen[endpoint] = "queried"
+                    s = btDhtStartJob(s, slot, endpoint, "lookup", "", s.target, 1)
+        slot += 1
+    if s.active == 0 && (s.tx >= s.maxQueries || btDhtTakeClosest(s) < 0):
+        return btDhtAsyncFinish(s)
+    return s
+
+fn btClientDiscoverDhtCached(infoHashHex: string, peerId: string, maxQueries: int, cachePath: string) -> DhtState:
+    var s = btDhtAsyncStart(infoHashHex, maxQueries, cachePath)
+    var idleFds: []int = []int{}
+    var idleInterests: []int = []int{}
+    while s.done != true:
+        s = btDhtAsyncPoll(s)
+        if s.done != true:
+            tcpPollMany(idleFds, idleInterests, 5)
+    return s
+
+fn btClientMergeCompact(existing: string, incoming: string, recordBytes: int, maxRecords: int) -> string:
+    if (recordBytes != 6 && recordBytes != 18) || maxRecords <= 0 || len(incoming) % (recordBytes * 2) != 0 || len(existing) % (recordBytes * 2) != 0:
+        return existing
+    var out = existing
+    var i = 0
+    while i + recordBytes * 2 <= len(incoming) && len(out) / (recordBytes * 2) < maxRecords:
+        let record = substr(incoming, i, recordBytes * 2)
+        var usable = true
+        if (recordBytes == 6 && btCompactPeerAt(incoming, i / 12) == "") || (recordBytes == 18 && btCompactPeer6At(incoming, i / 36) == ""):
+            usable = false
+        if usable:
+            var found = false
+            var j = 0
+            while j + recordBytes * 2 <= len(out):
+                if substr(out, j, recordBytes * 2) == record:
+                    found = true
+                j += recordBytes * 2
+            if !found:
+                out = out + record
+        i += recordBytes * 2
+    return out
+
+# BEP 19 single-file web seeds. Preserve the exact URL unless it ends in a
+# directory slash, in which case append the percent-encoded torrent name.

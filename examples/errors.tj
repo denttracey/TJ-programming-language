@@ -1,0 +1,12 @@
+fn fail():
+    throw "deliberate failure"
+
+fn main():
+    try:
+        fail()
+        println("this should not run")
+    catch err: string:
+        println("caught:", err)
+    finally:
+        println("cleanup")
+    println("recovered")

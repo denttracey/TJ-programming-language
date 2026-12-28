@@ -1,0 +1,37 @@
+# A multi-fd poll must release the managed runtime gate before waiting.
+# On a single lightweight worker, the task can cancel its suspended peer.
+struct PollJob:
+    ready: int
+    timeout: int
+fn polling(job: PollJob) -> int:
+    let saved = []string{"poll-root"}
+    channelSend(job.ready, 1)
+    try:
+        let results = tcpPollMany([]int{-1, -1}, []int{1, 2}, job.timeout)
+        if saved[0] != "poll-root" || len(results) != 2 || results[0] != 0 || results[1] != 0:
+            throw "poll result or root mismatch"
+        return 11
+    catch err:
+        if taskCancelled() && saved[0] == "poll-root":
+            return 17
+        throw err
+    return 0
+fn cancelAfter(job: PollJob) -> int:
+    channelReceiveInt(job.ready)
+    taskYield()
+    if !taskCancel(job.timeout):
+        throw "poll cancellation failed"
+    return 1
+fn main():
+    let ready = channelCreate(1)
+    let normal = spawn(polling, PollJob{ready: ready, timeout: 10})
+    channelReceiveInt(ready)
+    if join(normal) != 11:
+        throw "poll timeout failed"
+    let waiting = spawn(polling, PollJob{ready: ready, timeout: 5000})
+    let cancelling = spawn(cancelAfter, PollJob{ready: ready, timeout: waiting})
+    if join(cancelling) != 1 || join(waiting) != 17:
+        throw "poll cancellation result failed"
+    channelClose(ready)
+    channelDestroy(ready)
+    println("Parked multi-descriptor poll, cancellation and GC roots: PASS")

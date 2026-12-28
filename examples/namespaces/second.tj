@@ -1,0 +1,7 @@
+namespace second
+struct Box[T]:
+    value: T
+fn make[T](value: T) -> second::Box[T]:
+    return second::Box[T]{value: value}
+fn number() -> int:
+    return 22

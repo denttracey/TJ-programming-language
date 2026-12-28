@@ -1,0 +1,51 @@
+fn ident[T](x: T) -> T:
+    return x
+fn number(ok: bool) -> Result[int,string]:
+    if ok:
+        return Result[int,string].Ok(42)
+    return Result[int,string].Err("bad")
+fn text(ok: bool) -> Result[string,string]:
+    try:
+        let n = number(ok)?
+        return Result[string,string].Ok(toString(n))
+    finally:
+        println("cleanup")
+fn optional(ok: bool) -> Option[int]:
+    if ok:
+        return Option[int].Some(42)
+    return Option[int].None
+fn optionalText(ok: bool) -> Option[string]:
+    let n = optional(ok)?
+    return Option[string].Some(toString(n))
+fn invoke(f: Callable[int,int],x: int) -> int:
+    return f(x)
+fn main():
+    let n = 20+22
+    println(ident(n),ident(20+22),ident(1+1.5))
+    let f = lambda[int,int](x: x+1)
+    println(f(41),invoke(f,41))
+    match text(true):
+        Result[string,string].Ok(v):
+            println(v)
+        Err(e):
+            throw e
+    match text(false):
+        Result[string,string].Ok(v):
+            throw v
+        Err(e):
+            println(e)
+    match optionalText(true):
+        Option[string].Some(v):
+            println(v)
+        None:
+            throw "missing"
+    match optionalText(false):
+        Option[string].Some(v):
+            throw v
+        None:
+            println("none")
+    var m: map[int]string = {4:"a",2:"b",9:"c"}
+    for key in m:
+        println(key,m[key])
+        m[1] = "new"
+    println(len(m))

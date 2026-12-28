@@ -1,0 +1,27 @@
+# The process waits for another managed task to write a release marker.
+# With one native application worker this requires parking, not blocking it.
+fn waitForRelease(path: string) -> int:
+    return runProcess("/bin/sh", []string{"-c", "touch \"$2\"; i=0; while [ ! -f \"$1\" ] && [ \"$i\" -lt 300 ]; do sleep 0.01; i=$((i+1)); done; [ -f \"$1\" ]", "sh", path + ".release", path + ".started"})
+
+fn release(path: string) -> int:
+    let deadline = monotonicMillis() + 5000
+    while !fileExists(path + ".started"):
+        if monotonicMillis() >= deadline:
+            throw "process did not start"
+        taskYield()
+    writeFile(path + ".release", "ready")
+    if readFile(path + ".release") != "ready":
+        throw "text I/O mismatch"
+    if !writeFileHex(path, "0000000000000000") || !writeFileHexAt(path, 4, "45464748", 8):
+        throw "random write failed"
+    if readFileHexAt(path, 4, 4) != "45464748":
+        throw "random read failed"
+    return 7
+
+fn main():
+    let path = arg(0)
+    let a = spawn(waitForRelease, path)
+    let b = spawn(release, path)
+    if join(a) != 0 || join(b) != 7:
+        throw "blocking I/O prevented task progress"
+    println("Offloaded process wait and file operations: PASS")

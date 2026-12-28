@@ -1,0 +1,55 @@
+import "lib/bt_download"
+
+fn main():
+    let dest = arg(0)
+    let first = bytes.fromhex("0080ff01")
+    let second = bytes.fromhex("020304fe")
+    let torrent = torrentFromLayout("bundle", 8, 4, bytes.fromhex(sha1Bytes(first) + sha1Bytes(second)), []TorrentFile{TorrentFile{path: "one/a.bin", length: 3, offset: 0}, TorrentFile{path: "empty.bin", length: 0, offset: 3}, TorrentFile{path: "two/b.bin", length: 5, offset: 3}}, bytes.fromhex("0123456789012345678901234567890123456789"))
+    var engine = btDownloadResumeDisk(torrent, dest)
+    if engine.ok != true || engine.diskBacked != true || engine.verifiedCount != 0:
+        println("initial multi-file state failed")
+        exit(1)
+    btDownloadWriteSlot(engine, "1:0").primary = btBlockRequest(0, 1, 0, 4)
+    engine.pendingCount = 1
+    engine.slotInts["pc:0"] = 1
+    engine = btDownloadAcceptBlockBytes(engine, 0, 1, 0, second)
+    if !engine.diskWritten[1] || engine.writtenBytes != 4 || engine.complete == true:
+        println("out-of-order disk commit failed", engine.lastError)
+        exit(1)
+    engine = btDownloadResumeDisk(torrent, dest)
+    if engine.verifiedCount != 1 || !engine.diskWritten[1] || engine.verified[0]:
+        println("partial restart failed", engine.verifiedCount)
+        exit(1)
+    btDownloadWriteSlot(engine, "0:0").primary = btBlockRequest(0, 0, 0, 4)
+    engine.pendingCount = 1
+    engine.slotInts["pc:0"] = 1
+    engine = btDownloadAcceptBlockBytes(engine, 0, 0, 0, first)
+    if engine.complete != true || !engine.diskWritten[0] || engine.verifiedCount != 2:
+        println("cross-file commit failed", engine.lastError)
+        exit(1)
+    if readFileBytesAt(dest + "/bundle/one/a.bin", 0, 3).hex() != "0080ff" || readFileBytesAt(dest + "/bundle/two/b.bin", 0, 5).hex() != "01020304fe":
+        println("file content mismatch")
+        exit(1)
+    if !fileExists(dest + "/bundle/empty.bin"):
+        println("empty file missing")
+        exit(1)
+    if btDownloadUploadBlockBytes(engine, 0, 0, 4).hex() != first.hex():
+        println("cross-file upload mismatch")
+        exit(1)
+    if !writeFileBytesAt(dest + "/bundle/two/b.bin", 0, bytes.fromhex("99"), 5):
+        exit(1)
+    engine = btDownloadResumeDisk(torrent, dest)
+    if engine.verifiedCount != 1 || engine.verified[0] || !engine.diskWritten[1]:
+        println("cross-file corruption rehash failed")
+        exit(1)
+    btDownloadWriteSlot(engine, "0:0").primary = btBlockRequest(0, 0, 0, 4)
+    engine.pendingCount = 1
+    engine.slotInts["pc:0"] = 1
+    engine = btDownloadAcceptBlockBytes(engine, 0, 0, 0, first)
+    if engine.complete != true || btDownloadUploadBlockBytes(engine, 0, 0, 4).hex() != first.hex():
+        println("corruption repair failed")
+        exit(1)
+    if !btDownloadSaveResume(engine) || fileExists(dest + ".tjresume.a") || fileExists(dest + ".tjresume.b"):
+        println("unexpected legacy resume payload")
+        exit(1)
+    println("Native multi-file disk ranges and restart repair: PASS")

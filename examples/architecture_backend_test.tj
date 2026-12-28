@@ -1,0 +1,63 @@
+# Typed conversion and contextual aggregates; finalization must preserve
+# recursive effects, explicit catch paths and phi predecessor identities.
+struct BackendCounter:
+    value:int
+
+fn backendNext(c:BackendCounter)->int:
+    c.value=c.value+1
+    return c.value
+
+fn backendWiden(c:BackendCounter)->float64:
+    var x:float64=backendNext(c)
+    x+=backendNext(c)
+    return x
+
+fn backendAccept(n:float64)->float64:
+    return n+0.5
+
+fn backendPass(c:BackendCounter)->float64:
+    return backendAccept(backendNext(c))
+
+fn backendReturn(c:BackendCounter)->float64:
+    return backendNext(c)
+
+fn backendEmptyMap()->map[string]int:
+    let m:map[string]int={}
+    m["x"]=42
+    return m
+
+fn backendEmptyArray()->[]int:
+    let xs:[]int=[]
+    return xs
+
+fn backendNoThrow(n:int)->int:
+    if n<=0:
+        return 0
+    return backendNoThrow(n-1)+1
+
+fn backendFail(n:int)->int:
+    if n==0:
+        throw "backend fixture"
+    return backendFail(n-1)
+
+fn backendCaught()->int:
+    try:
+        return backendFail(2)
+    catch err:string:
+        return 9
+
+fn backendPredicate(n:int)->bool:
+    return n>0
+
+fn backendPhi(n:int)->bool:
+    return backendPredicate(n) && backendPredicate(n-1)
+
+fn main():
+    let c=BackendCounter{value:0}
+    if backendWiden(c)!=3.0 || backendPass(c)!=3.5 || backendReturn(c)!=4.0 || c.value!=4:
+        throw "widening failed"
+    if backendEmptyMap()["x"]!=42 || len(backendEmptyArray())!=0:
+        throw "contextual aggregates failed"
+    if backendNoThrow(3)!=3 || backendCaught()!=9 || !backendPhi(3) || backendPhi(1):
+        throw "error graph failed"
+    println("Backend qualification: PASS")

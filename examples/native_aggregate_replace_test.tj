@@ -1,0 +1,67 @@
+# Positive cases: a fresh private array, including transitive local copies.
+fn pickDirect(n: int) -> int:
+    return [n, n + 2][1]
+fn pickChain(n: int) -> int:
+    let a = [n, n + 2]
+    let b = a
+    let c = b
+    return c[1]
+fn pickText(n: int) -> string:
+    let a = ["discard-" + intToString(n), "keep-" + intToString(n)]
+    let b = a
+    return b[1]
+fn pickFloat(n: float64) -> float64:
+    return [n, 2.5][1]
+fn pickBool(n: bool) -> bool:
+    return [n, true][1]
+# Negative cases: identity, mutable storage or escapes are observable.
+fn retainedArray(n: int) -> []int:
+    let a = [n, n + 2]
+    let b = a
+    return b
+fn multiUse(n: int) -> int:
+    let a = [n, n + 2]
+    let b = a
+    return a[0] + b[1]
+fn mutate(n: int) -> int:
+    let a = [n, n + 2]
+    let b = a
+    b[0] = n + 4
+    return a[0]
+fn lookup(a: []int, i: int) -> int:
+    return a[i]
+fn throughCall(n: int) -> int:
+    let a = [n, n + 2]
+    return lookup(a, 1)
+fn nestedEscape(n: int) -> [][]int:
+    let a = [n, n + 2]
+    return [a]
+fn outOfRange(n: int) -> int:
+    return [n, n + 2][9]
+fn dynamicIndex(n: int, i: int) -> int:
+    return [n, n + 2][i]
+fn taskLookup(a: []int) -> int:
+    taskYield()
+    return lookup(a, 1)
+fn publish(n: int) -> int:
+    let a = [n, n + 2]
+    let t = spawn(taskLookup, a)
+    return join(t)
+fn main():
+    let a = retainedArray(40)
+    let nested = nestedEscape(40)
+    let selected = pickText(40)
+    let result = pickDirect(40) + pickChain(40) + throughCall(40) + dynamicIndex(40, 1)
+    if result != 168 || selected != "keep-40" || pickFloat(7.5) != 2.5 || !pickBool(false):
+        throw "scalar replacement changed value"
+    if a[1] != 42 || nested[0][1] != 42 || multiUse(40) != 82 || mutate(40) != 44 || publish(40) != 42:
+        throw "escaping aggregate changed value"
+    # The language now raises on out-of-range access; the optimized path
+    # must retain the exception instead of silently returning zero.
+    try:
+        outOfRange(40)
+        throw "out-of-range access returned instead of raising"
+    catch err:
+        if toString(err) != "array index out of range":
+            throw err
+    println("Native allocation escape and aggregate replacement: PASS")

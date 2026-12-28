@@ -1,0 +1,93 @@
+import "lib/bt_download"
+
+fn main():
+    let data = "61626364"
+    let goodTorrent = torrentFromLayout("fixture", 4, 4, bytes.fromhex(sha1Hex(data)), []TorrentFile{}, bytes.fromhex("0000000000000000000000000000000000000000"))
+    let incomplete = torrentFromLayout("fixture", 4, 4, bytes.fromhex(""), []TorrentFile{}, bytes.fromhex("0000000000000000000000000000000000000000"))
+    if btDownloadCreate(incomplete, "/tmp/tj-bt-invalid-metadata").ok == true:
+        exit(2)
+    if btDownloadCreate(goodTorrent, "/tmp/tj-bt-invalid\0suffix").ok == true || btDownloadSafeRelativePath("a\0b"):
+        exit(3)
+    if !btDownloadSafeRelativePath("猫/data.bin") || torrentDecodePathBytes("l3:a\0be".encode()) != "":
+        exit(4)
+    let unsafeName = "d4:infod6:lengthi4e4:name3:a\0b12:piece lengthi4e6:pieces20:".encode()
+    let unsafeHex = unsafeName.hex() + sha1Hex(data) + "6565"
+    match torrentFromBytes(bytes.fromhex(unsafeHex)):
+        Result[Torrent, TorrentError].Ok(unexpected):
+            exit(5)
+        Err(error):
+            if torrentDescribeError(error).find("unsafe path") < 0:
+                exit(5)
+    let missingPath = torrentFromLayout("bundle", 4, 4, bytes.fromhex(sha1Hex(data)), []TorrentFile{TorrentFile{path: "", length: 4, offset: 0}}, bytes.fromhex("0000000000000000000000000000000000000000"))
+    if btDownloadCreate(missingPath, "/tmp/tj-bt-invalid-metadata").ok == true:
+        exit(6)
+    let badCount = torrentFromLayout("fixture", 5, 4, bytes.fromhex(sha1Hex(data)), []TorrentFile{}, bytes.fromhex("0000000000000000000000000000000000000000"))
+    if btDownloadCreate(badCount, "/tmp/tj-bt-invalid-count").ok == true:
+        println("piece-count metadata validation: FAIL")
+        exit(1)
+    var engine = btDownloadCreate(goodTorrent, "/tmp/tj-bt-invalid-block")
+    btDownloadWriteSlot(engine, "0:0").primary = btBlockRequest(0, 0, 0, 4)
+    engine.pendingCount = 1
+    engine.slotInts["pc:0"] = 1
+    engine = btDownloadAcceptBlockBytes(engine, 0, 0, 1, bytes.fromhex(data))
+    if engine.failures.invalidBlocks != 1 || engine.lastErrorCategory != "rejected-block" || engine.pendingCount != 1:
+        println("unaligned block rejection: FAIL")
+        exit(1)
+    engine = btDownloadAcceptBlockBytes(engine, 0, 0, 0, bytes.fromhex("616263"))
+    if engine.failures.invalidBlocks != 2 || engine.pendingCount != 1:
+        println("short block rejection: FAIL")
+        exit(1)
+    var bitEngine = btDownloadCreate(goodTorrent, "/tmp/tj-bt-invalid-bitfield")
+    let badPeer = btPeerNew()
+    badPeer.connected = true
+    badPeer.choked = false
+    badPeer.peerHasAll = false
+    badPeer.peerHasNone = false
+    badPeer.bitfield = "ff"
+    badPeer.fd = -1
+    bitEngine = btDownloadSchedulePeer(bitEngine, badPeer, 0, 2)
+    if bitEngine.failures.invalidBitfields != 1 || bitEngine.requestsSent != 0:
+        println("bitfield size validation: FAIL")
+        exit(1)
+    let badPaddingPeer = btPeerNew()
+    badPaddingPeer.connected = true
+    badPaddingPeer.choked = false
+    badPaddingPeer.peerHasAll = false
+    badPaddingPeer.peerHasNone = false
+    badPaddingPeer.bitfield = "81"
+    badPaddingPeer.fd = -1
+    bitEngine = btDownloadSchedulePeer(bitEngine, badPaddingPeer, 1, 2)
+    if bitEngine.failures.invalidBitfields != 2 || bitEngine.requestsSent != 0:
+        println("bitfield padding validation: FAIL")
+        exit(1)
+    var badHashTorrent = torrentFromLayout("fixture", 4, 4, bytes.fromhex("0000000000000000000000000000000000000000"), []TorrentFile{}, bytes.fromhex("0000000000000000000000000000000000000000"))
+    var hashEngine = btDownloadCreate(badHashTorrent, "/tmp/tj-bt-hash-retry")
+    btDownloadWriteSlot(hashEngine, "0:0").primary = btBlockRequest(0, 0, 0, 4)
+    hashEngine.pendingCount = 1
+    hashEngine.slotInts["pc:0"] = 1
+    hashEngine = btDownloadAcceptBlockBytes(hashEngine, 0, 0, 0, bytes.fromhex(data))
+    if hashEngine.failures.pieceHashFailures != 1 || hashEngine.pendingCount != 0 || btDownloadReadSlot(hashEngine, "0:0").received || hashEngine.lastErrorCategory != "piece-hash":
+        println("piece hash retry cleanup: FAIL")
+        exit(1)
+    var diskEngine = btDownloadCreate(goodTorrent, "/tmp/tj-bt-no-such-parent-908172/file.bin")
+    btDownloadWriteSlot(diskEngine, "0:0").primary = btBlockRequest(0, 0, 0, 4)
+    diskEngine.pendingCount = 1
+    diskEngine.slotInts["pc:0"] = 1
+    diskEngine = btDownloadAcceptBlockBytes(diskEngine, 0, 0, 0, bytes.fromhex(data))
+    if diskEngine.failures.diskWriteFailures < 1 || diskEngine.lastErrorCategory != "disk-write":
+        println("verified piece disk-write failure reporting: FAIL", diskEngine.lastError, diskEngine.lastErrorCategory)
+        exit(1)
+    var timeoutEngine = btDownloadCreate(goodTorrent, "/tmp/tj-bt-timeout")
+    btDownloadWriteSlot(timeoutEngine, "0:0").primary = btBlockRequest(0, 0, 0, 4)
+    btDownloadWriteSlot(timeoutEngine, "0:0").primaryTick = 2
+    timeoutEngine.pendingCount = 1
+    timeoutEngine.slotInts["pc:0"] = 1
+    timeoutEngine.currentTick = 9
+    let stalledPeer = btPeerNew()
+    stalledPeer.connected = true
+    stalledPeer.fd = -1
+    timeoutEngine = btDownloadExpirePeerRequests(timeoutEngine, stalledPeer, 0, 5)
+    if timeoutEngine.failures.expiredRequests != 1 || timeoutEngine.pendingCount != 0 || btDownloadReadSlot(timeoutEngine, "0:0").primary.active:
+        println("stalled request timeout recovery: FAIL")
+        exit(1)
+    println("BitTorrent metadata, block, bitfield, hash, disk, and timeout recovery: PASS")

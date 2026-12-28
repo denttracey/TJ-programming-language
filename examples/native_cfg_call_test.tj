@@ -1,0 +1,95 @@
+fn choose(n: int, flag: bool) -> int:
+    if flag:
+        return n * 3
+    else:
+        return n + 7
+
+fn useChoose(n: int) -> int:
+    return choose(n, true) + choose(n + 1, true) + choose(n, false)
+
+fn deadBranch(n: int) -> int:
+    if 2 * 3 == 6:
+        return n + 1
+    else:
+        println("unreachable")
+        return 99
+
+fn __tj_spec_0(x: any) -> any:
+    return x
+
+fn dynamicChoose(n: int, flag: bool) -> int:
+    return choose(n, flag) + 2
+
+fn deadScalar(n: int) -> int:
+    if 2 * 3 == 6:
+        return n + 1
+    else:
+        return n * 100
+
+fn dynamicPhi(a: bool, b: bool, n: int) -> int:
+    if a:
+        return choose(n, b)
+    else:
+        return n - 1
+
+fn chooseIndex(flag: bool) -> int:
+    if flag:
+        return 0
+    else:
+        return 1
+
+fn privateCFGArray(n: int) -> int:
+    let a = []int{n, n + 1}
+    return a[chooseIndex(true)]
+
+fn cfgWorker(n: int) -> int:
+    return privateCFGArray(n) + useChoose(n) + dynamicChoose(n, false)
+
+fn opaque(n: int) -> int:
+    println("opaque executed")
+    return n
+
+fn deadEffect(n: int) -> int:
+    if 3 < 4:
+        return n
+    else:
+        return opaque(n)
+
+fn phiKnown(flag: bool, n: int) -> int:
+    if flag || true:
+        return n + 1
+    else:
+        return opaque(n)
+
+fn liveDivision(n: int, flag: bool) -> int:
+    if flag:
+        return n / 2
+    else:
+        return n + 1
+
+fn preserveDivision(n: int) -> int:
+    return liveDivision(n, true)
+
+fn variant(n: int, mode: int) -> int:
+    if mode < 3:
+        return n + mode
+    else:
+        return n - mode
+
+fn cloneBudget(n: int) -> int:
+    return variant(n, 0) + variant(n, 1) + variant(n, 2) + variant(n, 3) + variant(n, 4) + variant(n, 5)
+
+fn main():
+    if useChoose(5) != 45 || deadBranch(9) != 10 || dynamicChoose(5, true) != 17 || dynamicChoose(5, false) != 14 || deadScalar(9) != 10 || dynamicPhi(true, false, 5) != 12 || dynamicPhi(false, true, 5) != 4:
+        println("FAIL")
+        exit(1)
+    if deadEffect(6) != 6 || phiKnown(true, 8) != 9 || phiKnown(false, 8) != 9 || preserveDivision(9) != 4 || cloneBudget(10) != 51:
+        throw "effect, phi, trap or clone budget changed values"
+    if privateCFGArray(41) != 41:
+        throw "private array replacement changed output"
+    let first = spawn(cfgWorker, 5)
+    let second = spawn(cfgWorker, 6)
+    if join(first) != 64 || join(second) != 73:
+        throw "CFG task output changed"
+    println("CFG call optimization: PASS")
+

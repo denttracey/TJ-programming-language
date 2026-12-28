@@ -1,0 +1,60 @@
+import "../selfhost/ir/model"
+fn tracedCase(kind: string) -> bool:
+    let f = sirNew("traced", ["string", "i64", "i1"], "string", sirEmptyRegistry())
+    sirEmit(f, 0, "void", "root", "", [0])
+    var b = 0
+    if kind == "nonentry":
+        b = sirAddBlock(f)
+        f.blocks[0].end = SIRTerminator{kind: "br", value: -1, targets: [b]}
+    let slot = sirEmit(f, b, "rootslot.string", "root.slot", "", []int{})
+    if kind != "uninitialized":
+        var value = 0
+        if kind == "wrong-type":
+            value = 1
+        sirEmit(f, b, "void", "root.store", "", [slot, value])
+    if kind == "clear-live":
+        sirEmit(f, b, "void", "root.clear", "", [0])
+        sirEmit(f, b, "void", "root.store", "", [slot, 0])
+    else if kind == "clear-slot":
+        sirEmit(f, b, "void", "root.clear", "", [slot])
+    else:
+        sirEmit(f, b, "void", "root.clear", "", [0])
+    if kind == "clear-branch":
+        let next = sirAddBlock(f)
+        f.blocks[b].end = SIRTerminator{kind: "br", value: -1, targets: [next]}
+        b = next
+        sirEmit(f, b, "void", "root.store", "", [slot, 0])
+    if kind == "clear-cycle":
+        let loop = sirAddBlock(f)
+        let end = sirAddBlock(f)
+        f.blocks[b].end = SIRTerminator{kind: "br", value: -1, targets: [loop]}
+        sirEmit(f, loop, "void", "poll", "", []int{})
+        sirEmit(f, loop, "void", "root.clear", "", [0])
+        f.blocks[loop].end = SIRTerminator{kind: "cond", value: 2, targets: [loop, end]}
+        b = end
+    var result = sirEmit(f, b, "string", "root.load", "", [slot])
+    sirEmit(f, b, "void", "root", "", [result])
+    if kind == "return":
+        result = slot
+    if kind == "root":
+        sirEmit(f, b, "void", "root", "", [slot])
+    if kind == "box":
+        sirEmit(f, b, "box.i64", "box", "", [slot])
+    if kind == "call":
+        push(f.signatures.entries, sirMakeSignature(f.signatures,"leak",["rootslot.string"],"string"))
+        f.signatures.byName["leak"] = 1
+        result = sirEmit(f, b, "string", "call", "leak", [slot])
+        sirEmit(f, b, "void", "root", "", [result])
+    f.blocks[b].end = SIRTerminator{kind: "ret", value: result, targets: []int{}}
+    if kind == "valid":
+        let lines = sirLowerBody(f)
+        let text: string = joinStrings(lines, "\n")
+        let verified=sirVerify(f)
+        return verified.ok && verified.roots==sirManagedRootCount(f) && text.find("store ptr null, ptr %sir.root.0") >= 0 && text.find("load ptr") >= 0
+    return !sirVerify(f).ok
+fn main():
+    let cases = ["valid", "uninitialized", "wrong-type", "return", "call", "root", "box", "nonentry", "clear-live", "clear-branch", "clear-cycle", "clear-slot"]
+    for i := 0; i < len(cases); i++:
+        if !tracedCase(cases[i]):
+            throw "traced slot verifier failed " + cases[i]
+    println("Traced slot verifier: PASS (11 negative cases)")

@@ -1,0 +1,46 @@
+# Pure typed leaf code can run outside the managed-code token. This function
+# deliberately has no heap accesses, calls or pointer-typed arguments.
+fn scalarWork(n: int) -> int:
+    var i: int = 0
+    var x: int = 17
+    while i < n:
+        x = (x * 31 + i) % 1000003
+        i += 1
+    return x
+
+# These two functions must keep the GC frame / execution token.
+fn managedWork(values: []int) -> int:
+    var i: int = 0
+    while i < 100:
+        push(values, i)
+        i += 1
+    return len(values)
+
+fn callsManaged(n: int) -> int:
+    let s: string = intToString(n)
+    return len(s)
+
+fn main():
+    let expected: int = scalarWork(12000000)
+    let a = spawn(scalarWork, 12000000)
+    let b = spawn(scalarWork, 12000000)
+    let c = spawn(scalarWork, 12000000)
+    let d = spawn(scalarWork, 12000000)
+    # Yield the token so each waiting native worker can start its scalar region.
+    taskYield()
+    let shared: []int = []int{}
+    let e = spawn(managedWork, shared)
+    var i: int = 0
+    let labels: []string = []string{}
+    while i < 100:
+        push(labels, "root-" + intToString(i))
+        i += 1
+    if join(a) != expected || join(b) != expected || join(c) != expected || join(d) != expected:
+        throw "parallel scalar checksum mismatch"
+    if join(e) != 100 || len(shared) != 100:
+        throw "managed task did not retain its heap values"
+    if labels[0] != "root-0" || labels[99] != "root-99":
+        throw "main managed root lost"
+    if callsManaged(12345) != 5:
+        throw "managed call fallback broken"
+    println("Native parallel scalar regions and managed GC: PASS")

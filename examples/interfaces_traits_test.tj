@@ -1,0 +1,47 @@
+interface Speaker:
+    fn speak(self, prefix: string) -> string
+    fn count(self, delta: int) -> int
+
+interface Named:
+    fn label(self) -> string
+
+trait Greeting:
+    fn label(self) -> string:
+        return self.name.upper()
+
+trait Counter:
+    fn count(self, delta: int) -> int:
+        self.total = self.total + delta
+        return self.total
+
+class Dog implements Speaker, Named with Greeting, Counter:
+    name: string
+    total: int
+    fn init(self, name: string):
+        self.name = name
+        self.total = 0
+    fn speak(self, prefix: string) -> string:
+        return prefix + self.label()
+
+class Cat implements Speaker with Counter:
+    total: int
+    fn init(self):
+        self.total = 10
+    fn speak(self, prefix: string) -> string:
+        return prefix + "cat"
+
+class Puppy extends Dog:
+    fn speak(self, prefix: string) -> string:
+        return super().speak(prefix) + "!"
+
+fn makeSpeaker() -> Speaker:
+    return Puppy("rex")
+
+fn show(s: Speaker) -> string:
+    return s.speak("hi ")
+
+fn main():
+    let a: Speaker = makeSpeaker()
+    let b: Speaker = Cat()
+    let n: Named = Dog("name")
+    println(show(a), show(b), n.label(), a.count(3), a.count(2), b.count(2))

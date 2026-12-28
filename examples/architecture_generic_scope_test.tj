@@ -1,0 +1,60 @@
+struct Record:
+    T: int
+    other: string
+
+fn makeRecord[T](input: T) -> Record:
+    return Record{other: "kept", T: 42}
+
+fn identity[T](value: T) -> T:
+    return value
+
+fn select[T](table: map[string][]T, key: string) -> T:
+    return identity(table[key][0])
+
+class Box[T]:
+    value: T
+    fn init(self, value: T):
+        self.value = value
+    fn get(self, fallback: T) -> T:
+        let v: T = fallback
+        if true:
+            let v: T = identity(fallback)
+            return v
+        return v
+
+fn left[T](value: T, n: int) -> T:
+    if n==0:
+        return value
+    return right[T](value,n-1)
+fn right[T](value: T, n: int) -> T:
+    if n==0:
+        return value
+    return left[T](value,n-1)
+
+fn unwrap[T](value: T?) -> T:
+    match value:
+        Option[T].Some(x):
+            return x
+        Option[T].None:
+            throw "missing"
+fn unwrapOther[T](value: Option[T]) -> T:
+    match value:
+        Option[T].Some(x):
+            return x
+        Option[T].None:
+            throw "missing"
+
+fn main():
+    let record = makeRecord[string]("x")
+    let m: map[string][]int = {"answer": []int{42}}
+    let box = Box[string]("initial")
+    let numbers = Box[int](7)
+    if record.T != 42 || record.other != "kept" || identity(m["answer"][0]) != 42 || select(m,"answer") != 42:
+        throw "generic reference or nested inference"
+    if box.get("ok") != "ok" || numbers.get(9) != 9 || left[string]("recursive",7)!="recursive":
+        throw "method scope or recursion"
+    let a: Option[int] = Option[int].Some(42)
+    let b: string? = Option[string].Some("ok")
+    if unwrap(a)!=42 || unwrapOther(b)!="ok":
+        throw "nullable inference"
+    println("Architecture II generic scopes: PASS")

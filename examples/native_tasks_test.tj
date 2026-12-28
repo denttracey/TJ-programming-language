@@ -1,0 +1,74 @@
+# Native OS tasks with cooperative managed execution. Roots of parked threads,
+# arguments, results, and error state must survive collection by other tasks.
+fn worker(values: []int) -> int:
+    let localItems = []string{"worker"}
+    var i = 0
+    while i < 200:
+        push(localItems, "item-" + intToString(i))
+        push(values, i)
+        if i % 20 == 0:
+            taskYield()
+        i += 1
+    if localItems[0] != "worker" || localItems[200] != "item-199":
+        throw "worker localItems root lost"
+    return len(localItems)
+
+fn square(n: int) -> int:
+    return n * n
+
+fn fromBool(b: bool) -> int:
+    if b:
+        return 9
+    return 0
+
+fn fromFloat(x: float64) -> int:
+    if x == 2.5:
+        return 17
+    return 0
+
+fn bad(n: int) -> int:
+    throw "task failure " + intToString(n)
+
+fn main():
+    var shared: []int = []int{}
+    let a = spawn(worker, shared)
+    let b = spawn(worker, shared)
+    let c = spawn(square, 42)
+    let d = spawn(fromBool, true)
+    let e = spawn(fromFloat, 2.5)
+    let f = spawn(bad, 7)
+    var i = 0
+    while i < 500:
+        let temp = "main-" + intToString(i)
+        taskYield()
+        if temp != "main-" + intToString(i):
+            throw "main parked root lost"
+        i += 1
+    if join(a) != 201 || join(b) != 201 || len(shared) != 400:
+        throw "shared task roots lost"
+    if join(c) != 1764 || join(d) != 9 || join(e) != 17:
+        throw "typed task ABI mismatch"
+    var caught = false
+    try:
+        join(f)
+    catch err:
+        if err != "task failure 7":
+            throw "task exception root lost"
+        caught = true
+    if !caught:
+        throw "missing task exception"
+    caught = false
+    try:
+        join(a)
+    catch err:
+        caught = true
+    if !caught:
+        throw "duplicate join succeeded"
+    # Reuse slots after tasks are joined, without reusing stale IDs.
+    i = 0
+    while i < 70:
+        let id = spawn(square, i)
+        if join(id) != i * i:
+            throw "task slot reuse failed"
+        i += 1
+    println("Native tasks and cross-thread GC roots: PASS")

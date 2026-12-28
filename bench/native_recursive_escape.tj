@@ -1,0 +1,17 @@
+fn recursiveScalarA(x: any, n: int) -> bool:
+    if n == 0:
+        return x == 7
+    return recursiveScalarB(x, n - 1)
+fn recursiveScalarB(x: any, n: int) -> bool:
+    let alias: any = x
+    return recursiveScalarA(alias, n)
+fn probe(n: int) -> bool:
+    return recursiveScalarA(n, 3)
+fn main():
+    var sum: int = 0
+    var i: int = 0
+    while i < 20000:
+        if probe(i % 8):
+            sum += 1
+        i += 1
+    println(sum)

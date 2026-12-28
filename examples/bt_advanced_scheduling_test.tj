@@ -1,0 +1,179 @@
+import "lib/bt_download"
+
+fn main():
+    let data = "61626364"
+    let torrent = torrentFromLayout("fixture", 4, 4, bytes.fromhex(sha1Hex(data)), []TorrentFile{}, bytes.fromhex("0000000000000000000000000000000000000000"))
+
+    # Rarest-first: peer 0 can serve every piece; two other peers only have
+    # piece zero, making pieces one and two the rarest available choices.
+    let multiTorrent = torrentFromLayout("fixture", 12, 4, bytes.fromhex(sha1Hex(data) + sha1Hex(data) + sha1Hex(data)), []TorrentFile{}, bytes.fromhex("0000000000000000000000000000000000000000"))
+    var rare = btDownloadCreate(multiTorrent, "/tmp/tj-bt-rarest")
+    let broad = btPeerNew()
+    broad.connected = true
+    broad.peerHasAll = false
+    broad.peerHasNone = false
+    broad.bitfield = "e0"
+    broad.peerIndex = 0
+    let narrowA = btPeerNew()
+    narrowA.connected = true
+    narrowA.peerHasAll = false
+    narrowA.peerHasNone = false
+    narrowA.bitfield = "80"
+    narrowA.peerIndex = 1
+    let narrowB = btPeerNew()
+    narrowB.connected = true
+    narrowB.peerHasAll = false
+    narrowB.peerHasNone = false
+    narrowB.bitfield = "80"
+    narrowB.peerIndex = 2
+    rare = btDownloadObservePeer(rare, broad, 0)
+    rare = btDownloadObservePeer(rare, narrowA, 1)
+    rare = btDownloadObservePeer(rare, narrowB, 2)
+    let rarePiece, rareBegin = btDownloadSelectRarest(rare, broad, false)
+    if (rarePiece != 1 && rarePiece != 2) || rareBegin != 0:
+        println("rarest-first selection: FAIL")
+        exit(1)
+
+    # Endgame duplicate ownership: both peers can own a copy of the same block;
+    # the first valid response clears both owners and queues a cancel for the loser.
+    var endgame = btDownloadCreate(torrent, "/tmp/tj-bt-endgame")
+    let packed0 = btBlockRequest(0, 0, 0, 4)
+    let packed1 = btBlockRequest(1, 0, 0, 4)
+    btDownloadWriteSlot(endgame, "0:0").primary = packed0
+    var uniqueFirst = btDownloadCreate(multiTorrent, "/tmp/tj-bt-unique-first")
+    btDownloadWriteSlot(uniqueFirst, "0:0").primary = packed0
+    let other = btPeerNew()
+    other.connected = true
+    other.peerHasAll = true
+    other.peerHasNone = false
+    other.bitfield = ""
+    other.peerIndex = 1
+    let uniquePiece, uniqueBegin = btDownloadSelectRarest(uniqueFirst, other, true)
+    if uniquePiece <= 0 || uniqueBegin < 0:
+        println("endgame unique-first selection: FAIL")
+        exit(1)
+    let duplicatePiece, duplicateBegin = btDownloadSelectRarest(endgame, other, true)
+    let samePiece, sameBegin = btDownloadSelectRarest(endgame, broad, true)
+    let ordinaryPiece, ordinaryBegin = btDownloadSelectRarest(endgame, other, false)
+    if duplicatePiece != 0 || duplicateBegin != 0 || samePiece != -1 || sameBegin != -1 || ordinaryPiece != -1 || ordinaryBegin != -1:
+        println("endgame duplicate fallback: FAIL")
+        exit(1)
+    btDownloadWriteSlot(endgame, "0:0").duplicate = packed1
+    endgame.pendingCount = 2
+    endgame.slotInts["pc:0"] = 1
+    endgame.slotInts["pc:1"] = 1
+    endgame = btDownloadAcceptBlockBytes(endgame, 1, 0, 0, bytes.fromhex(data))
+    if endgame.pendingCount != 0 || btDownloadReadSlot(endgame, "0:0").primary.active || btDownloadReadSlot(endgame, "0:0").duplicate.active || !endgame.cancels["cx:0:0:0"].active:
+        println("endgame duplicate cancellation: FAIL")
+        exit(1)
+    if endgame.cancelledDuplicates != 1:
+        println("endgame duplicate accounting: FAIL")
+        exit(1)
+
+    # Sparse cancellation state: only piece zero has an outstanding cancel.
+    # A closed descriptor is sufficient here; the fixture checks queue traversal.
+    rare.cancels["cx:0:0:0"] = packed0
+    rare.slotBools["cancelPending:0"] = true
+    let cancelPeer = btPeerNew()
+    cancelPeer.connected = true
+    cancelPeer.fd = -1
+    rare = btDownloadSendPendingCancels(rare, cancelPeer, 0)
+    if rare.slotBools["cancelPending:0"] == true || rare.cancels["cx:0:0:0"].active || mapHas(rare.cancels, "cx:0:1:0"):
+        println("sparse endgame cancel queue: FAIL")
+        exit(1)
+
+    # Adaptive request windows expand with successful blocks and shrink after
+    # peer faults; the result remains bounded.
+    var adaptive = btDownloadCreate(torrent, "/tmp/tj-bt-adaptive")
+    if btDownloadPeerWindow(adaptive, 7) != 4 || btDownloadPeerTimeout(adaptive, 7) != 10000:
+        println("initial adaptive policy: FAIL")
+        exit(1)
+    var ack = 0
+    while ack < 100:
+        adaptive = btDownloadPeerAck(adaptive, 7, 500)
+        ack += 1
+    if btDownloadPeerWindow(adaptive, 7) < 12 || btDownloadPeerTimeout(adaptive, 7) != 3000:
+        println("adaptive window growth: FAIL")
+        exit(1)
+    adaptive = btDownloadPeerLoss(adaptive, 7)
+    adaptive = btDownloadPeerLoss(adaptive, 7)
+    adaptive = btDownloadPeerLoss(adaptive, 7)
+    if btDownloadPeerWindow(adaptive, 7) != 2 || btDownloadPeerTimeout(adaptive, 7) != 12000:
+        println("adaptive window penalty/backoff: FAIL")
+        exit(1)
+
+    # A retired request may arrive after reassignment; do not penalize it.
+    var late = btDownloadCreate(torrent, "/tmp/tj-bt-late")
+    late.wallClockRequests = true
+    btDownloadWriteSlot(late, "0:0").primary = packed0
+    late.slotInts["pc:0"] = 1
+    late.pendingCount = 1
+    late.slotStrings["live:0:0"] = "0:0"
+    late = btDownloadRetireOwner(late, "0:0", 0, "o")
+    btDownloadWriteSlot(late, "0:0").primary = packed1
+    late.slotInts["pc:1"] = 1
+    late.pendingCount = 1
+    late = btDownloadAcceptBlockBytes(late, 0, 0, 0, bytes.fromhex(data))
+    if late.failures.lateBlocks != 1 || late.reputationEvents != 0 || late.pendingCount != 1 || late.failures.mismatchedBlocks != 0:
+        println("late retired response handling: FAIL")
+        exit(1)
+    late = btDownloadAcceptBlockBytes(late, 1, 0, 0, bytes.fromhex(data))
+    if late.verifiedCount != 1 || late.pendingCount != 0:
+        println("reassigned response verification: FAIL")
+        exit(1)
+
+    # A hash mismatch penalizes the block contributor, not merely a peer
+    # that happened to have an outstanding request for the same piece.
+    var reputationTorrent = torrentFromLayout("fixture", 4, 4, bytes.fromhex("0000000000000000000000000000000000000000"), []TorrentFile{}, bytes.fromhex("0000000000000000000000000000000000000000"))
+    var reputation = btDownloadCreate(reputationTorrent, "/tmp/tj-bt-reputation")
+    btDownloadWriteSlot(reputation, "0:0").primary = packed0
+    reputation.pendingCount = 1
+    reputation.slotInts["pc:0"] = 1
+    reputation = btDownloadAcceptBlockBytes(reputation, 0, 0, 0, bytes.fromhex(data))
+    if reputation.failures.pieceHashFailures != 1 || reputation.slotInts["peerBad:0"] < 2 || reputation.failures.badPieceCount != 1:
+        println("bad-piece reputation tracking: FAIL")
+        exit(1)
+
+    # A checksummed alternating resume slot can be reopened and its piece
+    # revalidated against torrent metadata before being marked complete.
+    var resume = btDownloadCreate(torrent, "/tmp/tj-bt-advanced-resume")
+    resume.pieces[0] = bytes.fromhex(data)
+    resume.verified[0] = true
+    resume.verifiedCount = 1
+    resume.completedBytes = 4
+    if !btDownloadSaveResume(resume):
+        println("checksummed resume save: FAIL")
+        exit(1)
+    let restored = btDownloadResume(torrent, "/tmp/tj-bt-advanced-resume")
+    if restored.pieces[0].hex() != data || restored.verifiedCount != 1 || restored.resumeGeneration != 1:
+        println("checksummed resume restore: FAIL")
+        exit(1)
+
+    # If the newest slot is torn, the previous alternating slot remains usable.
+    let twoPieceTorrent = torrentFromLayout("fixture", 8, 4, bytes.fromhex(sha1Hex(data) + sha1Hex("65666768")), []TorrentFile{}, bytes.fromhex("0000000000000000000000000000000000000000"))
+    var alternating = btDownloadCreate(twoPieceTorrent, "/tmp/tj-bt-alternating-resume")
+    alternating.pieces[0] = bytes.fromhex(data)
+    alternating.verified[0] = true
+    alternating.verifiedCount = 1
+    alternating.completedBytes = 4
+    if !btDownloadSaveResume(alternating):
+        println("first alternating resume generation: FAIL")
+        exit(1)
+    alternating.pieces[1] = bytes.fromhex("65666768")
+    alternating.verified[1] = true
+    alternating.verifiedCount = 2
+    alternating.completedBytes = 8
+    if !btDownloadSaveResume(alternating):
+        println("second alternating resume generation: FAIL")
+        exit(1)
+    let latestValid = btDownloadResume(twoPieceTorrent, "/tmp/tj-bt-alternating-resume")
+    if latestValid.resumeGeneration != 2 || latestValid.pieces[1].hex() != "65666768":
+        println("newest valid resume generation selection: FAIL")
+        exit(1)
+    writeFileHex("/tmp/tj-bt-alternating-resume.tjresume.b", btTextHex("torn slot"))
+    let recovered = btDownloadResume(twoPieceTorrent, "/tmp/tj-bt-alternating-resume")
+    if recovered.resumeGeneration != 1 || recovered.pieces[0].hex() != data || recovered.verified[1]:
+        println("fallback to previous valid resume generation: FAIL")
+        exit(1)
+
+    println("BitTorrent rarest-first, endgame, reputation, adaptive windows, and durable resume: PASS")

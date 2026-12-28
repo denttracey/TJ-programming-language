@@ -1,0 +1,128 @@
+import "lib/yaml"
+import "lib/json"
+
+fn equal(source:string,expected:string):
+    let actual=yaml::parse(source.encode())
+    if actual.source.decode()!=expected:
+        throw "YAML unexpected result: "+actual.source.decode()+" != "+expected
+    if yaml::parse(yaml::stringify(actual)).source.decode()!=expected:
+        throw "YAML round trip failed"
+
+fn main():
+    equal("---\nserver:\n  host: localhost\n  port: 8080\n  enabled: true\nitems:\n  - name: 'it''s fine'\n    data: [1, false, null, {x: \"é\"}]\n  - name: next\n...\n", "{\"server\":{\"host\":\"localhost\",\"port\":8080,\"enabled\":true},\"items\":[{\"name\":\"it's fine\",\"data\":[1,false,null,{\"x\":\"é\"}]},{\"name\":\"next\"}]}")
+    equal("x: |\n  hello # literal\n  world\nfold: >-\n  one\n  two\n", "{\"x\":\"hello # literal\\u000aworld\\u000a\",\"fold\":\"one two\"}")
+    equal("x: >\n  a\n\n  b\n", "{\"x\":\"a\\u000ab\\u000a\"}")
+    equal("x: |\n\n", "{\"x\":\"\"}")
+    equal("x: |+\n\n", "{\"x\":\"\\u000a\"}")
+    equal("x:\n- a\n- b\nz: 3\n", "{\"x\":[\"a\",\"b\"],\"z\":3}")
+    equal("- - 1\n  - 2\n- []\n", "[[1,2],[]]")
+    equal("a: # empty\nb: ~\nc: +1.25e-2\nd: yes\ne: \"true\"\nf: http://example.test/a#b # comment\n", "{\"a\":null,\"b\":null,\"c\":1.25e-2,\"d\":\"yes\",\"e\":\"true\",\"f\":\"http://example.test/a#b\"}")
+    equal("{a: [1, 2,], b: {}, c: }", "{\"a\":[1,2],\"b\":{},\"c\":null}")
+    equal("# comment\n---\n...\n", "null")
+    equal("x: \"\\uD83D\\uDE00\"\r\n", "{\"x\":\"😀\"}")
+    let pretty=json::parse("{\n  \"s\": \"a b\", \"x\": [1, 2]\n}".encode())
+    if yaml::stringify(pretty).decode()!="{\"s\":\"a b\",\"x\":[1,2]}":
+        throw "YAML serialization failed"
+    let bom=yaml::parse(bytesFromHex("efbbbf783a2031"))
+    if bom.source.decode()!="{\"x\":1}":
+        throw "YAML BOM failed"
+    let invalid:[]string=["x: 1\nx: 2\n","{a: 1, \"a\": 2}","x: *anchor","x: !object 1","<<: {}","x: [1, 2","x: [1,,2]","x: {a: 1 b: 2}","x: a: b","x: - a","x: \"bad","x: \"\\uD800\"","x:\n\tbad: true","a:\n  b: 1\n c: 2","a: 1\n---\nb: 2"]
+    for s in invalid:
+        if yaml::valid(s.encode()):
+            throw "YAML accepted invalid or unsupported syntax: "+s
+    if yaml::valid(bytesFromHex("23c080")) || yaml::valid(bytesFromHex("783a2000")):
+        throw "YAML invalid bytes accepted"
+    let deep=bytearray()
+    var i=0
+    while i<50:
+        deep.append(91)
+        i+=1
+    deep.append(48)
+    while i>0:
+        deep.append(93)
+        i-=1
+    if yaml::valid(deep.freeze()):
+        throw "YAML nesting limit failed"
+    equal("%YAML 1.2\n---\nx: |2-\n  a\nhex: 0xFF\noct: 0o17\nleading: 001\nfloat: -.5\ntrailing: 2.\n", "{\"x\":\"a\",\"hex\":255,\"oct\":15,\"leading\":1,\"float\":-0.5,\"trailing\":2.0}")
+    let doc=yaml::safe_load("b: [1, {x: \"true\"}]\na: \"yes\"\n".encode())
+    let dumped=yaml::safe_dump(doc)
+    if yaml::safe_load(dumped).source.decode()!="{\"a\":\"yes\",\"b\":[1,{\"x\":\"true\"}]}":
+        throw "YAML safe dump sorted block roundtrip"
+    let options=yaml::dump_options()
+    options.default_flow_style=true
+    options.sort_keys=false
+    options.explicit_start=true
+    options.explicit_end=true
+    if yaml::safe_load(yaml::safe_dump_with(doc,options)).source.decode()!=doc.source.decode():
+        throw "YAML safe dump flow roundtrip"
+    options.default_flow_style=false
+    options.indent=4
+    if yaml::safe_load(yaml::safe_dump_with(doc,options)).source.decode()!=doc.source.decode():
+        throw "YAML safe dump indent roundtrip"
+    equal("a: &first [1, 2]\nb: *first\nc: [&next 5, *next]\n", "{\"a\":[1,2],\"b\":[1,2],\"c\":[5,5]}")
+    equal("a: &nested\n  x: 1\nb: *nested\n", "{\"a\":{\"x\":1},\"b\":{\"x\":1}}")
+    equal("x: \"\\x41\\U0001F600\\N\\_\\L\\P\"", "{\"x\":\"A😀   \"}")
+    if yaml::valid("x: &cycle [*cycle]".encode()):
+        throw "YAML recursive alias accepted"
+    let unicode=json::fromString("é😀")
+    options.allow_unicode=false
+    let escaped=yaml::safe_dump_with(unicode,options)
+    if escaped.find("\\U0001f600".encode())<0 || yaml::safe_load(escaped).source.decode()!=unicode.source.decode():
+        throw "YAML Unicode emitter option"
+    let stream=yaml::safe_load_all("# start\n---\na: &x 1\nb: *x\n--- [2, 3]\n...\n%YAML 1.2\n---\n--- \n...\n".encode())
+    if len(stream)!=4 || stream[0].source.decode()!="{\"a\":1,\"b\":1}" || stream[1].source.decode()!="[2,3]" || stream[2].source.decode()!="null" || stream[3].source.decode()!="null":
+        throw "YAML stream values"
+    let round=yaml::safe_load_all(yaml::safe_dump_all(stream))
+    if len(round)!=len(stream):
+        throw "YAML stream roundtrip count"
+    var di=0
+    while di<len(round):
+        if round[di].source.decode()!=stream[di].source.decode():
+            throw "YAML stream roundtrip value"
+        di+=1
+    if len(yaml::safe_load_all("# no documents\n...\n".encode()))!=0 || len(yaml::safe_dump_all([]json::Document{}))!=0:
+        throw "YAML empty stream"
+    var isolated=false
+    try:
+        yaml::safe_load_all("--- &a 1\n--- *a\n".encode())
+    catch err:string:
+        isolated=true
+    if !isolated:
+        throw "YAML anchor leaked between documents"
+    if yaml::valid("--- 1\n--- 2\n".encode()):
+        throw "YAML single load accepted stream"
+    equal("--- scalar\n... # suffix\n", "\"scalar\"")
+    equal("--- |\nfirst\nsecond\n...\n", "\"first\\u000asecond\\u000a\"")
+    equal("values: [\n  1, # comment\n  {name: \"a\",\n   flag: true},\n  3\n]\nnext: 4\n", "{\"values\":[1,{\"name\":\"a\",\"flag\":true},3],\"next\":4}")
+    equal("a: !!str true\nb: !!int '001'\nc: !!float 2\nd: !!bool TRUE\ne: !!null ~\n", "{\"a\":\"true\",\"b\":1,\"c\":2.0,\"d\":true,\"e\":null}")
+    if yaml::valid("x: !!bool yes".encode()) || yaml::valid("x: !!int 1.5".encode()) || yaml::valid("x: !!python/object {}".encode()):
+        throw "YAML unsafe or invalid explicit tag accepted"
+    equal("a: !!seq\n  - 1\n  - 2\nb: !!map {x: 3}\nc: [!!str \"a,b\", !!int \"4\", !!seq [5], !<tag:yaml.org,2002:str> true]\n", "{\"a\":[1,2],\"b\":{\"x\":3},\"c\":[\"a,b\",4,[5],\"true\"]}")
+    if yaml::valid("x: !!seq {a: 1}".encode()) || yaml::valid("x: !!map [1]".encode()) || yaml::valid("x: !!float 0xFF".encode()):
+        throw "YAML invalid collection or float tag accepted"
+    let graph=yaml::compose("&r !example [*r, {? [a,b] : .inf}]".encode())
+    if graph.nodes[graph.root].tag!="!example" || graph.nodes[graph.root].children[0]!=graph.root:
+        throw "YAML graph tag or cycle identity"
+    let projected=yaml::project_json(yaml::compose("!application {a: 1, b: !opaque true}".encode()))
+    if projected.source.decode()!="{\"a\":1,\"b\":\"true\"}" || yaml::valid("!application {a: 1}".encode()):
+        throw "YAML projection must remain separate from safe construction"
+    let gdocs=yaml::compose_all("--- !foo a\n--- &a [*a]\n".encode())
+    if len(yaml::compose_all(yaml::dump_graph_all(gdocs)))!=2:
+        throw "YAML graph stream emission"
+    let infinity=yaml::compose(".inf".encode())
+    if yaml::resolved_tag(infinity.nodes[infinity.root])!="tag:yaml.org,2002:float" || yaml::safe_load(".iNf".encode()).source.decode()!="\".iNf\"":
+        throw "YAML core schema resolution"
+    let manual=yaml::Graph{root:0,nodes:[yaml::GraphNode{kind:"sequence",tag:"",anchor:"",value:"",style:"flow",children:[0]}],explicit_start:false,explicit_end:false}
+    let manualRound=yaml::compose(yaml::dump_graph(manual))
+    if manualRound.nodes[manualRound.root].children[0]!=manualRound.root:
+        throw "YAML automatic anchor assignment"
+    let graphRound=yaml::compose(yaml::dump_graph(graph))
+    if graphRound.nodes[graphRound.root].children[0]!=graphRound.root || graphRound.nodes[graphRound.root].tag!="!example":
+        throw "YAML graph emitter cycle or tag"
+    if yaml::valid("&r [*r]".encode()) || yaml::valid(".inf".encode()):
+        throw "YAML JSON constructor accepted nonrepresentable graph"
+    if yaml::safe_load(bytesFromHex("fffe78003a0020003100")).source.decode()!="{\"x\":1}":
+        throw "YAML UTF16LE input"
+    if yaml::safe_load(bytesFromHex("0000feff000000780000003a0000002000000031")).source.decode()!="{\"x\":1}":
+        throw "YAML UTF32BE input"
+    println("YAML PASS")

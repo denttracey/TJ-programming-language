@@ -1,0 +1,326 @@
+# Stage-1 TJ lexer.
+struct Token:
+    kind: string
+    text: string
+    line: int
+    col: int
+
+fn makeToken(kind: string, text: string, line: int, col: int) -> Token:
+    return Token{kind: kind, text: text, line: line, col: col}
+
+# Parser-facing immutable columns. Kind IDs are local to each token stream;
+# their spelling table retains unknown punctuation for exact diagnostics.
+struct PackedTokenArena:
+    count: int
+    kinds: any
+    lines: any
+    columns: any
+    spellings: []string
+    texts: []string
+
+# A single builder is shared by the ordinary and packed lexer paths. In
+# packed mode no Token object is produced by the lexer for each occurrence.
+struct LexOutput:
+    packed: bool
+    tokens: []Token
+    arena: PackedTokenArena
+    ids: map[string]int
+
+fn lexOutput(packed: bool) -> LexOutput:
+    return LexOutput{packed:packed,tokens:[]Token{},arena:PackedTokenArena{count:0,kinds:bytearray(),lines:bytearray(),columns:bytearray(),spellings:[]string{},texts:[]string{}},ids:{"":-1}}
+
+fn lexEmit(out: LexOutput,kind: string,text: string,line: int,col: int):
+    if !out.packed:
+        push(out.tokens,makeToken(kind,text,line,col))
+        return
+    let a=out.arena
+    var id=mapGet(out.ids,kind,-1)
+    if id<0:
+        id=len(a.spellings)
+        out.ids[kind]=id
+        push(a.spellings,kind)
+    compilerPackedPush(a.kinds,id)
+    compilerPackedPush(a.lines,line)
+    compilerPackedPush(a.columns,col)
+    push(a.texts,text)
+    a.count+=1
+
+fn lexSeal(out: LexOutput) -> PackedTokenArena:
+    let a=out.arena
+    a.kinds=compilerPackedTake(a.kinds)
+    a.lines=compilerPackedTake(a.lines)
+    a.columns=compilerPackedTake(a.columns)
+    return a
+
+fn packTokenArena(tokens: []Token) -> PackedTokenArena:
+    let out=lexOutput(true)
+    for t in tokens:
+        lexEmit(out,t.kind,t.text,t.line,t.col)
+    return lexSeal(out)
+
+fn unpackTokenArena(a: PackedTokenArena) -> []Token:
+    let out=[]Token{}
+    var i=0
+    while i<a.count:
+        push(out,packedTokenAt(a,i))
+        i+=1
+    return out
+
+fn packedTokenKind(a: PackedTokenArena,i: int) -> string:
+    return a.spellings[compilerPackedGet(a.kinds,i)]
+
+fn packedTokenAt(a: PackedTokenArena,i: int) -> Token:
+    return makeToken(packedTokenKind(a,i),a.texts[i],compilerPackedGet(a.lines,i),compilerPackedGet(a.columns,i))
+
+fn isIdentStart(c: string) -> bool:
+    return (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || c == "_"
+
+fn asciiDigit(c: string) -> bool:
+    return c >= "0" && c <= "9"
+
+fn isIdentPart(c: string) -> bool:
+    return isIdentStart(c) || asciiDigit(c)
+
+fn keyword(word: string) -> string:
+    if word == "enum" || word == "match" || word == "fn" || word == "struct" || word == "class" || word == "extends" || word == "interface" || word == "trait" || word == "implements" || word == "with" || word == "static" || word == "public" || word == "private" || word == "protected" || word == "self" || word == "import" || word == "let" || word == "var" || word == "if" || word == "else" || word == "elif" || word == "while" || word == "for" || word == "return" || word == "break" || word == "continue" || word == "try" || word == "catch" || word == "throw" || word == "true" || word == "false":
+        return word
+    return "IDENT"
+
+fn lexReference(source: string) -> []Token:
+    var out: []Token = []Token{}
+    if source.find("\0") >= 0:
+        return []Token{makeToken("ERROR", "TJ source cannot contain NUL", 1, 1), makeToken("EOF", "", 1, 1)}
+    var indent = 0
+    let lines = split(source, "\n")
+    var li = 0
+    while li < len(lines):
+        let line = lines[li]
+        var i = 0
+        var visual = 0
+        while i < len(line) && (charAt(line, i) == " " || charAt(line, i) == "\t"):
+            if charAt(line, i) == "\t":
+                visual = ((visual / 4) + 1) * 4
+            else:
+                visual += 1
+            i += 1
+        let trimmed = substr(line, i, len(line) - i)
+        if len(trimmed) > 0 && charAt(trimmed, 0) != "#":
+            if visual > indent:
+                if visual - indent != 4:
+                    push(out, makeToken("ERROR", "indentation must increase by four columns", li + 1, 1))
+                push(out, makeToken("INDENT", "", li + 1, 1))
+                indent = visual
+            else:
+                while visual < indent:
+                    push(out, makeToken("DEDENT", "", li + 1, 1))
+                    indent -= 4
+                if visual != indent:
+                    push(out, makeToken("ERROR", "indentation does not match an earlier block", li + 1, 1))
+            while i < len(line):
+                let c = charAt(line, i)
+                if isSpace(c):
+                    i += 1
+                else if c == "#":
+                    i = len(line)
+                else if c == "\"" || c == "'" || c == "`" || (c == "f" && i + 1 < len(line) && charAt(line, i + 1) == "\""):
+                    let interp = c == "f"
+                    if interp:
+                        i += 1
+                    let q = charAt(line, i)
+                    let start = i
+                    i += 1
+                    var escaped = false
+                    while i < len(line) && (charAt(line, i) != q || escaped):
+                        if escaped && q != "`":
+                            let code = charAt(line, i)
+                            if code != "n" && code != "r" && code != "t" && code != "0" && code != "\\" && code != q:
+                                push(out, makeToken("ERROR", "unsupported string escape; use bytes for binary text", li + 1, i - visual + 1))
+                        if charAt(line, i) == "\\" && !escaped && q != "`":
+                            escaped = true
+                        else:
+                            escaped = false
+                        i += 1
+                    if i < len(line):
+                        i += 1
+                        if interp:
+                            push(out, makeToken("FSTRING", substr(line, start, i - start), li + 1, start - visual + 1))
+                        else:
+                            push(out, makeToken("STRING", substr(line, start, i - start), li + 1, start - visual + 1))
+                    else:
+                        push(out, makeToken("ERROR", "unterminated string literal", li + 1, start - visual + 1))
+                else if isIdentStart(c):
+                    let start = i
+                    i += 1
+                    while i < len(line) && isIdentPart(charAt(line, i)):
+                        i += 1
+                    let word = substr(line, start, i - start)
+                    if word.startswith("__tj_local_"):
+                        push(out, makeToken("ERROR", "reserved compiler identifier", li + 1, start - visual + 1))
+                    else:
+                        push(out, makeToken(keyword(word), word, li + 1, start - visual + 1))
+                else if asciiDigit(c):
+                    let start = i
+                    i += 1
+                    while i < len(line) && (asciiDigit(charAt(line, i)) || charAt(line, i) == "."):
+                        i += 1
+                    if i < len(line) && (charAt(line, i) == "e" || charAt(line, i) == "E"):
+                        i += 1
+                        if i < len(line) && (charAt(line, i) == "+" || charAt(line, i) == "-"):
+                            i += 1
+                        while i < len(line) && asciiDigit(charAt(line, i)):
+                            i += 1
+                    push(out, makeToken("NUMBER", substr(line, start, i - start), li + 1, start - visual + 1))
+                else:
+                    let pair = substr(line, i, 2)
+                    if pair == "->" || pair == "==" || pair == "!=" || pair == "<=" || pair == ">=" || pair == "+=" || pair == "-=" || pair == "*=" || pair == "/=" || pair == "%=" || pair == "++" || pair == "--" || pair == ":=" || pair == "&&" || pair == "||":
+                        push(out, makeToken(pair, pair, li + 1, i - visual + 1))
+                        i += 2
+                    else:
+                        push(out, makeToken(c, c, li + 1, i - visual + 1))
+                        i += 1
+            push(out, makeToken("NEWLINE", "", li + 1, len(line) - visual + 1))
+        li += 1
+    while indent > 0:
+        push(out, makeToken("DEDENT", "", len(lines), 1))
+        indent -= 4
+    push(out, makeToken("EOF", "", len(lines), 1))
+    return out
+
+# Numeric scanning avoids allocating one-character strings for ASCII source.
+fn lexDigit(c: int) -> bool:
+    return c >= 48 && c <= 57
+
+fn lexIdentStart(c: int) -> bool:
+    return (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95
+
+fn lexIdentPart(c: int) -> bool:
+    return lexIdentStart(c) || lexDigit(c)
+
+fn lex(source: string) -> []Token:
+    if getEnv("TJ_COMPILER_ASCII_LEXER") != "0" && len(source) == compilerStringByteLen(source):
+        return lexAscii(source)
+    return lexReference(source)
+
+fn lexAscii(source: string) -> []Token:
+    let out=lexOutput(false)
+    lexAsciiInto(source,out)
+    return out.tokens
+
+fn lexPackedAscii(source: string) -> PackedTokenArena:
+    let out=lexOutput(true)
+    lexAsciiInto(source,out)
+    return lexSeal(out)
+
+fn lexAsciiInto(source: string,out: LexOutput):
+    if source.find("\0") >= 0:
+        lexEmit(out,"ERROR","TJ source cannot contain NUL",1,1)
+        lexEmit(out,"EOF","",1,1)
+        return
+    let words = {"enum":"enum", "match":"match", "fn":"fn", "struct":"struct", "class":"class", "extends":"extends", "interface":"interface", "trait":"trait", "implements":"implements", "with":"with", "static":"static", "public":"public", "private":"private", "protected":"protected", "self":"self", "import":"import", "let":"let", "var":"var", "if":"if", "else":"else", "elif":"elif", "while":"while", "for":"for", "return":"return", "break":"break", "continue":"continue", "try":"try", "catch":"catch", "throw":"throw", "true":"true", "false":"false"}
+    let names: map[string]string = {}
+    var indent = 0
+    let lines = split(source, "\n")
+    var li = 0
+    while li < len(lines):
+        let line = lines[li]
+        let size = compilerStringByteLen(line)
+        var i = 0
+        var visual = 0
+        while i < size && (compilerStringByteAt(line, i) == 32 || compilerStringByteAt(line, i) == 9):
+            if compilerStringByteAt(line, i) == 9:
+                visual = ((visual / 4) + 1) * 4
+            else:
+                visual += 1
+            i += 1
+        if i < size && compilerStringByteAt(line, i) != 35:
+            if visual > indent:
+                if visual - indent != 4:
+                    lexEmit(out, "ERROR", "indentation must increase by four columns", li + 1, 1)
+                lexEmit(out, "INDENT", "", li + 1, 1)
+                indent = visual
+            else:
+                while visual < indent:
+                    lexEmit(out, "DEDENT", "", li + 1, 1)
+                    indent -= 4
+                if visual != indent:
+                    lexEmit(out, "ERROR", "indentation does not match an earlier block", li + 1, 1)
+            while i < size:
+                let c = compilerStringByteAt(line, i)
+                if c == 32 || (c >= 9 && c <= 13):
+                    i += 1
+                else if c == 35:
+                    i = size
+                else if c == 34 || c == 39 || c == 96 || (c == 102 && i + 1 < size && compilerStringByteAt(line, i + 1) == 34):
+                    let interp = c == 102
+                    if interp:
+                        i += 1
+                    let q = compilerStringByteAt(line, i)
+                    let start = i
+                    i += 1
+                    var escaped = false
+                    while i < size && (compilerStringByteAt(line, i) != q || escaped):
+                        if escaped && q != 96:
+                            let code = compilerStringByteAt(line, i)
+                            if code != 110 && code != 114 && code != 116 && code != 48 && code != 92 && code != q:
+                                lexEmit(out, "ERROR", "unsupported string escape; use bytes for binary text", li + 1, i - visual + 1)
+                        if compilerStringByteAt(line, i) == 92 && !escaped && q != 96:
+                            escaped = true
+                        else:
+                            escaped = false
+                        i += 1
+                    if i < size:
+                        i += 1
+                        if interp:
+                            lexEmit(out, "FSTRING", substr(line, start, i - start), li + 1, start - visual + 1)
+                        else:
+                            lexEmit(out, "STRING", substr(line, start, i - start), li + 1, start - visual + 1)
+                    else:
+                        lexEmit(out, "ERROR", "unterminated string literal", li + 1, start - visual + 1)
+                else if lexIdentStart(c):
+                    let start = i
+                    i += 1
+                    while i < size && lexIdentPart(compilerStringByteAt(line, i)):
+                        i += 1
+                    let word = substr(line, start, i - start)
+                    if word.startswith("__tj_local_"):
+                        lexEmit(out, "ERROR", "reserved compiler identifier", li + 1, start - visual + 1)
+                    else:
+                        var canonical = word
+                        if mapHas(names, word):
+                            canonical = names[word]
+                        else:
+                            names[word] = word
+                        lexEmit(out, mapGet(words, word, "IDENT"), canonical, li + 1, start - visual + 1)
+                else if lexDigit(c):
+                    let start = i
+                    i += 1
+                    while i < size && (lexDigit(compilerStringByteAt(line, i)) || compilerStringByteAt(line, i) == 46):
+                        i += 1
+                    if i < size && (compilerStringByteAt(line, i) == 101 || compilerStringByteAt(line, i) == 69):
+                        i += 1
+                        if i < size && (compilerStringByteAt(line, i) == 43 || compilerStringByteAt(line, i) == 45):
+                            i += 1
+                        while i < size && lexDigit(compilerStringByteAt(line, i)):
+                            i += 1
+                    lexEmit(out, "NUMBER", substr(line, start, i - start), li + 1, start - visual + 1)
+                else:
+                    let pair = substr(line, i, 2)
+                    if pair == "->" || pair == "==" || pair == "!=" || pair == "<=" || pair == ">=" || pair == "+=" || pair == "-=" || pair == "*=" || pair == "/=" || pair == "%=" || pair == "++" || pair == "--" || pair == ":=" || pair == "&&" || pair == "||":
+                        lexEmit(out, pair, pair, li + 1, i - visual + 1)
+                        i += 2
+                    else:
+                        let ch = charAt(line, i)
+                        lexEmit(out, ch, ch, li + 1, i - visual + 1)
+                        i += 1
+            lexEmit(out, "NEWLINE", "", li + 1, size - visual + 1)
+        li += 1
+    while indent > 0:
+        lexEmit(out, "DEDENT", "", len(lines), 1)
+        indent -= 4
+    lexEmit(out, "EOF", "", len(lines), 1)
+
+fn main():
+    let sample = "fn main():\n    let x = 42\n    println(x)\n"
+    let tokens = lex(sample)
+    println("self-host lexer token count:", len(tokens))
+    println(tokens[0].kind, tokens[0].text)

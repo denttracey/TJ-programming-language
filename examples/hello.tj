@@ -1,0 +1,4 @@
+# Your first TJ program
+fn main():
+    let greeting = "Hello from TJ!"
+    println(greeting)

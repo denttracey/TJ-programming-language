@@ -1,0 +1,26 @@
+# A native poll with no monitored fd must park its managed mutator, allowing
+# other workers to allocate and force GC while its stack is suspended.
+fn waitForPoll(ch: int) -> int:
+    channelSend(ch, 1)
+    return tcpPollReadable(-1, 100)
+
+fn managedWork(n: int) -> int:
+    var i = 0
+    var sum = 0
+    while i < n:
+        let items = []string{"managed", intToString(i)}
+        sum += len(items[0])
+        i += 1
+    return sum
+
+fn main():
+    let ch = channelCreate(1)
+    let waiter = spawn(waitForPoll, ch)
+    if channelReceiveInt(ch) != 1:
+        throw "poll startup failed"
+    let worker = spawn(managedWork, 100)
+    if join(worker) != 700 || join(waiter) != 0:
+        throw "parked native poll or concurrent managed work failed"
+    channelClose(ch)
+    channelDestroy(ch)
+    println("Native parked poll and concurrent GC: PASS")

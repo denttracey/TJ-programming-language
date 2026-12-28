@@ -1,0 +1,39 @@
+# Typed aggregate contextual conversions and polymorphic iteration ABI.
+struct Record:
+    fields: map[string]any
+    items: []any
+    label: string
+
+fn records()->Record:
+    return Record{fields:{"name":"TJ","count":2},items:[]any{3,"four"},label:"ok"}
+
+fn total(xs:[]int)->int:
+    var sum=0
+    for item in xs:
+        sum+=item
+    return sum
+
+fn main():
+    let record=records()
+    record.fields["count"]=3
+    record.items[0]="three"
+    println(mapGet(record.fields,"count",0),record.items[0],record.items[1])
+    let m:map[int]int={1:10,2:20}
+    println(mapGet(m,1,0),mapGet(m,3,99),mapHas(m,2),len(mapKeys(m)))
+    println(total([]int{1,2,3}))
+    var text=""
+    for ch in "Aé":
+        text+=ch
+    println(text,text[1])
+    let raw=bytesEncode("ABC")
+    println(raw[1])
+    var sum=0
+    for k in m:
+        sum+=mapGet(m,k,0)
+    println(sum)
+    record.fields["count"]=4
+    record.label+="!"
+    let nums=[]int{1,2}
+    nums[0]+=2
+    m[1]+=5
+    println(record.label,nums[0],m[1])

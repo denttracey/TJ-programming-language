@@ -1,0 +1,9 @@
+fn sum(n: int) -> int:
+    var i: int = 0
+    var total: int = 0
+    while i + 1 <= n:
+        total += i
+        i += 1
+    return total
+fn main():
+    println(sum(1000000))

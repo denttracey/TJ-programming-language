@@ -1,0 +1,47 @@
+import "../selfhost/ir/model"
+fn stackCase(kind: string) -> bool:
+    let f = sirNew("stack", ["i64", "i64", "i1"], "i64", sirEmptyRegistry())
+    var typ = "stack.array.2.i64"
+    var operands = [0, 1]
+    var b = 0
+    if kind == "arity":
+        operands = [0]
+    if kind == "bad-type":
+        operands = [0, 2]
+    if kind == "too-large":
+        typ = "stack.array.33.i64"
+    if kind == "nonentry":
+        b = sirAddBlock(f)
+        f.blocks[0].end = SIRTerminator{kind: "br", value: -1, targets: [b]}
+    let a = sirEmit(f, b, typ, "stack.array.new", "", operands)
+    var idx = 0
+    var v = 1
+    if kind == "wrong-index":
+        idx = 2
+    if kind == "wrong-value":
+        v = 2
+    sirEmit(f, b, "void", "stack.array.write", "", [a, idx, v])
+    var r = sirEmit(f, b, "i64", "stack.array.read", "", [a, idx])
+    if kind == "return":
+        r = a
+    if kind == "root":
+        sirEmit(f, b, "void", "root", "", [a])
+    if kind == "call":
+        push(f.signatures.entries, sirMakeSignature(f.signatures,"leak",[typ],"i64"))
+        f.signatures.byName["leak"] = 1
+        r = sirEmit(f, b, "i64", "call", "leak", [a])
+    if kind == "box":
+        sirEmit(f, b, "box.i64", "box", "", [a])
+    f.blocks[b].end = SIRTerminator{kind: "ret", value: r, targets: []int{}}
+    let verified = sirVerify(f)
+    if kind == "valid":
+        let lines = sirLowerBody(f)
+        let text: string = joinStrings(lines, "\n")
+        return verified.ok && text.find("alloca [3 x i64]") >= 0 && text.find("icmp ult i64") >= 0 && text.find("@tj_array_fixed") < 0
+    return !verified.ok
+fn main():
+    let cases = ["valid", "arity", "bad-type", "too-large", "wrong-index", "wrong-value", "return", "root", "call", "nonentry", "box"]
+    for i := 0; i < len(cases); i++:
+        if !stackCase(cases[i]):
+            throw "private stack verifier failed " + cases[i]
+    println("Private stack verifier: PASS (10 negative cases)")

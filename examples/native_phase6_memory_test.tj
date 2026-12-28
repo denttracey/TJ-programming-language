@@ -1,0 +1,50 @@
+# Constant divisors may use LLVM's native signed operations only when safe.
+fn scalarStep(n: int) -> int:
+    return n / 7 + n % 13
+
+fn zeroDivisor(n: int) -> int:
+    return n / 0 + n % 0
+
+fn dynamicDivisor(n: int, d: int) -> int:
+    return n / d + n % d
+
+struct MemoryCell:
+    text: string
+    parts: []string
+
+fn memoryWorker(n: int) -> int:
+    let cell = MemoryCell{text: "", parts: []string{}}
+    var i = 0
+    var checksum = 0
+    while i < 100:
+        let text = "prefix-" + intToString(n + i) + "-abcdefghijklmnopqrstuvwxyz"
+        let parts = split(text, "-")
+        push(cell.parts, parts[1])
+        cell.text = joinStrings(parts, "-")
+        if cell.text != text || cell.parts[i] != intToString(n + i):
+            throw "compact text lost"
+        checksum += scalarStep(n + i)
+        i += 1
+    return checksum
+
+fn main():
+    let minimum = -9223372036854775807 - 1
+    if scalarStep(-17) != -6 || dynamicDivisor(minimum, -1) != minimum:
+        throw "scalar division changed"
+    try:
+        zeroDivisor(minimum)
+        throw "zero divisor did not throw"
+    catch err:
+        if toString(err) != "division by zero":
+            throw err
+    let a = spawn(memoryWorker, 0)
+    let b = spawn(memoryWorker, 100)
+    let checksum = join(a) + join(b)
+    var expected = 0
+    var i = 0
+    while i < 200:
+        expected += i / 7 + i % 13
+        i += 1
+    if checksum != expected:
+        throw "worker checksum mismatch"
+    println("Compiler memory runtime: PASS checksum=" + intToString(checksum))

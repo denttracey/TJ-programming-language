@@ -1,0 +1,39 @@
+struct RegionCell:
+    text: string
+
+fn traced(flag: bool, a: string, b: string) -> string:
+    let slots: []string = [a, b]
+    if flag:
+        slots[0] = b
+    return slots[0]
+
+fn dynamicIndex(i: int, a: string, b: string) -> string:
+    let slots: []string = [a, b]
+    return slots[i]
+
+fn identicalCFG(flag: bool, s: string) -> RegionCell:
+    let p = RegionCell{text: s}
+    if flag:
+        p.text = s
+    else:
+        p.text = s
+    return p
+
+fn changedCFG(flag: bool, s: string, replacement: string) -> RegionCell:
+    let p = RegionCell{text: s}
+    if flag:
+        p.text = replacement
+    else:
+        p.text = s
+    return p
+
+fn main():
+    if traced(true, "a", "b") != "b" || traced(false, "a", "b") != "a":
+        throw "traced array mismatch"
+    if dynamicIndex(1, "a", "b") != "b":
+        throw "dynamic index mismatch"
+    if identicalCFG(true, "a").text != "a" || identicalCFG(false, "b").text != "b":
+        throw "identical edge mismatch"
+    if changedCFG(true, "a", "b").text != "b" || changedCFG(false, "a", "b").text != "a":
+        throw "changed edge mismatch"
+    println("Escape regions: PASS")

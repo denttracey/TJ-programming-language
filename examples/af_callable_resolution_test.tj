@@ -1,0 +1,15 @@
+fn plus(n: int) -> int:
+    return n+2
+fn maker() -> Callable[int,int]:
+    return fnref[int,int](plus)
+struct Holder:
+    operation: Callable[int,int]
+fn apply[T](operation: Callable[T,T], value: T) -> T:
+    return operation(value)
+fn main():
+    let f = maker()
+    let h = Holder{operation:f}
+    let arr: []Callable[int,int] = []Callable[int,int]{f}
+    let captured: Callable[int,int] = f
+    let nested = lambda[int,int](n: captured(n))
+    println(f(40),h.operation(40),arr[0](40),maker()(40),apply[int](f,40),nested(40))

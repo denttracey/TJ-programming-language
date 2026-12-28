@@ -1,0 +1,9 @@
+# Example TJ application configuration
+app: TJ demo
+server:
+  host: localhost
+  port: 8080
+  enabled: true
+features:
+  - yaml
+  - json

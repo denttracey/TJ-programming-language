@@ -1,0 +1,43 @@
+# Reference arrays use a raw index but retain the ordinary managed reference.
+struct RefIndexCell:
+    label: string
+    number: int
+fn readRef(a: []RefIndexCell, i: int) -> RefIndexCell:
+    return a[i]
+fn replaceRef(a: []RefIndexCell, i: int, v: RefIndexCell):
+    a[i]=v
+fn readText(a: []string, i: int) -> string:
+    return a[i]
+fn writeText(a: []string, i: int, v: string):
+    a[i]=v
+fn readDynamic(a: []any, i: int) -> any:
+    return a[i]
+fn main():
+    let a:[]RefIndexCell=[RefIndexCell{label:"old",number:1}]
+    let alias=a
+    let old=readRef(a,0)
+    replaceRef(alias,0,RefIndexCell{label:"new",number:42})
+    if old.number!=1 || readRef(a,0).number!=42:
+        throw "reference identity changed"
+    let texts=["a","b"]
+    writeText(texts,1,"updated")
+    if readText(texts,1)!="updated":
+        throw "reference store lost"
+    let dynamic:[]any=[]any{}
+    push(dynamic,42)
+    push(dynamic,"text")
+    if toInt(toString(readDynamic(dynamic,0)))!=42 || toString(readDynamic(dynamic,1))!="text":
+        throw "dynamic array representation changed"
+    try:
+        readRef(a,-1)
+        throw "missing negative index exception"
+    catch err:
+        if toString(err)!="array index out of range":
+            throw err
+    try:
+        replaceRef(a,1,old)
+        throw "missing write bounds exception"
+    catch err:
+        if toString(err)!="array index out of range":
+            throw err
+    println("Raw reference array indexing: PASS")

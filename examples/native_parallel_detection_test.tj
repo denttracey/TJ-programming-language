@@ -1,0 +1,4 @@
+# Compiler source and ordinary programs may contain LLVM spelling as data.
+fn main():
+    println("call ptr @tj_task_spawn(")
+    println("call ptr @tj_sync_")

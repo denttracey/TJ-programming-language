@@ -1,0 +1,36 @@
+import "lib/bt_download"
+
+fn main():
+    let data = "61626364"
+    let torrent = torrentFromLayout("fixture", 4, 4, bytes.fromhex(sha1Hex(data)), []TorrentFile{}, bytes.fromhex("0000000000000000000000000000000000000000"))
+    let engine = btDownloadCreate(torrent, "/tmp/tj-bt-have-all.bin")
+    let allPeer = btPeerNew()
+    allPeer.connected = true
+    allPeer.choked = false
+    allPeer.peerHasAll = true
+    allPeer.peerHasNone = false
+    allPeer.bitfield = ""
+    let nonePeer = btPeerNew()
+    nonePeer.connected = true
+    nonePeer.choked = false
+    nonePeer.peerHasAll = false
+    nonePeer.peerHasNone = true
+    nonePeer.bitfield = "ff"
+    let bitfieldPeer = btPeerNew()
+    bitfieldPeer.connected = true
+    bitfieldPeer.choked = false
+    bitfieldPeer.peerHasAll = false
+    bitfieldPeer.peerHasNone = false
+    bitfieldPeer.bitfield = "80"
+    if !btDownloadPeerHasPiece(allPeer, 0) || btDownloadPeerHasPiece(nonePeer, 0) || !btDownloadPeerHasPiece(bitfieldPeer, 0):
+        println("peer piece availability semantics: FAIL")
+        exit(1)
+    var rejectEngine = btDownloadCreate(torrent, "/tmp/tj-bt-reject.bin")
+    btDownloadWriteSlot(rejectEngine, "0:0").primary = btBlockRequest(0, 0, 0, 4)
+    rejectEngine.pendingCount = 1
+    rejectEngine.slotInts["pc:0"] = 1
+    rejectEngine = btDownloadRejectRequest(rejectEngine, 0, 0, 0)
+    if rejectEngine.pendingCount != 0 || rejectEngine.slotInts["pc:0"] != 0 || rejectEngine.failures.rejectedRequests != 1:
+        println("reject_request outstanding cleanup: FAIL")
+        exit(1)
+    println("HAVE_ALL, HAVE_NONE, bitfield availability, and reject_request cleanup: PASS")

@@ -1,0 +1,16 @@
+fn pick(n: int) -> int:
+    let a = [n, n + 2]
+    let b = a
+    return b[1]
+fn lookup(a: []int, i: int) -> int:
+    return a[i]
+fn main():
+    let a = [10, 20]
+    var i: int = 0
+    var total: int = 0
+    while i < 100000:
+        total += pick(i) + lookup(a, i % 2)
+        i += 1
+    if total != 5001650000:
+        throw "allocation benchmark checksum failed"
+    println(total)

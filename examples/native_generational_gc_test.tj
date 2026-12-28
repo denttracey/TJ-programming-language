@@ -1,0 +1,77 @@
+# Old shared containers receive young values, resize and survive task parks.
+struct GenBox:
+    label: string
+    values: []int
+    lookup: map[int]int
+
+struct GenJob:
+    box: GenBox
+    ready: int
+    resume: int
+    start: int
+    shared: []int
+    sharedLookup: map[int]int
+
+fn genWorker(job: GenJob) -> int:
+    let retained = job.box
+    channelSend(job.ready, 1)
+    channelReceiveInt(job.resume)
+    var i = 0
+    var total = 0
+    while i < 80:
+        let n = job.start + i
+        retained.label = "child-" + intToString(n)
+        push(retained.values, n)
+        retained.lookup[n] = n + 1
+        job.shared[job.start / 100 - 1] = n
+        job.sharedLookup[job.start] = n
+        if retained.label != "child-" + intToString(n) || retained.lookup[n] != n + 1:
+            throw "young child lost"
+        total += retained.values[i + 1]
+        i += 1
+    return total
+
+fn main():
+    let ready = channelCreate(4)
+    let resume = channelCreate(4)
+    let boxes: []GenBox = []GenBox{}
+    let jobs: []int = []int{}
+    let shared = [0, 0, 0, 0]
+    let sharedLookup: map[int]int = {100: 0, 200: 0, 300: 0, 400: 0}
+    var i = 0
+    while i < 4:
+        let box = GenBox{label: "old", values: [0], lookup: {0: 0}}
+        push(boxes, box)
+        push(jobs, spawn(genWorker, GenJob{box: box, ready: ready, resume: resume, start: 100 * (i + 1), shared: shared, sharedLookup: sharedLookup}))
+        i += 1
+    i = 0
+    while i < 4:
+        channelReceiveInt(ready)
+        i += 1
+    # Keep roots live while generating multiple nursery collections.
+    i = 0
+    var checksum = 0
+    while i < 400:
+        let scratch = [i, i + 1]
+        checksum += scratch[1]
+        i += 1
+    i = 0
+    while i < 4:
+        channelSend(resume, 1)
+        i += 1
+    i = 0
+    while i < 4:
+        checksum += join(jobs[i])
+        let last = 100 * (i + 1) + 79
+        if boxes[i].label != "child-" + intToString(last) || boxes[i].values[80] != last || boxes[i].lookup[last] != last + 1:
+            throw "published child lost"
+        if shared[i] != last || sharedLookup[100 * (i + 1)] != last:
+            throw "shared old buffer lost a young store"
+        i += 1
+    channelClose(ready)
+    channelClose(resume)
+    channelDestroy(ready)
+    channelDestroy(resume)
+    if checksum != 172840:
+        throw "checksum mismatch: " + intToString(checksum)
+    println("Generational GC tasks: PASS checksum=" + intToString(checksum))

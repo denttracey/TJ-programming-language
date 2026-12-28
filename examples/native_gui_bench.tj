@@ -1,0 +1,30 @@
+import "lib/gui"
+
+fn main():
+    let n=parseInt(arg(0))
+    if n<1 || n>100000:
+        throw "invalid benchmark count"
+    let window=gui::openWindow("TJ native GUI benchmark",320,180)
+    try:
+        let layout=gui::column(12,12,280,8)
+        let label=gui::label(layout,"ready")
+        let progress=gui::progress(layout,0)
+        gui::pollNow()
+        println("READY")
+        let start=monotonicMillis()
+        var i=0
+        var checksum=0
+        while i<n:
+            let value="update "+toString(i)
+            let number=i%101
+            if !gui::set(label,value) || gui::get(label)!=value:
+                throw "GUI benchmark text mismatch"
+            gui::setProgress(progress,number)
+            if gui::getProgress(progress)!=number:
+                throw "GUI benchmark progress mismatch"
+            gui::pollNow()
+            checksum+=number
+            i+=1
+        println("BENCH",n,checksum,monotonicMillis()-start)
+    finally:
+        gui::close()

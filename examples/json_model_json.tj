@@ -1,0 +1,58 @@
+# Generated typed serializers; regenerate when the schema changes.
+import "examples/json_model"
+import "lib/json"
+namespace jsonderived
+
+fn encodePerson(value: model::Person) -> json::Document:
+    return jsonderived::encodeValue0(value,0)
+
+private fn encodeValue0(value: model::Person, depth: int) -> json::Document:
+    if depth>=64:
+        throw "derived JSON depth limit"
+    let members: []json::Member = []json::Member{}
+    push(members,json::Member{key:"name",value:json::fromString(value.name)})
+    push(members,json::Member{key:"active",value:json::fromBool(value.active)})
+    push(members,json::Member{key:"address",value:jsonderived::encodeValue1(value.address,depth+1)})
+    push(members,json::Member{key:"aliases",value:jsonderived::encodeValue2(value.aliases,depth+1)})
+    push(members,json::Member{key:"scores",value:jsonderived::encodeValue3(value.scores,depth+1)})
+    push(members,json::Member{key:"nickname",value:jsonderived::encodeValue4(value.nickname,depth+1)})
+    return json::object(members)
+
+private fn encodeValue1(value: model::Address, depth: int) -> json::Document:
+    if depth>=64:
+        throw "derived JSON depth limit"
+    let members: []json::Member = []json::Member{}
+    push(members,json::Member{key:"city",value:json::fromString(value.city)})
+    push(members,json::Member{key:"postal",value:json::fromInt(value.postal)})
+    return json::object(members)
+
+private fn encodeValue2(value: []string, depth: int) -> json::Document:
+    if depth>=64:
+        throw "derived JSON depth limit"
+    if len(value)>4096:
+        throw "derived JSON array limit"
+    let items: []json::Document = []json::Document{}
+    for item in value:
+        push(items,json::fromString(item))
+    return json::array(items)
+
+private fn encodeValue3(value: map[string]int, depth: int) -> json::Document:
+    if depth>=64:
+        throw "derived JSON depth limit"
+    if len(value)>4096:
+        throw "derived JSON map limit"
+    let members: []json::Member = []json::Member{}
+    for key in value:
+        push(members,json::Member{key:key,value:json::fromInt(value[key])})
+    return json::object(members)
+
+private fn encodeValue4(value: Option[string], depth: int) -> json::Document:
+    if depth>=64:
+        throw "derived JSON depth limit"
+    match value:
+        Option[string].Some(item):
+            return json::fromString(item)
+        None:
+            return json::nullValue()
+    return json::nullValue()
+

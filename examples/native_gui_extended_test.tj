@@ -1,0 +1,92 @@
+import "lib/gui"
+
+fn producer(box: gui::Mailbox) -> int:
+    if !gui::tryPost(box,"from worker"):
+        throw "mailbox producer"
+    return 1
+
+fn main():
+    let first=gui::openWindow("TJ first window",400,350)
+    try:
+        let layout=gui::column(12,12,360,8)
+        let field=gui::entry(layout,"hello")
+        let button=gui::button(layout,"Button")
+        if !gui::anchorWidth(field,12) || !gui::enable(button,false) || !gui::enable(button,true) || !gui::focus(field):
+            throw "widget controls"
+        let drawing=gui::canvas(layout,140)
+        if !gui::rectangle(drawing,4,4,60,30,16711680) || !gui::line(drawing,4,4,80,60,255) || !gui::drawText(drawing,6,80,"TJ",0):
+            throw "canvas drawing"
+        if !gui::imageRGB(drawing,5,90,2,1,bytes.fromhex("ff000000ff00")) || gui::imageRGB(drawing,0,0,3,1,bytes.fromhex("00")):
+            throw "image bounds"
+        if gui::measureText("TJ")<1 || !gui::setClipboard("TJ clipboard héllo") || gui::clipboard()!="TJ clipboard héllo":
+            throw "text/clipboard"
+        var w=0
+        var h=0
+        w,h=gui::windowSize(first)
+        if w<80 || h<80:
+            throw "window size"
+        if gui::scale(first)<1000 || gui::measureTextSize("TJ",14)<1 || !gui::shortcut(button,"q"):
+            throw "scale or shortcut"
+        let log=gui::logView(gui::column(12,250,360,4),"first\nsecond",64)
+        if gui::get(log)!="first\nsecond" || !gui::set(log,"updated"):
+            throw "log view"
+        let list=gui::list(gui::column(12,250,360,4),[]string{"one","two","three"},64)
+        if gui::selection(list)!=0 || !gui::select(list,2) || gui::selection(list)!=2 || gui::select(list,3):
+            throw "list selection"
+        if !gui::replaceItems(list,[]string{"new","rows"}) || gui::selection(list)!=0 || !gui::select(list,1) || gui::select(list,2):
+            throw "list replacement"
+        let editor=gui::textArea(gui::column(20,78,280,4),"first\nsecond",82)
+        if !gui::anchorWidth(editor,20) || !gui::anchorHeight(editor,40) || !gui::focus(editor):
+            throw "editable multiline layout"
+        if gui::get(editor)!="first\nsecond" || !gui::set(editor,"edited\né") || gui::get(editor)!="edited\né":
+            throw "editable multiline text"
+        if !gui::enable(editor,false) || !gui::enable(editor,true) || !gui::remove(editor):
+            throw "editable multiline lifecycle"
+        let table=gui::table(gui::column(12,250,360,4),[]string{"name","value"},[][]string{[]string{"one","1"},[]string{"two","2"}},80)
+        if gui::selectedRow(table)!=0 || !gui::selectRow(table,1) || gui::selectedRow(table)!=1 || gui::selectRow(table,2):
+            throw "table row selection"
+        let tabs=gui::tabs(12,210,360,[]string{"Log","List","Table"},[][]gui::Widget{[]gui::Widget{log},[]gui::Widget{list.widget},[]gui::Widget{table.widget}})
+        gui::selectTab(tabs,2)
+        if tabs.active!=2:
+            throw "tab selection"
+        gui::selectTab(tabs,1)
+        let box=gui::mailbox(1)
+        let task=spawn(producer,box)
+        if join(task)!=1 || gui::tryPost(box,"overflow"):
+            throw "mailbox backpressure"
+        match gui::tryReceive(box):
+            Option[string].Some(value):
+                if value!="from worker":
+                    throw "mailbox payload"
+            None:
+                throw "mailbox empty"
+        gui::closeMailbox(box)
+        if gui::tryPost(box,"closed"):
+            throw "mailbox accepted closed send"
+        gui::destroyMailbox(box)
+        # After parallel tasks have enabled the runtime gate, clipboard reads
+        # still need to park/resume the main mutator correctly.
+        if gui::clipboard()!="TJ clipboard héllo":
+            throw "parallel clipboard"
+        let second=gui::openWindow("TJ second window",240,180)
+        let cell=gui::gridCell(8,8,220,32,8,2,1)
+        let another=gui::entry(cell,"second")
+        if !gui::useWindow(first) || gui::get(field)!="hello" || gui::get(another)!="second":
+            throw "window isolation"
+        if !gui::closeWindow(second) || gui::set(another,"stale") || gui::useWindow(second):
+            throw "closed window handle"
+        if !gui::clear(drawing) || !gui::remove(drawing.widget) || gui::rectangle(drawing,1,1,1,1,0):
+            throw "canvas lifecycle"
+        if !gui::place(button,20,50,220,36) || !gui::remove(button) || gui::remove(button):
+            throw "widget lifecycle"
+        if !gui::closeWindow(first) || gui::set(field,"stale"):
+            throw "first window lifecycle"
+        var i=0
+        while i<20:
+            let w=gui::openWindow("reopen",100,100)
+            if !gui::closeWindow(w):
+                throw "window reuse"
+            i+=1
+    finally:
+        gui::close()
+    println("Native GUI extended: PASS")

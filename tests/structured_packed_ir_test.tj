@@ -1,0 +1,197 @@
+import "../selfhost/ir/model"
+
+# Managed results of a read conservatively inherit the receiver's alias
+# origin. Reading a child's length is safe; publishing it is not a proof
+# of noncapture for the receiver.
+fn checkDerivedBorrow(escape:bool)->bool:
+    var result="i64"
+    if escape:
+        result="string"
+    let f=sirNew("derived",["array.string","i64"],result,sirEmptyRegistry())
+    sirEmit(f,0,"void","root","",[0])
+    let index=sirEmit(f,0,"box.i64","box","",[1])
+    sirEmit(f,0,"void","root","",[index])
+    var value=sirEmit(f,0,"string","array.read","",[0,index])
+    sirEmit(f,0,"void","root","",[value])
+    if !escape:
+        value=sirEmit(f,0,"box.i64","runtime.call","len",[value])
+        sirEmit(f,0,"void","root","",[value])
+        value=sirEmit(f,0,"i64","unbox","",[value])
+    f.blocks[0].end=SIRTerminator{kind:"ret",value:value,targets:[]int{}}
+    return sirVerify(f).ok && sirBorrowFacts(f)[0].safe!=escape
+
+# Exercise independent slabs and phi predecessor descriptors after a cross-
+# arena copy. The copied instruction must not depend on the arena's lifetime.
+fn checkPhiSpans()->bool:
+    let f=sirNew("phi",["i1","i64"],"i64",sirEmptyRegistry())
+    let left=sirAddBlock(f)
+    let right=sirAddBlock(f)
+    let join=sirAddBlock(f)
+    f.blocks[0].end=SIRTerminator{kind:"cond",value:0,targets:[left,right]}
+    f.blocks[left].end=SIRTerminator{kind:"br",value:-1,targets:[join]}
+    f.blocks[right].end=SIRTerminator{kind:"br",value:-1,targets:[join]}
+    let id=sirEmitPhi(f,join,"i64",[1,1],[left,right])
+    f.blocks[join].end=SIRTerminator{kind:"ret",value:id,targets:[]int{}}
+    if !sirVerify(f).ok:
+        return false
+    let original=compilerPackedGet(f.blocks[join].instructions,0)
+    let other=sirNewTypeArena()
+    let remote=sirMakeInstructionIn(other,id,"i64",sirOpPhi(),sirPackVectorIn(other,[1,1]),"",sirInstPredSpan(f.typeArena,original))
+    let copied=sirMakeInstructionIn(f.typeArena,id,"i64",sirOpPhi(),sirInstArgSpan(other,remote),"",sirInstPredSpan(other,remote))
+    sirResetTypeArena(other)
+    compilerPackedSet(f.blocks[join].instructions,0,copied)
+    if !sirVerify(f).ok || sirInstPredGet(f.typeArena,copied,1)!=right || sirInstPredGet(f.typeArena,copied,2)!=4294967295:
+        return false
+    sirSetInstPred(f.typeArena,copied,sirPackVector([left,left]))
+    if sirVerify(f).ok || sirInstPredGet(f.typeArena,original,1)!=right:
+        return false
+    sirSetInstPred(f.typeArena,copied,sirInstPredSpan(f.typeArena,original))
+    if !sirVerify(f).ok:
+        return false
+    sirInstSetPredCount(f.typeArena,copied,4294967295)
+    return !sirVerify(f).ok
+
+fn checkBulkArena()->bool:
+    let records=bytearray()
+    let words=bytearray()
+    var i=0
+    while i<17:
+        compilerPackedPush(words,i)
+        i+=1
+    if compilerPackedAppendRow(records,-1,2,-2147483648,1,2,4,3)!=0:
+        return false
+    if compilerPackedAppendRow(records,2147483647,4294967295,-2,0,0,0,0)!=1:
+        return false
+    if compilerPackedRowField(records,0,0)!=-1 || compilerPackedRowField(records,0,2)!=-2147483648 || compilerPackedRowField(records,1,1)!=4294967295:
+        return false
+    if compilerPackedOperand(records,words,0,1,3)!=2 || compilerPackedOperand(records,words,0,2,5)!=6 || compilerPackedOperand(records,words,0,2,3)!=4294967295:
+        return false
+    if compilerPackedCopy(words,words,0,17)!=17:
+        return false
+    i=0
+    while i<17:
+        if compilerPackedGet(words,i+17)!=i:
+            return false
+        i+=1
+    let frozen=compilerPackedSeal(words)
+    if compilerPackedCopy(words,frozen,3,5)!=34 || compilerPackedCopy(words,frozen,0,0)!=0 || compilerPackedCopy(words,frozen,35,1)!=4294967295:
+        return false
+    if compilerPackedLen(words)!=39:
+        return false
+    let scalar:[]int=[7,4294967295,10]
+    if compilerPackedCopy(words,scalar,1,2)!=39 || compilerPackedGet(words,39)!=4294967295 || compilerPackedGet(words,40)!=10:
+        return false
+    let malformed:[]int=[11,-1,12]
+    if compilerPackedCopy(words,malformed,0,3)!=4294967295 || compilerPackedLen(words)!=41:
+        return false
+    if compilerPackedCopy(words,[11,4294967296],0,2)!=4294967295 || compilerPackedCopy(words,scalar,2,2)!=4294967295:
+        return false
+    return compilerPackedLen(words)==41
+
+fn checkReservedOperands()->bool:
+    let registry=sirEmptyRegistry()
+    let f=sirNew("reserve",["i64"],"i64",registry)
+    let outer=sirReserveOperands(f,2)
+    let inner=sirReserveOperands(f,2)
+    sirWriteOperand(f,inner,0,0)
+    sirWriteOperand(f,inner,1,0)
+    let a=sirEmitRange(f,0,"i64",sirOpAdd(),"",inner,2)
+    sirWriteOperand(f,outer,0,a)
+    let b=sirEmitRange(f,0,"i64",sirOpAdd(),"",outer,2)
+    f.blocks[0].end=SIRTerminator{kind:"ret",value:b,targets:[]int{}}
+    if sirVerifyFast(f).ok:
+        return false
+    sirWriteOperand(f,outer,1,0)
+    if !sirVerifyFast(f).ok:
+        return false
+    let arena=f.typeArena
+    let id=sirTypeArenaID(arena,"array.string")
+    sirReuseWorkerArena(arena)
+    if sirVerifyFast(f).ok || sirInstRowCount(arena)!=0 || compilerPackedLen(arena.words)!=0 || sirTypeArenaID(arena,"array.string")!=id:
+        return false
+    let fresh=sirNewRegisteredIn(sirMakeSignature(registry,"next",["i64"],"i64"),registry,arena)
+    let v=sirEmit2(fresh,0,"i64",sirOpAdd(),"",0,0)
+    fresh.blocks[0].end=SIRTerminator{kind:"ret",value:v,targets:[]int{}}
+    return sirVerifyFast(fresh).ok && !sirVerifyFast(f).ok
+
+fn checkRetirement()->bool:
+    let words=bytearray(4096)
+    compilerPackedSet(words,0,123)
+    let frozen=compilerPackedSeal(words)
+    if !compilerPackedRetire(words,0) || compilerPackedLen(words)!=0 || compilerPackedGet(frozen,0)!=123:
+        return false
+    compilerPackedPush(words,456)
+    if compilerPackedGet(words,0)!=456:
+        return false
+    var rejected=false
+    try:
+        compilerPackedRetire(frozen,0)
+    catch err:
+        rejected=true
+    return rejected && compilerPackedGet(frozen,0)==123
+
+fn main():
+    if !checkRetirement():
+        throw "packed buffer retirement regression"
+    if !checkReservedOperands():
+        throw "nested packed reservation or worker reuse regression"
+    if !checkBulkArena():
+        throw "bulk arena ABI regression"
+    let registry = sirEmptyRegistry()
+    let f = sirNew("packed", ["i64"], "i64", registry)
+    var args: []int = [0, 0]
+    let result = sirEmit(f, 0, "i64", "add", "", args)
+    args[1] = 99
+    let ins = compilerPackedGet(f.blocks[0].instructions,0)
+    if sirInstTypeCode(f.typeArena,ins) != 1 || sirInstType(f.typeArena,ins) != "i64" || sirInstArgCount(f.typeArena,ins) != 2 || sirInstArgGet(f.typeArena,ins, 1) != 0:
+        throw "packed instruction did not preserve operand snapshot"
+    f.blocks[0].end = SIRTerminator{kind: "ret", value: result, targets: []int{}}
+    if !sirVerify(f).ok:
+        throw "packed instruction rejected"
+    let bad = sirNew("bad", ["i64"], "i64", registry)
+    let badID = sirEmit(bad, 0, "i64", "add", "", [0, -1])
+    bad.blocks[0].end = SIRTerminator{kind: "ret", value: badID, targets: []int{}}
+    if sirVerify(bad).ok:
+        throw "negative operand accepted"
+    let complexArena=sirNewTypeArena()
+    let complex = sirMakeInstructionIn(complexArena,0, "array.i64", 0, sirPackVector([]int{}), "", sirPackVector([]int{}))
+    if sirInstTypeCode(complexArena,complex) >= 0 || sirInstType(complexArena,complex) != "array.i64":
+        throw "complex numeric type identity lost"
+    let shared=sirNew("shared",[],"void",registry)
+    sirEmit(shared,0,"array.i64","array.new","",[]int{})
+    sirEmit(shared,0,"array.i64","array.new","",[]int{})
+    let first=compilerPackedGet(shared.blocks[0].instructions,0)
+    let second=compilerPackedGet(shared.blocks[0].instructions,1)
+    if sirInstTypeCode(shared.typeArena,first)!=sirInstTypeCode(shared.typeArena,second) || sirInstTypeCode(shared.typeArena,first)>=0 || len(shared.typeArena.names)!=4 || sirInstType(shared.typeArena,second)!="array.i64":
+        throw "mutable type arena not shared"
+    let slab=sirNew("slab",["i64"],"i64",registry)
+    let a=sirEmit(slab,0,"i64","add","",[0,0])
+    let b=sirEmit(slab,0,"i64","add","",[a,0])
+    let sa=sirInstArgSpan(slab.typeArena,compilerPackedGet(slab.blocks[0].instructions,0))
+    let sb=sirInstArgSpan(slab.typeArena,compilerPackedGet(slab.blocks[0].instructions,1))
+    if sa.start!=1 || sb.start!=3 || compilerPackedLen(slab.typeArena.words)!=5 || sirVectorGet(sa,0)!=0 || sirVectorGet(sb,0)!=a || sirVectorGet(sa,2)!=4294967295:
+        throw "shared operand slab corrupted a prior span"
+    slab.blocks[0].end=SIRTerminator{kind:"ret",value:b,targets:[]int{}}
+    if !sirVerify(slab).ok:
+        throw "shared slab rejected"
+    sirInstSetArgCount(slab.typeArena,compilerPackedGet(slab.blocks[0].instructions,0),5)
+    if sirVerify(slab).ok:
+        throw "invalid span accepted"
+    if compilerPackedLen(f.typeArena.records)!=7 || sirInstRowCount(f.typeArena)!=1:
+        throw "instruction row is not packed"
+    sirResetTypeArena(f.typeArena)
+    if sirVerify(f).ok || sirInstRowCount(f.typeArena)!=0:
+        throw "stale graph accepted after arena reset"
+    let fresh=sirNewRegisteredIn(sirMakeSignature(registry,"fresh",["i64"],"i64"),registry,f.typeArena)
+    let freshValue=sirEmit(fresh,0,"i64","add","",[0,0])
+    fresh.blocks[0].end=SIRTerminator{kind:"ret",value:freshValue,targets:[]int{}}
+    if !sirVerify(fresh).ok || sirVerify(f).ok:
+        throw "arena reuse did not isolate old generation"
+    compilerPackedSet(fresh.blocks[0].instructions,0,4294967295)
+    if sirVerify(fresh).ok:
+        throw "invalid row accepted"
+    if !checkDerivedBorrow(false) || !checkDerivedBorrow(true):
+        throw "managed child alias proof mismatch"
+    if !checkPhiSpans():
+        throw "phi span copy/validation mismatch"
+    println("Packed IR instruction and verifier: PASS")

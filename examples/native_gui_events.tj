@@ -1,0 +1,34 @@
+import "lib/gui"
+
+fn clicked(event: gui::Event):
+    println("CLICK",event.widget)
+
+fn main():
+    if !gui::open("TJ event qualification",320,180):
+        throw "native GUI unavailable"
+    try:
+        let layout=gui::column(12,12,280,8)
+        let button=gui::button(layout,"Click")
+        let callbacks=gui::dispatcher()
+        gui::onClick(callbacks,button,fnref[gui::Event,void](clicked))
+        println("READY",button.id)
+        let until=monotonicMillis()+60000
+        var running=true
+        var clicks=0
+        while running && monotonicMillis()<until:
+            let event=gui::poll()
+            match event.kind:
+                gui::EventKind.Idle:
+                    taskYield()
+                Click:
+                    if gui::dispatch(callbacks,event):
+                        clicks+=1
+                Closed:
+                    running=false
+                Failed:
+                    throw "native GUI event failure"
+        if running || clicks!=2:
+            throw "GUI event count or close failure"
+        println("Native GUI events: PASS")
+    finally:
+        gui::close()

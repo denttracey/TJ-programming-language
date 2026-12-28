@@ -1,0 +1,1530 @@
+# AST to typed structured scalar IR. No LLVM is emitted on unsupported input.
+struct SIRCursor:
+    block: int
+
+# Statement lowering returns a block ID, -1 for a terminated path,
+# or -2 for unsupported/invalid lowering. No managed result record.
+
+# Lowering-only result handle. The low word encodes SSA ID + 1, the high
+# word encodes the type. Zero is unsupported. Values never outlive their
+# function arena, and primitive codes never need a type-table lookup.
+fn sirExprResult(f:SIRFunction,id:int,typ:string)->int:
+    var code=sirTypeCode(typ)
+    if code<0:
+        if typ=="unit":
+            code=13
+        elif typ=="any":
+            code=14
+        elif typ=="bytes":
+            code=15
+        elif typ=="bytearray":
+            code=16
+        else:
+            code=17+sirTypeArenaID(f.typeArena,typ)
+    if id< -1 || id>=4294967295 || code<0 || code>=2147483648:
+        throw "invalid lowering expression result"
+    return code*4294967296+id+1
+
+fn sirExprID(result:int)->int:
+    return result%4294967296-1
+
+fn sirExprType(f:SIRFunction,result:int)->string:
+    let code=result/4294967296
+    if code==0:
+        return ""
+    if code==1:
+        return "i64"
+    if code==2:
+        return "i1"
+    if code==3:
+        return "double"
+    if code==4:
+        return "void"
+    if code==5:
+        return "string"
+    if code==6:
+        return "box.i64"
+    if code==7:
+        return "box.i1"
+    if code==8:
+        return "box.double"
+    if code==9:
+        return "box.null"
+    if code==10:
+        return "stack.i64"
+    if code==11:
+        return "stack.i1"
+    if code==12:
+        return "stack.double"
+    if code==13:
+        return "unit"
+    if code==14:
+        return "any"
+    if code==15:
+        return "bytes"
+    if code==16:
+        return "bytearray"
+    if code>17 && code-17<len(f.typeArena.names):
+        return f.typeArena.names[code-17]
+    return ""
+
+struct SIRCandidate:
+    ok: bool
+    function: SIRFunction
+
+# The scalar columns are statically typed, so strict lowering uses native
+# contiguous array storage. Scope copies own their columns, not SSA values.
+struct SIRBindings:
+    names: []string
+    types: []string
+    words: []int
+
+fn sirNewBindings()->SIRBindings:
+    return SIRBindings{names:[]string{},types:[]string{},words:[]int{}}
+
+fn sirAddBinding(bindings:SIRBindings,name:string,symbol:int,id:int,slot:bool,typ:string):
+    push(bindings.names,name)
+    push(bindings.types,typ)
+    push(bindings.words,symbol)
+    push(bindings.words,id)
+    var flag=0
+    if slot:
+        flag=1
+    push(bindings.words,flag)
+
+fn sirBindingSlot(bindings:SIRBindings,index:int)->bool:
+    return bindings.words[index*3+2]!=0
+
+fn sirBindingID(bindings:SIRBindings,index:int)->int:
+    return bindings.words[index*3+1]
+
+
+fn sirUnsupported() -> int:
+    return 0
+
+fn sirSourceTypeID(ast: ASTStore, id: int, registry: SIRRegistry) -> string:
+    if id>=0 && id<len(registry.sourceTypes):
+        return registry.sourceTypes[id]
+    if id<=1:
+        return ""
+    if id==2 || id==3:
+        return "i64"
+    if id==4 || id==5:
+        return "double"
+    if id==6:
+        return "i1"
+    if id==7:
+        return "string"
+    if id>=8 && id<=11 && registry.extended:
+        return sirRuntimeType(astTypeName(ast,id))
+    let kind=astTypeKind(ast,id)
+    if kind==2:
+        let key = sirSourceTypeID(ast,astTypeKey(ast,id),registry)
+        let elem = sirSourceTypeID(ast,astTypeElement(ast,id),registry)
+        if sirKeyType(key) && sirValueType(elem):
+            return "map." + key + "." + elem
+        return ""
+    if kind==1:
+        let elem = sirSourceTypeID(ast,astTypeElement(ast,id),registry)
+        if sirValueType(elem):
+            return "array." + elem
+        return ""
+    # Nominal object ABI names remain a serialization bridge.
+    let typ=astTypeName(ast,id)
+    if len(typ)>4096:
+        return ""
+    if sirCount(registry.objectByType,"object."+typ)>0:
+        return "object."+typ
+    return ""
+
+# Every source ID has a stable backend spelling. The construction index is
+# private to the coordinator; after registration the cache is read-only.
+# Source collection components are already structurally interned.
+fn sirCacheSourceTypes(ast:ASTStore,registry:SIRRegistry):
+    let names:[]string=[""]
+    registry.sourceTypes=names
+    var id=1
+    while id<=len(ast.typeNames):
+        push(names,sirSourceTypeID(ast,id,registry))
+        id+=1
+    registry.sourceTypes=names
+
+fn sirReserveObject(registry: SIRRegistry, name: string, constructible: bool):
+    if !sirValidSymbol(name):
+        return
+    let typ = "object." + name
+    push(registry.objects, SIRObjectSchema{typ: typ, fields: []SIRField{}, constructible: constructible, classConstructible: false, initializer: sirEmptyMethod(), methods: []SIRMethodSignature{}, upcasts: []string{}, parent:"", staticMethods:[]SIRMethodSignature{}})
+    registry.objectByType[typ] = len(registry.objects)
+
+fn sirRegisterObject(ast: ASTStore, registry: SIRRegistry, name: string, fields: []Param, constructible: bool):
+    let typ = "object." + name
+    let oi = sirObjectIndex(registry, typ)
+    if oi < 0:
+        return
+    if len(fields)>256 || (!registry.extended && len(fields)>64):
+        registry.objectByType[typ] = 0
+        return
+    var lowered: []SIRField = []SIRField{}
+    var i = 0
+    while i < len(fields):
+        let field = fields[i]
+        let fieldType = sirSourceTypeID(ast,field.type,registry)
+        if !sirValidSymbol(field.name):
+            registry.objectByType[typ] = 0
+            return
+        push(lowered, SIRField{name: field.name, type: fieldType})
+        i += 1
+    i = 0
+    while i < len(lowered):
+        var j = i + 1
+        while j < len(lowered):
+            if lowered[j].name == lowered[i].name:
+                registry.objectByType[typ] = 0
+                return
+            if lowered[j].name < lowered[i].name:
+                let swap = lowered[i]
+                lowered[i] = lowered[j]
+                lowered[j] = swap
+            j += 1
+        i += 1
+    registry.objects[oi].fields = lowered
+
+fn sirSignatures(ast: ASTStore, functions: []FnInfo, registry: SIRRegistry) -> SIRRegistry:
+    var i = 0
+    while i < len(functions):
+        let fnInfo = functions[i]
+        let result=sirSourceTypeID(ast,fnInfo.ret,registry)
+        if (fnInfo.name != "main" || (registry.extended && fnInfo.ret==11)) && sirValueType(result) && sirValidSymbol(fnInfo.name):
+            var params: []string = []string{}
+            var valid = true
+            var j = 0
+            while j < len(fnInfo.params):
+                let param=sirSourceTypeID(ast,fnInfo.params[j].type,registry)
+                if !sirValueType(param):
+                    valid = false
+                    break
+                push(params,param)
+                j += 1
+            if valid:
+                sirRegistryAppend(registry,sirMakeSignature(registry,fnInfo.name,params,result))
+        i += 1
+    return registry
+
+fn sirFindBinding(bindings: SIRBindings, name: string) -> int:
+    var i = len(bindings.names) - 1
+    while i >= 0:
+        if bindings.names[i] == name:
+            return i
+        i -= 1
+    return -1
+
+fn sirFindNodeBinding(ast: ASTStore,bindings: SIRBindings,n: int) -> int:
+    let symbol=astSymbolID(ast,n)
+    if symbol>0:
+        var i=len(bindings.names)-1
+        while i>=0:
+            if bindings.words[i*3]==symbol:
+                return i
+            i-=1
+        return -1
+    return sirFindBinding(bindings,ast.texts[n])
+
+fn sirCopyBindings(bindings: SIRBindings) -> SIRBindings:
+    let copy=sirNewBindings()
+    compilerArrayExtend(copy.names,bindings.names)
+    compilerArrayExtend(copy.types,bindings.types)
+    compilerArrayExtend(copy.words,bindings.words)
+    return copy
+
+# A nested statement scope only appends bindings. Roll back the three
+# private columns on every ordinary return (including a rejected lowering).
+# The old copy path is retained for differential qualification.
+fn sirScopedStatements(ast:ASTStore,f:SIRFunction,bindings:SIRBindings,body:int,first:int,end:int,block:int,depth:int,loopExit:int,loopNext:int)->int:
+    if !f.signatures.scopeReuse:
+        return sirStatements(ast,f,sirCopyBindings(bindings),body,first,end,block,depth,loopExit,loopNext)
+    let mark=len(bindings.names)
+    let result=sirStatements(ast,f,bindings,body,first,end,block,depth,loopExit,loopNext)
+    if len(bindings.names)!=mark:
+        compilerArrayTruncate(bindings.names,mark)
+        compilerArrayTruncate(bindings.types,mark)
+        compilerArrayTruncate(bindings.words,mark*3)
+    return result
+
+fn sirStorage(f: SIRFunction, block: int, value: int) -> int:
+    if sirScalarType(sirExprType(f,value)):
+        let boxed = sirEmit1(f, block, "box." + sirExprType(f,value), sirOpBox(), "", sirExprID(value))
+        sirEmit1(f, block, "void", sirOpRoot(), "", boxed)
+        return boxed
+    return sirExprID(value)
+
+fn sirRead(f: SIRFunction, block: int, typ: string, op: int, literal: string, args: []int) -> int:
+    let id = sirEmitCode(f, block, typ, op, literal, args)
+    if sirManagedType(typ):
+        sirEmit1(f, block, "void", sirOpRoot(), "", id)
+    return id
+
+fn sirReadRange(f:SIRFunction,block:int,typ:string,op:int,literal:string,start:int,count:int)->int:
+    let id=sirEmitRange(f,block,typ,op,literal,start,count)
+    if sirManagedType(typ):
+        sirEmit1(f,block,"void",sirOpRoot(),"",id)
+    return id
+
+fn sirRead0(f:SIRFunction,block:int,typ:string,op:int,literal:string)->int:
+    let id=sirEmit0(f,block,typ,op,literal)
+    if sirManagedType(typ):
+        sirEmit1(f,block,"void",sirOpRoot(),"",id)
+    return id
+
+fn sirRead1(f:SIRFunction,block:int,typ:string,op:int,literal:string,a:int)->int:
+    let id=sirEmit1(f,block,typ,op,literal,a)
+    if sirManagedType(typ):
+        sirEmit1(f,block,"void",sirOpRoot(),"",id)
+    return id
+
+fn sirRead2(f:SIRFunction,block:int,typ:string,op:int,literal:string,a:int,b:int)->int:
+    let id=sirEmit2(f,block,typ,op,literal,a,b)
+    if sirManagedType(typ):
+        sirEmit1(f,block,"void",sirOpRoot(),"",id)
+    return id
+
+# Checked contextual values preserve exactly-once evaluation and carry an
+# explicit numeric cast or an empty typed aggregate through verification.
+fn sirExprAs(ast: ASTStore,f: SIRFunction,bindings: SIRBindings,e: int,cursor: SIRCursor,depth: int,want: string) -> int:
+    if depth>64:
+        return sirUnsupported()
+    if sirValueType(want):
+        let kind=compilerPackedGet(ast.kinds,e)
+        if f.signatures.extended:
+            let edges=compilerPackedGet(ast.children,e)
+            let count=astEdgeLen(ast,edges)
+            let elem=sirArrayElem(want)
+            if kind==kindArray() && elem!="" && count<=256 && (ast.texts[e]=="" || sirSourceTypeID(ast,compilerPackedGet(ast.typeRefs,e),f.signatures)==want):
+                let start=sirReserveOperands(f,count)
+                var i=0
+                while i<count:
+                    let v=sirExprAs(ast,f,bindings,astEdgeGet(ast,edges,i),cursor,depth+1,elem)
+                    if sirExprType(f,v)!=elem:
+                        return sirUnsupported()
+                    if f.signatures.rawArrays && sirScalarType(elem):
+                        sirWriteOperand(f,start,i,sirExprID(v))
+                    else:
+                        sirWriteOperand(f,start,i,sirStorage(f,cursor.block,v))
+                    i+=1
+                var literal=""
+                if f.signatures.rawArrays && sirScalarType(elem):
+                    literal="raw"
+                return sirExprResult(f,sirReadRange(f,cursor.block,want,sirOpArrayNew(),literal,start,count),want)
+            let et=sirMapElem(want)
+            if kind==kindMap() && et!="" && count<=128:
+                let kt=sirMapKey(want)
+                let start=sirReserveOperands(f,count*2)
+                var i=0
+                while i<count:
+                    let pair=compilerPackedGet(ast.children,astEdgeGet(ast,edges,i))
+                    let k=sirExprAs(ast,f,bindings,astEdgeGet(ast,pair,0),cursor,depth+1,kt)
+                    if sirExprType(f,k)!=kt:
+                        return sirUnsupported()
+                    sirWriteOperand(f,start,i*2,sirStorage(f,cursor.block,k))
+                    let v=sirExprAs(ast,f,bindings,astEdgeGet(ast,pair,1),cursor,depth+1,et)
+                    if sirExprType(f,v)!=et:
+                        return sirUnsupported()
+                    sirWriteOperand(f,start,i*2+1,sirStorage(f,cursor.block,v))
+                    i+=1
+                return sirExprResult(f,sirReadRange(f,cursor.block,want,sirOpMapNew(),"",start,count*2),want)
+        if kind==kindArray() && sirArrayElem(want)!="" && astEdgeLen(ast,compilerPackedGet(ast.children,e))==0 && (ast.texts[e]=="" || sirSourceTypeID(ast,compilerPackedGet(ast.typeRefs,e),f.signatures)==want):
+            var literal=""
+            if f.signatures.rawArrays && sirScalarType(sirArrayElem(want)):
+                literal="raw"
+            return sirExprResult(f,sirRead0(f,cursor.block,want,sirOpArrayNew(),literal),want)
+        if kind==kindMap() && sirMapElem(want)!="" && astEdgeLen(ast,compilerPackedGet(ast.children,e))==0:
+            return sirExprResult(f,sirRead0(f,cursor.block,want,sirOpMapNew(),""),want)
+    let value=sirExpr(ast,f,bindings,e,cursor,depth)
+    if sirExprType(f,value)=="i64" && want=="double":
+        return sirExprResult(f,sirEmit1(f,cursor.block,"double", sirOpSitofp(),"", sirExprID(value)),"double")
+    if f.signatures.extended && sirCanUpcast(f.signatures,sirExprType(f,value),want):
+        return sirExprResult(f,sirRead1(f,cursor.block,want,sirOpWiden(),"",sirExprID(value)),want)
+    if sirExprType(f,value)!="" && want=="any" && sirExprType(f,value)!="any":
+        let stored=sirStorage(f,cursor.block,value)
+        return sirExprResult(f,sirRead1(f,cursor.block,"any",sirOpWiden(),"",stored),"any")
+    if sirExprType(f,value)=="any" && sirScalarType(want):
+        return sirExprResult(f,sirEmit1(f,cursor.block,want, sirOpUnbox(),"", sirExprID(value)),want)
+    return value
+
+# Lower a checked call to a boxed runtime ABI instruction. The receiver, if
+# supplied, has already been evaluated, and all remaining operands are lowered
+# exactly once. Scalar extraction is represented as its own instruction.
+fn sirRuntimeCall(ast:ASTStore,f:SIRFunction,bindings:SIRBindings,edges:int,edgeCount:int,cursor:SIRCursor,depth:int,name:string,receiver:int,spec:[]string)->int:
+    if len(spec)<2:
+        return sirUnsupported()
+    var result=sirRuntimeType(spec[1])
+    if !sirValueType(result):
+        return sirUnsupported()
+    let raw=sirRawPackedSpec(name)
+    if len(raw)==2 && ((name!="compilerFormatSpan" && name!="compilerIRFormat") || getEnv("TJ_COMPILER_RAW_FORMAT_SPAN")!="0") && ((name!="compilerPackedPush" && name!="compilerPackedSet") || getEnv("TJ_COMPILER_RAW_WRITES")!="0"):
+        let start=sirReserveOperands(f,edgeCount-1)
+        let types:[]string=[]string{}
+        var i=1
+        while i<edgeCount:
+            var want=""
+            if name=="compilerFormatSpan" || name=="compilerIRFormat":
+                want=sirRuntimeType(spec[i+1])
+            elif i>1 && spec[i+1]!="any":
+                want="i64"
+            let v=sirExprAs(ast,f,bindings,astEdgeGet(ast,edges,i),cursor,depth+1,want)
+            sirWriteOperand(f,start,i-1,sirExprID(v))
+            push(types,sirExprType(f,v))
+            i+=1
+        if !sirVerifyRawPackedSpec(name,raw[1],types,spec):
+            return sirUnsupported()
+        let id=sirReadRange(f,cursor.block,raw[1],sirOpPackedRaw(),name,start,edgeCount-1)
+        if raw[1]=="box.i1":
+            return sirExprResult(f,sirEmit1(f,cursor.block,"i1", sirOpUnbox(),"", id),"i1")
+        return sirExprResult(f,id,raw[1])
+    if name=="push" && f.signatures.rawArrays && edgeCount==3 && sirExprType(f,receiver)=="":
+        let a=sirExprAs(ast,f,bindings,astEdgeGet(ast,edges,1),cursor,depth+1,"")
+        let elem=sirArrayElem(sirExprType(f,a))
+        let v=sirExprAs(ast,f,bindings,astEdgeGet(ast,edges,2),cursor,depth+1,elem)
+        if elem=="" || sirExprType(f,v)!=elem:
+            return sirUnsupported()
+        if sirScalarType(elem):
+            return sirExprResult(f,sirRead2(f,cursor.block,"unit",sirOpPackedRaw(),"arrayPushRaw_"+sirAccessor(elem),sirExprID(a),sirExprID(v)),"unit")
+        return sirExprResult(f,sirRead2(f,cursor.block,"unit",sirOpRuntimeCall(),"push",sirExprID(a),sirStorage(f,cursor.block,v)),"unit")
+    var count=edgeCount-1
+    if sirExprType(f,receiver)!="":
+        count+=1
+    if name=="bytearray" && edgeCount==1:
+        count+=1
+    let start=sirReserveOperands(f,count)
+    let types:[]string=[]string{}
+    if sirExprType(f,receiver)!="":
+        sirWriteOperand(f,start,len(types),sirStorage(f,cursor.block,receiver))
+        push(types,sirStorageType(sirExprType(f,receiver)))
+    if name=="bytearray" && edgeCount==1:
+        let zero=sirExprResult(f,sirEmit0(f,cursor.block,"i64",sirOpConst(),"0"),"i64")
+        sirWriteOperand(f,start,len(types),sirStorage(f,cursor.block,zero))
+        push(types,"box.i64")
+    else:
+        if !sirRuntimeVariadic(name) && edgeCount-1+len(types)!=len(spec)-2:
+            return sirUnsupported()
+        var i=1
+        while i<edgeCount:
+            let want=sirRuntimeOperandType(name,types,len(types),spec)
+            let value=sirExprAs(ast,f,bindings,astEdgeGet(ast,edges,i),cursor,depth+1,want)
+            if !sirValueType(sirExprType(f,value)):
+                return sirUnsupported()
+            sirWriteOperand(f,start,len(types),sirStorage(f,cursor.block,value))
+            push(types,sirStorageType(sirExprType(f,value)))
+            i+=1
+    result=sirRuntimeResultSpec(name,types,spec)
+    let boxed=sirStorageType(result)
+    if !sirVerifyRuntimeCallSpec(name,boxed,types,spec):
+        return sirUnsupported()
+    var id=sirReadRange(f,cursor.block,boxed,sirOpRuntimeCall(),name,start,count)
+    if sirScalarType(result):
+        id=sirEmit1(f,cursor.block,result, sirOpUnbox(),"", id)
+    return sirExprResult(f,id,result)
+
+fn sirExtendedExprAs(ast:ASTStore,f:SIRFunction,bindings:SIRBindings,e:int,cursor:SIRCursor,depth:int,want:string)->int:
+    if !f.signatures.extended:
+        return sirExpr(ast,f,bindings,e,cursor,depth)
+    return sirExprAs(ast,f,bindings,e,cursor,depth,want)
+
+fn sirExpr(ast: ASTStore, f: SIRFunction, bindings: SIRBindings, e: int, cursor: SIRCursor, depth: int) -> int:
+    if depth > 64:
+        return sirUnsupported()
+    let expressionKind=compilerPackedGet(ast.kinds,e)
+    if expressionKind == kindNumber() && sirValidInt(ast.texts[e]):
+        let id = sirEmit0(f,cursor.block,"i64",sirOpConst(),ast.texts[e])
+        return sirExprResult(f,id,"i64")
+    if expressionKind == kindNumber():
+        let literal = sirFloatText(ast.texts[e])
+        if sirValidFloat(literal) && (ast.texts[e].find(".") >= 0 || ast.texts[e].find("e") >= 0 || ast.texts[e].find("E") >= 0):
+            let id = sirEmit0(f,cursor.block,"double",sirOpConst(),literal)
+            return sirExprResult(f,id,"double")
+        return sirUnsupported()
+    if expressionKind == kindString():
+        let literal = irUnquote(ast.texts[e])
+        if compilerStringByteLen(literal) > 65536 || (!f.signatures.extended && (len(literal)>4096 || literal.find("\0")>=0)):
+            return sirUnsupported()
+        let id = sirRead0(f,cursor.block,"string",sirOpStringNew(),literal)
+        return sirExprResult(f,id,"string")
+    if expressionKind == kindBool():
+        var literal = "0"
+        if astValue(ast, e) == true:
+            literal = "1"
+        let id = sirEmit0(f,cursor.block,"i1",sirOpConst(),literal)
+        return sirExprResult(f,id,"i1")
+    if expressionKind == kindName():
+        let at = sirFindNodeBinding(ast,bindings,e)
+        if at >= 0:
+            let bindingType=bindings.types[at]
+            let bindingID=sirBindingID(bindings,at)
+            if sirBindingSlot(bindings,at):
+                if sirManagedType(bindingType):
+                    return sirExprResult(f,sirRead1(f,cursor.block,bindingType,sirOpRootLoad(),"",bindingID),bindingType)
+                let id = sirEmit1(f, cursor.block, bindingType, sirOpLoad(), "", bindingID)
+                return sirExprResult(f,id,bindingType)
+            return sirExprResult(f,bindingID,bindingType)
+        return sirUnsupported()
+    let edges:int=compilerPackedGet(ast.children,e)
+    let edgeCount:int=astEdgeLen(ast,edges)
+    if expressionKind == kindUnary() && edgeCount == 1:
+        let value = sirExpr(ast, f, bindings, astEdgeGet(ast,edges, 0), cursor, depth + 1)
+        if ast.texts[e]=="__tj_numeric_map_key_float" && sirExprType(f,value)=="i64":
+            return sirExprResult(f,sirEmit1(f,cursor.block,"double", sirOpSitofp(),"", sirExprID(value)),"double")
+        if ast.texts[e] == "!" && sirExprType(f,value) == "i1":
+            let id = sirEmit1(f, cursor.block, "i1", sirOpNot(), "", sirExprID(value))
+            return sirExprResult(f,id,"i1")
+        if sirExprType(f,value) != "i64" && sirExprType(f,value) != "double":
+            return sirUnsupported()
+        if ast.texts[e] == "+":
+            return value
+        if ast.texts[e] == "-":
+            let id = sirEmit1(f, cursor.block, sirExprType(f,value), sirOpNeg(), "", sirExprID(value))
+            return sirExprResult(f,id,sirExprType(f,value))
+        return sirUnsupported()
+    if expressionKind == kindBinary() && edgeCount == 2:
+        if ast.texts[e] == "&&" || ast.texts[e] == "||":
+            let left = sirExpr(ast, f, bindings, astEdgeGet(ast,edges, 0), cursor, depth + 1)
+            if sirExprType(f,left) != "i1":
+                return sirUnsupported()
+            let leftBlock: int = cursor.block
+            let rhs = sirAddBlock(f)
+            let join = sirAddBlock(f)
+            if ast.texts[e] == "&&":
+                sirCond(f, leftBlock, sirExprID(left), rhs, join)
+            else:
+                sirCond(f, leftBlock, sirExprID(left), join, rhs)
+            cursor.block = rhs
+            let right = sirExpr(ast, f, bindings, astEdgeGet(ast,edges, 1), cursor, depth + 1)
+            if sirExprType(f,right) != "i1":
+                return sirUnsupported()
+            let rightBlock: int = cursor.block
+            sirBranch(f, rightBlock, join)
+            cursor.block = join
+            let id = sirEmitPhi2(f, join, "i1", sirExprID(left), sirExprID(right), leftBlock, rightBlock)
+            return sirExprResult(f,id,"i1")
+        var op = 0
+        if ast.texts[e] == "+":
+            op = sirOpAdd()
+        else if ast.texts[e] == "-":
+            op = sirOpSub()
+        else if ast.texts[e] == "*":
+            op = sirOpMul()
+        else if ast.texts[e] == "/":
+            op = sirOpDiv()
+        else if ast.texts[e] == "%":
+            op = sirOpRem()
+        else if ast.texts[e] == "==":
+            op = sirOpEq()
+        else if ast.texts[e] == "!=":
+            op = sirOpNe()
+        else if ast.texts[e] == "<":
+            op = sirOpSlt()
+        else if ast.texts[e] == "<=":
+            op = sirOpSle()
+        else if ast.texts[e] == ">":
+            op = sirOpSgt()
+        else if ast.texts[e] == ">=":
+            op = sirOpSge()
+        if op == 0:
+            return sirUnsupported()
+        var left = sirExpr(ast, f, bindings, astEdgeGet(ast,edges, 0), cursor, depth + 1)
+        if f.signatures.extended && (op == sirOpEq() || op == sirOpNe()):
+            let right=sirExpr(ast,f,bindings,astEdgeGet(ast,edges,1),cursor,depth+1)
+            if !sirValueType(sirExprType(f,left)) || !sirValueType(sirExprType(f,right)):
+                return sirUnsupported()
+            if sirExprType(f,left)==sirExprType(f,right) && sirScalarType(sirExprType(f,left)):
+                return sirExprResult(f,sirEmit2(f,cursor.block,"i1",op,"", sirExprID(left),sirExprID(right)),"i1")
+            if sirExprType(f,left)=="string" && sirExprType(f,right)=="string":
+                let v=sirRead2(f,cursor.block,"box.i1",sirOpStringBinary(),ast.texts[e],sirExprID(left),sirExprID(right))
+                return sirExprResult(f,sirEmit1(f,cursor.block,"i1", sirOpUnbox(),"", v),"i1")
+            let l=sirStorage(f,cursor.block,left)
+            let r=sirStorage(f,cursor.block,right)
+            let id=sirRead2(f,cursor.block,"box.i1",sirOpDynamicEq(),ast.texts[e],l,r)
+            return sirExprResult(f,sirEmit1(f,cursor.block,"i1", sirOpUnbox(),"", id),"i1")
+        if sirExprType(f,left)=="string" && f.signatures.extended:
+            let right=sirExpr(ast,f,bindings,astEdgeGet(ast,edges,1),cursor,depth+1)
+            let typ=sirStringBinaryType(ast.texts[e])
+            if sirExprType(f,right)!="string" || typ=="":
+                return sirUnsupported()
+            let id=sirRead2(f,cursor.block,typ,sirOpStringBinary(),ast.texts[e],sirExprID(left),sirExprID(right))
+            if typ=="box.i1":
+                return sirExprResult(f,sirEmit1(f,cursor.block,"i1", sirOpUnbox(),"", id),"i1")
+            return sirExprResult(f,id,typ)
+        if !sirScalarType(sirExprType(f,left)):
+            return sirUnsupported()
+        var right = sirExpr(ast, f, bindings, astEdgeGet(ast,edges, 1), cursor, depth + 1)
+        if f.signatures.extended && op != sirOpRem():
+            if sirExprType(f,left)=="i64" && sirExprType(f,right)=="double":
+                left=sirExprResult(f,sirEmit1(f,cursor.block,"double", sirOpSitofp(),"", sirExprID(left)),"double")
+            elif sirExprType(f,left)=="double" && sirExprType(f,right)=="i64":
+                right=sirExprResult(f,sirEmit1(f,cursor.block,"double", sirOpSitofp(),"", sirExprID(right)),"double")
+        if sirExprType(f,right) != sirExprType(f,left):
+            return sirUnsupported()
+        var typ = sirExprType(f,left)
+        if sirCompareCode(op):
+            if typ == "i1" && op != sirOpEq() && op != sirOpNe():
+                return sirUnsupported()
+            typ = "i1"
+        else if typ == "i1" || (op == sirOpRem() && typ != "i64"):
+            return sirUnsupported()
+        let id = sirEmit2(f, cursor.block, typ, op, "", sirExprID(left), sirExprID(right))
+        return sirExprResult(f,id,typ)
+    if expressionKind == kindArray() && edgeCount <= 32:
+        let start=sirReserveOperands(f,edgeCount)
+        var elem = ""
+        if edgeCount==0:
+            elem=sirArrayElem(sirSourceTypeID(ast,compilerPackedGet(ast.typeRefs,e),f.signatures))
+            if !sirValueType(elem):
+                return sirUnsupported()
+        if f.signatures.extended && ast.texts[e]!="":
+            elem=sirArrayElem(sirSourceTypeID(ast,compilerPackedGet(ast.typeRefs,e),f.signatures))
+        var ai = 0
+        while ai < edgeCount:
+            let item = sirExtendedExprAs(ast, f, bindings, astEdgeGet(ast,edges, ai), cursor, depth + 1,elem)
+            if !sirValueType(sirExprType(f,item)) || (elem != "" && elem != sirExprType(f,item)):
+                return sirUnsupported()
+            elem = sirExprType(f,item)
+            if f.signatures.rawArrays && sirScalarType(elem):
+                sirWriteOperand(f,start,ai,sirExprID(item))
+            else:
+                sirWriteOperand(f,start,ai,sirStorage(f,cursor.block,item))
+            ai += 1
+        let typ = "array." + elem
+        var literal=""
+        if f.signatures.rawArrays && sirScalarType(elem):
+            literal="raw"
+        let id = sirEmitRange(f,cursor.block,typ,sirOpArrayNew(),literal,start,edgeCount)
+        sirEmit1(f, cursor.block, "void", sirOpRoot(), "", id)
+        return sirExprResult(f,id,typ)
+    if expressionKind == kindStructlit():
+        let typ = "object." + ast.texts[e]
+        let oi = sirObjectIndex(f.signatures, typ)
+        if oi < 0:
+            return sirUnsupported()
+        let schema = f.signatures.objects[oi]
+        if !schema.constructible || len(schema.fields) != edgeCount:
+            return sirUnsupported()
+        let start=sirReserveOperands(f,edgeCount)
+        var op=sirOpObjectNew()
+        if getEnv("TJ_COMPILER_SCALAR_CONSTRUCTOR_IR")=="1":
+            for field in schema.fields:
+                if sirScalarType(field.type):
+                    op=sirOpScalarObjectNew()
+                    break
+        var fi = 0
+        while fi < len(schema.fields):
+            let field = schema.fields[fi]
+            var at = -1
+            var ei = 0
+            while ei < edgeCount:
+                if ast.texts[astEdgeGet(ast,edges, ei)] == field.name:
+                    at = ei
+                ei += 1
+            if at < 0:
+                return sirUnsupported()
+            let value = sirExtendedExprAs(ast, f, bindings, astEdgeGet(ast,compilerPackedGet(ast.children,astEdgeGet(ast,edges, at)), 0), cursor, depth + 1,field.type)
+            if sirExprType(f,value) != field.type:
+                return sirUnsupported()
+            if op==sirOpScalarObjectNew() && sirScalarType(sirExprType(f,value)):
+                sirWriteOperand(f,start,fi,sirExprID(value))
+            else:
+                sirWriteOperand(f,start,fi,sirStorage(f,cursor.block,value))
+            fi += 1
+        let id = sirEmitRange(f,cursor.block,typ,op,"",start,edgeCount)
+        sirEmit1(f, cursor.block, "void", sirOpRoot(), "", id)
+        return sirExprResult(f,id,typ)
+    if expressionKind == kindField() && edgeCount == 1:
+        let obj = sirExpr(ast, f, bindings, astEdgeGet(ast,edges, 0), cursor, depth + 1)
+        let typ = sirFieldType(f.signatures, sirExprType(f,obj), ast.texts[e])
+        if !sirValueType(typ):
+            return sirUnsupported()
+        let id = sirRead1(f,cursor.block,typ,sirOpFieldRead(),ast.texts[e],sirExprID(obj))
+        return sirExprResult(f,id,typ)
+    if expressionKind == kindMap() && edgeCount > 0 && edgeCount <= 32:
+        let start=sirReserveOperands(f,edgeCount*2)
+        var elem = ""
+        var keyType = ""
+        var mi = 0
+        while mi < edgeCount:
+            let key = sirExpr(ast, f, bindings, astEdgeGet(ast,compilerPackedGet(ast.children,astEdgeGet(ast,edges, mi)), 0), cursor, depth + 1)
+            if !sirKeyType(sirExprType(f,key)) || (keyType != "" && keyType != sirExprType(f,key)):
+                return sirUnsupported()
+            keyType = sirExprType(f,key)
+            let kb = sirStorage(f, cursor.block, key)
+            let value = sirExpr(ast, f, bindings, astEdgeGet(ast,compilerPackedGet(ast.children,astEdgeGet(ast,edges, mi)), 1), cursor, depth + 1)
+            if !sirValueType(sirExprType(f,value)) || (elem != "" && elem != sirExprType(f,value)):
+                return sirUnsupported()
+            elem = sirExprType(f,value)
+            let vb = sirStorage(f, cursor.block, value)
+            sirWriteOperand(f,start,mi*2,kb)
+            sirWriteOperand(f,start,mi*2+1,vb)
+            mi += 1
+        let typ = "map." + keyType + "." + elem
+        let id = sirEmitRange(f,cursor.block,typ,sirOpMapNew(),"",start,edgeCount*2)
+        sirEmit1(f, cursor.block, "void", sirOpRoot(), "", id)
+        return sirExprResult(f,id,typ)
+    if expressionKind == kindIndex() && edgeCount == 2:
+        let array = sirExpr(ast, f, bindings, astEdgeGet(ast,edges, 0), cursor, depth + 1)
+        var elem = sirArrayElem(sirExprType(f,array))
+        if f.signatures.extended:
+            elem=sirSequenceElem(sirExprType(f,array))
+        var keyType = "i64"
+        var op = sirOpArrayRead()
+        if elem == "":
+            elem = sirMapElem(sirExprType(f,array))
+            keyType = sirMapKey(sirExprType(f,array))
+            op = sirOpMapRead()
+        if elem == "":
+            return sirUnsupported()
+        let index = sirExtendedExprAs(ast, f, bindings, astEdgeGet(ast,edges, 1), cursor, depth + 1,keyType)
+        if sirExprType(f,index) != keyType:
+            return sirUnsupported()
+        var literal=""
+        var boxed=sirExprID(index)
+        if f.signatures.rawArrays && op==sirOpArrayRead() && sirArrayElem(sirExprType(f,array))==elem && (sirScalarType(elem) || (f.signatures.rawRefIndex && sirManagedType(elem))):
+            literal="raw"
+        else:
+            boxed=sirStorage(f,cursor.block,index)
+        let id = sirRead2(f,cursor.block,elem,op,literal,sirExprID(array),boxed)
+        return sirExprResult(f,id,elem)
+    if expressionKind == kindCall() && edgeCount > 0 && compilerPackedGet(ast.kinds, astEdgeGet(ast,edges, 0)) == kindField():
+        let callee = astEdgeGet(ast,edges, 0)
+        let receiverNode=astEdgeGet(ast,compilerPackedGet(ast.children,callee),0)
+        if f.signatures.extended && compilerPackedGet(ast.kinds,receiverNode)==kindName() && ast.texts[receiverNode]=="bytes" && ast.texts[callee]=="fromhex":
+            return sirRuntimeCall(ast,f,bindings,edges,edgeCount,cursor,depth,"bytesFromHex",sirUnsupported(),sirRegistryRuntimeSpec(f.signatures,"bytesFromHex"))
+        var obj=sirUnsupported()
+        if f.signatures.extended && isSuperReceiver(ast,receiverNode):
+            let receiverValue=sirExpr(ast,f,bindings,1,cursor,depth+1)
+            let oi=sirObjectIndex(f.signatures,sirExprType(f,receiverValue))
+            if oi<0:
+                return sirUnsupported()
+            let parent=f.signatures.objects[oi].parent
+            if !sirCanUpcast(f.signatures,sirExprType(f,receiverValue),parent):
+                return sirUnsupported()
+            obj=sirExprResult(f,sirRead1(f,cursor.block,parent,sirOpWiden(),"",sirExprID(receiverValue)),parent)
+            if ast.texts[callee]=="init":
+                let method=sirMethodSignature(f.signatures,parent,"init")
+                let pi=sirObjectIndex(f.signatures,parent)
+                if pi<0 || !f.signatures.objects[pi].classConstructible || method.symbol=="" || sirVectorLen(method.signature.paramIDs)+1!=edgeCount:
+                    return sirUnsupported()
+                let start=sirReserveOperands(f,edgeCount)
+                sirWriteOperand(f,start,0,sirExprID(obj))
+                var ai=1
+                while ai<edgeCount:
+                    let v=sirExprAs(ast,f,bindings,astEdgeGet(ast,edges,ai),cursor,depth+1,sirSignatureParam(method.signature,ai-1))
+                    if sirExprType(f,v)!=sirSignatureParam(method.signature,ai-1):
+                        return sirUnsupported()
+                    sirWriteOperand(f,start,ai,sirExprID(v))
+                    ai+=1
+                sirEmitRange(f,cursor.block,"void",sirOpClassInit(),"",start,edgeCount)
+                return sirExprResult(f,sirRead0(f,cursor.block,"unit",sirOpNull(),""),"unit")
+        else:
+            if f.signatures.extended && compilerPackedGet(ast.kinds,receiverNode)==kindName() && sirFindNodeBinding(ast,bindings,receiverNode)<0:
+                let method=sirStaticMethod(f.signatures,"object."+ast.texts[receiverNode],ast.texts[callee])
+                if method.symbol!="":
+                    if sirVectorLen(method.signature.paramIDs)+1!=edgeCount:
+                        return sirUnsupported()
+                    let start=sirReserveOperands(f,edgeCount-1)
+                    var ai=1
+                    while ai<edgeCount:
+                        let v=sirExprAs(ast,f,bindings,astEdgeGet(ast,edges,ai),cursor,depth+1,sirSignatureParam(method.signature,ai-1))
+                        if sirExprType(f,v)!=sirSignatureParam(method.signature,ai-1):
+                            return sirUnsupported()
+                        sirWriteOperand(f,start,ai-1,sirExprID(v))
+                        ai+=1
+                    return sirExprResult(f,sirReadRange(f,cursor.block,sirSignatureResult(method.signature),sirOpCall(),method.symbol,start,edgeCount-1),sirSignatureResult(method.signature))
+            obj=sirExpr(ast,f,bindings,receiverNode,cursor,depth+1)
+        if f.signatures.extended:
+            let key=sirExprType(f,obj)+"."+ast.texts[callee]
+            let spec=sirRegistryRuntimeSpec(f.signatures,key)
+            if len(spec)>0:
+                return sirRuntimeCall(ast,f,bindings,edges,edgeCount,cursor,depth,key,obj,spec)
+        let method = sirMethodSignature(f.signatures, sirExprType(f,obj), ast.texts[callee])
+        if ast.texts[callee] == "init" || method.symbol == "" || sirVectorLen(method.signature.paramIDs) + 1 != edgeCount:
+            return sirUnsupported()
+        let start=sirReserveOperands(f,edgeCount)
+        sirWriteOperand(f,start,0,sirExprID(obj))
+        var ai = 1
+        while ai < edgeCount:
+            let value = sirExprAs(ast, f, bindings, astEdgeGet(ast,edges, ai), cursor, depth + 1,sirSignatureParam(method.signature,ai-1))
+            if sirExprType(f,value) != sirSignatureParam(method.signature,ai - 1):
+                return sirUnsupported()
+            sirWriteOperand(f,start,ai,sirExprID(value))
+            ai += 1
+        let id = sirEmitRange(f,cursor.block,sirSignatureResult(method.signature),sirOpMethodCall(),ast.texts[callee],start,edgeCount)
+        if sirManagedType(sirSignatureResult(method.signature)):
+            sirEmit1(f, cursor.block, "void", sirOpRoot(), "", id)
+        return sirExprResult(f,id,sirSignatureResult(method.signature))
+    if expressionKind == kindCall() && edgeCount > 0 && compilerPackedGet(ast.kinds, astEdgeGet(ast,edges, 0)) == kindName():
+        let name = ast.texts[astEdgeGet(ast,edges, 0)]
+        if f.signatures.extended && name=="spawn" && edgeCount==3:
+            let worker=astEdgeGet(ast,edges,1)
+            if compilerPackedGet(ast.kinds,worker)!=kindName():
+                return sirUnsupported()
+            let workerName=ast.texts[worker]
+            let si=sirRegistryFind(f.signatures,workerName)-1
+            if si<0 || si>=sirRegistryCount(f.signatures):
+                return sirUnsupported()
+            let sig=sirRegistryEntry(f.signatures,si)
+            if sirVectorLen(sig.paramIDs)!=1 || sirSignatureResult(sig)!="i64":
+                return sirUnsupported()
+            let arg=sirExprAs(ast,f,bindings,astEdgeGet(ast,edges,2),cursor,depth+1,sirSignatureParam(sig,0))
+            if sirExprType(f,arg)!=sirSignatureParam(sig,0):
+                return sirUnsupported()
+            let handle=sirRead1(f,cursor.block,"box.i64",sirOpTaskSpawn(),workerName,sirStorage(f,cursor.block,arg))
+            return sirExprResult(f,sirEmit1(f,cursor.block,"i64", sirOpUnbox(),"", handle),"i64")
+        if f.signatures.extended && name=="asType" && edgeCount==3:
+            let target=astEdgeGet(ast,edges,2)
+            if compilerPackedGet(ast.kinds,target)!=kindString():
+                return sirUnsupported()
+            let text=canonicalScalarType(irUnquote(ast.texts[target]))
+            let typ=sirSourceTypeID(ast,compilerPackedGet(ast.typeRefs,target),f.signatures)
+            if !sirValueType(typ):
+                return sirUnsupported()
+            let a=sirExpr(ast,f,bindings,astEdgeGet(ast,edges,1),cursor,depth+1)
+            if !sirValueType(sirExprType(f,a)):
+                return sirUnsupported()
+            let stored=sirStorage(f,cursor.block,a)
+            let literal=sirRead0(f,cursor.block,"string",sirOpStringNew(),text)
+            let id=sirRead2(f,cursor.block,sirStorageType(typ),sirOpTypeCast(),"",stored,literal)
+            if sirScalarType(typ):
+                return sirExprResult(f,sirEmit1(f,cursor.block,typ, sirOpUnbox(),"", id),typ)
+            return sirExprResult(f,id,typ)
+        if f.signatures.extended:
+            let spec=sirRegistryRuntimeSpec(f.signatures,name)
+            if len(spec)>0:
+                return sirRuntimeCall(ast,f,bindings,edges,edgeCount,cursor,depth,name,sirUnsupported(),spec)
+        let typ = "object." + name
+        let oi = sirObjectIndex(f.signatures, typ)
+        if oi >= 0 && !f.signatures.objects[oi].constructible:
+            let schema = f.signatures.objects[oi]
+            if !schema.classConstructible || sirVectorLen(schema.initializer.signature.paramIDs) + 1 != edgeCount:
+                return sirUnsupported()
+            let fieldCount=len(schema.fields)
+            let fieldStart=sirReserveOperands(f,fieldCount)
+            var firstField=-1
+            var fi = 0
+            let shareNull=getEnv("TJ_COMPILER_CLASS_NULL_REUSE")=="1"
+            while fi < len(schema.fields):
+                if shareNull && fi>0:
+                    sirWriteOperand(f,fieldStart,fi,firstField)
+                else:
+                    let boxed = sirEmit0(f,cursor.block,"box.null",sirOpNull(),"")
+                    sirEmit1(f, cursor.block, "void", sirOpRoot(), "", boxed)
+                    if fi==0:
+                        firstField=boxed
+                    sirWriteOperand(f,fieldStart,fi,boxed)
+                fi += 1
+            let id = sirEmitRange(f,cursor.block,typ,sirOpClassNew(),"",fieldStart,fieldCount)
+            sirEmit1(f, cursor.block, "void", sirOpRoot(), "", id)
+            if schema.initializer.symbol != "":
+                let start=sirReserveOperands(f,edgeCount)
+                sirWriteOperand(f,start,0,id)
+                var ai = 1
+                while ai < edgeCount:
+                    let value = sirExprAs(ast, f, bindings, astEdgeGet(ast,edges, ai), cursor, depth + 1,sirSignatureParam(schema.initializer.signature,ai-1))
+                    if sirExprType(f,value) != sirSignatureParam(schema.initializer.signature,ai - 1):
+                        return sirUnsupported()
+                    sirWriteOperand(f,start,ai,sirExprID(value))
+                    ai += 1
+                sirEmitRange(f,cursor.block,"void",sirOpClassInit(),"",start,edgeCount)
+            return sirExprResult(f,id,typ)
+        let si = sirRegistryFind(f.signatures,name) - 1
+        if si < 0 || si >= sirRegistryCount(f.signatures):
+            return sirUnsupported()
+        let signature = sirRegistryEntry(f.signatures,si)
+        if sirVectorLen(signature.paramIDs) != edgeCount - 1:
+            return sirUnsupported()
+        let start=sirReserveOperands(f,edgeCount-1)
+        var i = 1
+        while i < edgeCount:
+            let value = sirExprAs(ast, f, bindings, astEdgeGet(ast,edges, i), cursor, depth + 1,sirSignatureParam(signature,i-1))
+            if sirExprType(f,value) != sirSignatureParam(signature,i - 1):
+                return sirUnsupported()
+            sirWriteOperand(f,start,i-1,sirExprID(value))
+            i += 1
+        let id = sirEmitRange(f,cursor.block,sirSignatureResult(signature),sirOpCall(),name,start,edgeCount-1)
+        if sirManagedType(sirSignatureResult(signature)):
+            sirEmit1(f, cursor.block, "void", sirOpRoot(), "", id)
+        return sirExprResult(f,id,sirSignatureResult(signature))
+    return sirUnsupported()
+
+fn sirBranch(f: SIRFunction, block: int, target: int):
+    f.blocks[block].end = SIRTerminator{kind: "br", value: -1, targets: [target]}
+
+fn sirCond(f: SIRFunction, block: int, value: int, yes: int, no: int):
+    f.blocks[block].end = SIRTerminator{kind: "cond", value: value, targets: [yes, no]}
+
+fn sirDeclare(f: SIRFunction, bindings: SIRBindings, block: int, name: string, value: int, mutable: bool,symbol: int) -> bool:
+    if !sirValueType(sirExprType(f,value)) || (mutable && sirManagedType(sirExprType(f,value)) && getEnv("TJ_COMPILER_TYPED_MUTABLE")=="0"):
+        return false
+    if symbol<=0 && sirFindBinding(bindings,name)>=0:
+        return false
+    if symbol>0:
+        var bi=0
+        while bi<len(bindings.names):
+            if bindings.words[bi*3]==symbol:
+                return false
+            bi+=1
+    if mutable:
+        var slot=-1
+        if sirManagedType(sirExprType(f,value)):
+            slot=sirEmit0(f,0,"rootslot."+sirExprType(f,value),sirOpRootSlot(),"")
+            sirEmit2(f,block,"void", sirOpRootStore(),"", slot,sirExprID(value))
+        else:
+            slot=sirEmit0(f,0,"stack." + sirExprType(f,value),sirOpAlloca(),"")
+            sirEmit2(f, block, "void", sirOpStore(), "", slot, sirExprID(value))
+        sirAddBinding(bindings,name,symbol,slot,true,sirExprType(f,value))
+    else:
+        sirAddBinding(bindings,name,symbol,sirExprID(value),false,sirExprType(f,value))
+    return true
+
+fn sirBadStmt() -> int:
+    return -2
+
+# Negative block denotes a terminated path. Lexical scopes copy bindings;
+# assignments to outer mutable variables use the same typed stack slots.
+fn sirBodyLimit()->int:
+    if true:
+        return 1024
+    return 16
+
+# The receiver/key is evaluated once; the read occurs after the RHS,
+# matching the reference compound-assignment evaluation order.
+fn sirStatementDepth(extended:bool)->int:
+    if extended:
+        return 256
+    return 32
+
+fn sirBlockLimit(extended:bool)->int:
+    if extended:
+        return 2048
+    return 256
+
+fn sirCompound(f:SIRFunction,block:int,typ:string,old:int,value:int,operator:string)->int:
+    if typ=="string" && operator=="+=":
+        return sirRead2(f,block,typ,sirOpStringBinary(),"+",old,value)
+    var op=0
+    if operator=="+=" || operator=="++":
+        op = sirOpAdd()
+    else if operator=="-=" || operator=="--":
+        op = sirOpSub()
+    else if operator=="*=":
+        op = sirOpMul()
+    else if operator=="/=":
+        op = sirOpDiv()
+    else if operator=="%=":
+        op = sirOpRem()
+    if op==0 || (typ!="i64" && typ!="double") || (op == sirOpRem() && typ!="i64"):
+        return -1
+    return sirEmit2(f,block,typ,op,"", old,value)
+
+fn sirBadStatement(ast:ASTStore,f:SIRFunction,s:int)->int:
+    if getEnv("TJ_COMPILER_TYPED_DIAGNOSTIC")=="1":
+        printError("TJ typed unsupported statement function="+f.name+" line="+intToString(compilerPackedGet(ast.lines,s))+" kind="+intToString(compilerPackedGet(ast.kinds,s))+" text="+ast.texts[s])
+    return sirBadStmt()
+
+fn sirStatements(ast: ASTStore, f: SIRFunction, bindings: SIRBindings, body: int, first: int, end: int, block: int, depth: int, loopExit: int, loopNext: int) -> int:
+    if depth > sirStatementDepth(f.signatures.extended) || end - first > sirBodyLimit() || len(f.blocks) > sirBlockLimit(f.signatures.extended):
+        return sirBadStmt()
+    let cursor = SIRCursor{block: block}
+    var i = first
+    while i < end:
+        if cursor.block < 0:
+            break
+        let s = astEdgeGet(ast,body, i)
+        let edges:int=compilerPackedGet(ast.children,s)
+        let edgeCount:int=astEdgeLen(ast,edges)
+        let statementKind:int=compilerPackedGet(ast.kinds,s)
+        if statementKind==kindVar() && edgeCount==0 && f.signatures.extended && compilerPackedGet(ast.mutables,s)!=0:
+            let typ=sirSourceTypeID(ast,compilerPackedGet(ast.typeRefs,s),f.signatures)
+            let finallySlot=ast.texts[s].startswith("__tj_local_finally_") && ast.texts[s].endswith("_result")
+            if !sirScalarType(typ) && !(finallySlot && sirValueType(typ)):
+                return sirBadStatement(ast,f,s)
+            var id=-1
+            if sirManagedType(typ):
+                id=sirRead0(f,cursor.block,typ,sirOpNull(),"")
+            else:
+                var literal="0"
+                if typ=="double":
+                    literal="0x0000000000000000"
+                id=sirEmit0(f,cursor.block,typ,sirOpConst(),literal)
+            if !sirDeclare(f,bindings,cursor.block,ast.texts[s],sirExprResult(f,id,typ),true,astSymbolID(ast,s)):
+                return sirBadStatement(ast,f,s)
+        else if statementKind == kindVar() && edgeCount == 1:
+            let declared = compilerPackedGet(ast.typeRefs,s)
+            let want=sirSourceTypeID(ast,declared,f.signatures)
+            let value = sirExprAs(ast, f, bindings, astEdgeGet(ast,edges, 0), cursor, 0,want)
+            if !sirValueType(sirExprType(f,value)) || (declared>1 && want != sirExprType(f,value)):
+                return sirBadStatement(ast,f,s)
+            if !sirDeclare(f, bindings, cursor.block, ast.texts[s], value, (compilerPackedGet(ast.mutables, s) != 0),astSymbolID(ast,s)):
+                return sirBadStatement(ast,f,s)
+        else if statementKind == kindAssign() && edgeCount == 2 && compilerPackedGet(ast.kinds, astEdgeGet(ast,edges, 0)) == kindName():
+            let name = ast.texts[astEdgeGet(ast,edges, 0)]
+            if ast.texts[s] == ":=":
+                let value = sirExpr(ast, f, bindings, astEdgeGet(ast,edges, 1), cursor, 0)
+                if !sirDeclare(f, bindings, cursor.block, name, value, true,astSymbolID(ast,astEdgeGet(ast,edges,0))):
+                    return sirBadStatement(ast,f,s)
+            else:
+                let at = sirFindNodeBinding(ast,bindings,astEdgeGet(ast,edges,0))
+                if at < 0 || !sirBindingSlot(bindings,at):
+                    return sirBadStatement(ast,f,s)
+                let bindingType=bindings.types[at]
+                let bindingID=sirBindingID(bindings,at)
+                let value = sirExprAs(ast, f, bindings, astEdgeGet(ast,edges, 1), cursor, 0,bindingType)
+                if sirExprType(f,value) != bindingType:
+                    return sirBadStatement(ast,f,s)
+                var id = sirExprID(value)
+                if sirManagedType(bindingType):
+                    if ast.texts[s]!="=":
+                        if !f.signatures.extended || bindingType!="string" || ast.texts[s]!="+=":
+                            return sirBadStatement(ast,f,s)
+                        let old=sirRead1(f,cursor.block,"string",sirOpRootLoad(),"",bindingID)
+                        id=sirRead2(f,cursor.block,"string",sirOpStringBinary(),"+",old,id)
+                    sirEmit2(f,cursor.block,"void", sirOpRootStore(),"", bindingID,id)
+                    i+=1
+                    continue
+                if ast.texts[s] != "=":
+                    var op = 0
+                    if ast.texts[s] == "+=" || ast.texts[s] == "++":
+                        op = sirOpAdd()
+                    else if ast.texts[s] == "-=" || ast.texts[s] == "--":
+                        op = sirOpSub()
+                    else if ast.texts[s] == "*=":
+                        op = sirOpMul()
+                    else if ast.texts[s] == "/=":
+                        op = sirOpDiv()
+                    else if ast.texts[s] == "%=":
+                        op = sirOpRem()
+                    if op == 0 || bindingType == "i1" || (op == sirOpRem() && bindingType != "i64"):
+                        return sirBadStatement(ast,f,s)
+                    let old = sirEmit1(f, cursor.block, bindingType, sirOpLoad(), "", bindingID)
+                    id = sirEmit2(f, cursor.block, bindingType, op, "", old, id)
+                sirEmit2(f, cursor.block, "void", sirOpStore(), "", bindingID, id)
+        else if statementKind == kindAssign() && edgeCount == 2 && (ast.texts[s] == "=" || f.signatures.extended):
+            let target = astEdgeGet(ast,edges, 0)
+            if compilerPackedGet(ast.kinds, target) == kindField():
+                let obj = sirExpr(ast, f, bindings, astEdgeGet(ast,compilerPackedGet(ast.children,target), 0), cursor, 0)
+                let typ = sirFieldType(f.signatures, sirExprType(f,obj), ast.texts[target])
+                if !sirValueType(typ):
+                    return sirBadStatement(ast,f,s)
+                var value = sirExtendedExprAs(ast, f, bindings, astEdgeGet(ast,edges, 1), cursor, 0,typ)
+                if sirExprType(f,value) != typ:
+                    return sirBadStatement(ast,f,s)
+                if ast.texts[s]!="=":
+                    let old=sirRead1(f,cursor.block,typ,sirOpFieldRead(),ast.texts[target],sirExprID(obj))
+                    let updated=sirCompound(f,cursor.block,typ,old,sirExprID(value),ast.texts[s])
+                    if updated<0:
+                        return sirBadStatement(ast,f,s)
+                    value=sirExprResult(f,updated,sirExprType(f,value))
+                if getEnv("TJ_COMPILER_SCALAR_FIELD_IR")=="1" && sirScalarType(typ):
+                    sirEmit2(f,cursor.block,"void",sirOpScalarFieldWrite(),ast.texts[target],sirExprID(obj),sirExprID(value))
+                else:
+                    let boxed = sirStorage(f, cursor.block, value)
+                    sirEmit2(f, cursor.block, "void", sirOpFieldWrite(), ast.texts[target], sirExprID(obj), boxed)
+            else if compilerPackedGet(ast.kinds, target) == kindIndex():
+                let obj = sirExpr(ast, f, bindings, astEdgeGet(ast,compilerPackedGet(ast.children,target), 0), cursor, 0)
+                var elem = sirMapElem(sirExprType(f,obj))
+                var keyType = sirMapKey(sirExprType(f,obj))
+                var op = sirOpMapWrite()
+                if elem == "":
+                    elem = sirArrayElem(sirExprType(f,obj))
+                    keyType = "i64"
+                    op = sirOpArrayWrite()
+                if elem == "":
+                    return sirBadStatement(ast,f,s)
+                let key = sirExtendedExprAs(ast, f, bindings, astEdgeGet(ast,compilerPackedGet(ast.children,target), 1), cursor, 0,keyType)
+                if sirExprType(f,key) != keyType:
+                    return sirBadStatement(ast,f,s)
+                var literal=""
+                var kb=sirExprID(key)
+                if f.signatures.rawArrays && op==sirOpArrayWrite() && (sirScalarType(elem) || (f.signatures.rawRefIndex && sirManagedType(elem))):
+                    literal="raw"
+                else:
+                    kb=sirStorage(f,cursor.block,key)
+                var value = sirExtendedExprAs(ast, f, bindings, astEdgeGet(ast,edges, 1), cursor, 0,elem)
+                if sirExprType(f,value) != elem:
+                    return sirBadStatement(ast,f,s)
+                if ast.texts[s]!="=":
+                    var read=sirOpMapRead()
+                    if op==sirOpArrayWrite():
+                        read=sirOpArrayRead()
+                    let old=sirRead2(f,cursor.block,elem,read,literal,sirExprID(obj),kb)
+                    let updated=sirCompound(f,cursor.block,elem,old,sirExprID(value),ast.texts[s])
+                    if updated<0:
+                        return sirBadStatement(ast,f,s)
+                    value=sirExprResult(f,updated,sirExprType(f,value))
+                var vb=sirExprID(value)
+                if literal!="raw":
+                    vb=sirStorage(f,cursor.block,value)
+                sirEmit3(f, cursor.block, "void", op, literal, sirExprID(obj),kb,vb)
+            else:
+                return sirBadStatement(ast,f,s)
+        else if statementKind==kindTry() && f.signatures.extended:
+            let outer=f.handler
+            let caught=sirAddBlock(f)
+            f.handler=caught
+            let start=sirAddBlock(f)
+            sirBranch(f,cursor.block,start)
+            let a=sirScopedStatements(ast,f,bindings,edges,0,edgeCount,start,depth+1,loopExit,loopNext)
+            f.handler=outer
+            if a==-2:
+                return sirBadStatement(ast,f,s)
+            let local=sirCopyBindings(bindings)
+            let err=sirRead0(f,caught,"any",sirOpErrorTake(),"")
+            if !sirDeclare(f,local,caught,ast.texts[s],sirExprResult(f,err,"any"),false,astSymbolID(ast,s)):
+                return sirBadStatement(ast,f,s)
+            let handler=compilerPackedGet(ast.alternates,s)
+            let b=sirStatements(ast,f,local,handler,0,astEdgeLen(ast,handler),caught,depth+1,loopExit,loopNext)
+            if b==-2:
+                return sirBadStatement(ast,f,s)
+            # Leave the protected region even with only one surviving path.
+            cursor.block=-1
+            if a>=0 || b>=0:
+                let join=sirAddBlock(f)
+                if a>=0:
+                    sirBranch(f,a,join)
+                if b>=0:
+                    sirBranch(f,b,join)
+                cursor.block=join
+        else if statementKind==kindThrow() && edgeCount==1 && f.signatures.extended:
+            let value=sirExpr(ast,f,bindings,astEdgeGet(ast,edges,0),cursor,0)
+            if !sirValueType(sirExprType(f,value)):
+                return sirBadStatement(ast,f,s)
+            let raised=sirRead1(f,cursor.block,"unit",sirOpErrorRaise(),"",sirStorage(f,cursor.block,value))
+            if f.handler>=0:
+                sirBranch(f,cursor.block,f.handler)
+            else:
+                f.blocks[cursor.block].end=SIRTerminator{kind:"raise",value:raised,targets:[]int{}}
+            cursor.block=-1
+        else if statementKind == kindReturn() && edgeCount == 1:
+            if sirSignatureResult(f.signature)=="unit" && compilerPackedGet(ast.kinds,astEdgeGet(ast,edges,0))==kindEmpty():
+                let id=sirRead0(f,cursor.block,"unit",sirOpNull(),"")
+                f.blocks[cursor.block].end=SIRTerminator{kind:"ret",value:id,targets:[]int{}}
+                cursor.block=-1
+                i+=1
+                continue
+            let value = sirExprAs(ast, f, bindings, astEdgeGet(ast,edges, 0), cursor, 0,sirSignatureResult(f.signature))
+            if sirExprType(f,value) != sirSignatureResult(f.signature):
+                return sirBadStatement(ast,f,s)
+            f.blocks[cursor.block].end = SIRTerminator{kind: "ret", value: sirExprID(value), targets: []int{}}
+            cursor.block = -1
+        else if statementKind == kindIf() && edgeCount >= 2:
+            let condition=astEdgeGet(ast,edges,0)
+            if f.signatures.extended && compilerPackedGet(ast.kinds,condition)==kindBool():
+                var chosen=edges
+                var start=1
+                if astValue(ast,condition)!=true:
+                    chosen=compilerPackedGet(ast.alternates,s)
+                    start=0
+                let tail=sirScopedStatements(ast,f,bindings,chosen,start,astEdgeLen(ast,chosen),cursor.block,depth+1,loopExit,loopNext)
+                if tail==-2:
+                    return sirBadStatement(ast,f,s)
+                cursor.block=tail
+                i+=1
+                continue
+            let value = sirExpr(ast, f, bindings, astEdgeGet(ast,edges, 0), cursor, 0)
+            if sirExprType(f,value) != "i1":
+                return sirBadStatement(ast,f,s)
+            let yes = sirAddBlock(f)
+            let no = sirAddBlock(f)
+            sirCond(f, cursor.block, sirExprID(value), yes, no)
+            let a = sirScopedStatements(ast, f, bindings, edges, 1, edgeCount, yes, depth + 1, loopExit, loopNext)
+            if a==-2:
+                return sirBadStatement(ast,f,s)
+            let b = sirScopedStatements(ast, f, bindings, compilerPackedGet(ast.alternates,s), 0, astEdgeLen(ast,compilerPackedGet(ast.alternates,s)), no, depth + 1, loopExit, loopNext)
+            if b==-2:
+                return sirBadStatement(ast,f,s)
+            if a < 0:
+                cursor.block = b
+            else if b < 0:
+                cursor.block = a
+            else:
+                let join = sirAddBlock(f)
+                sirBranch(f, a, join)
+                sirBranch(f, b, join)
+                cursor.block = join
+        else if statementKind == kindWhile() && edgeCount >= 1:
+            let head = sirAddBlock(f)
+            let run = sirAddBlock(f)
+            let exit = sirAddBlock(f)
+            sirBranch(f, cursor.block, head)
+            cursor.block = head
+            var pollKind=""
+            if f.signatures.extended:
+                pollKind="loop"
+            sirEmit0(f,head,"void",sirOpPoll(),pollKind)
+            let value = sirExpr(ast, f, bindings, astEdgeGet(ast,edges, 0), cursor, 0)
+            if sirExprType(f,value) != "i1":
+                return sirBadStatement(ast,f,s)
+            sirCond(f, cursor.block, sirExprID(value), run, exit)
+            let tail = sirScopedStatements(ast, f, bindings, edges, 1, edgeCount, run, depth + 1, exit, head)
+            if tail==-2:
+                return sirBadStatement(ast,f,s)
+            if tail >= 0:
+                sirBranch(f, tail, head)
+            cursor.block = exit
+        else if statementKind == kindFor() && edgeCount >= 3:
+            let local = sirCopyBindings(bindings)
+            if compilerPackedGet(ast.kinds, astEdgeGet(ast,edges, 0)) != kindEmpty():
+                let initialized = sirStatements(ast, f, local, edges, 0, 1, cursor.block, depth + 1, loopExit, loopNext)
+                if initialized==-2 || initialized < 0:
+                    return sirBadStatement(ast,f,s)
+                cursor.block = initialized
+            let head = sirAddBlock(f)
+            let run = sirAddBlock(f)
+            let post = sirAddBlock(f)
+            let exit = sirAddBlock(f)
+            sirBranch(f, cursor.block, head)
+            cursor.block = head
+            var pollKind=""
+            if f.signatures.extended:
+                pollKind="loop"
+            sirEmit0(f,head,"void",sirOpPoll(),pollKind)
+            let value = sirExpr(ast, f, local, astEdgeGet(ast,edges, 1), cursor, 0)
+            if sirExprType(f,value) != "i1":
+                return sirBadStatement(ast,f,s)
+            sirCond(f, cursor.block, sirExprID(value), run, exit)
+            let tail = sirScopedStatements(ast, f, local, edges, 3, edgeCount, run, depth + 1, exit, post)
+            if tail==-2:
+                return sirBadStatement(ast,f,s)
+            if tail >= 0:
+                sirBranch(f, tail, post)
+            var postEnd = post
+            if compilerPackedGet(ast.kinds, astEdgeGet(ast,edges, 2)) != kindEmpty():
+                let advanced = sirStatements(ast, f, local, edges, 2, 3, post, depth + 1, loopExit, loopNext)
+                if advanced==-2 || advanced < 0:
+                    return sirBadStatement(ast,f,s)
+                postEnd = advanced
+            sirBranch(f, postEnd, head)
+            cursor.block = exit
+        else if statementKind == kindBreak() || statementKind == kindContinue():
+            if loopExit < 0 || loopNext < 0:
+                return sirBadStatement(ast,f,s)
+            var target = loopExit
+            if statementKind == kindContinue():
+                target = loopNext
+            sirBranch(f, cursor.block, target)
+            cursor.block = -1
+        else if statementKind == kindExpr() && edgeCount == 1:
+            let value = sirExpr(ast, f, bindings, astEdgeGet(ast,edges, 0), cursor, 0)
+            if !sirValueType(sirExprType(f,value)):
+                return sirBadStatement(ast,f,s)
+        else:
+            return sirBadStatement(ast,f,s)
+        i += 1
+    return cursor.block
+
+fn sirCandidate(ast: ASTStore, fnNode: int, registry: SIRRegistry, scalarReplace: bool) -> SIRCandidate:
+    return sirCandidateIn(ast,fnNode,registry,scalarReplace,sirNewTypeArena())
+
+fn sirCandidateIn(ast: ASTStore, fnNode: int, registry: SIRRegistry, scalarReplace: bool, arena:SIRTypeArena) -> SIRCandidate:
+    if !registry.profileAllocations:
+        return sirCandidateBody(ast,fnNode,registry,scalarReplace,arena)
+    let target=ast.texts[fnNode]
+    compilerFunctionProfile("sirCandidateBody",target,true)
+    let result=sirCandidateBody(ast,fnNode,registry,scalarReplace,arena)
+    compilerFunctionProfile("sirCandidateBody",target,false)
+    return result
+
+fn sirCandidateBody(ast: ASTStore, fnNode: int, registry: SIRRegistry, scalarReplace: bool, arena:SIRTypeArena) -> SIRCandidate:
+    let si = sirRegistryFind(registry,ast.texts[fnNode]) - 1
+    if si < 0 || si >= sirRegistryCount(registry) || astEdgeLen(ast,compilerPackedGet(ast.children,fnNode)) > sirBodyLimit():
+        return SIRCandidate{ok: false, function: sirNew(ast.texts[fnNode], []string{}, "i64", registry)}
+    let signature = sirRegistryEntry(registry,si)
+    let bindings=sirNewBindings()
+    var i = 0
+    while i < len(ast.parameters[fnNode]):
+        sirAddBinding(bindings,ast.parameters[fnNode][i].name,astParamSymbolID(ast,fnNode,i),i,false,sirSignatureParam(signature,i))
+        i += 1
+    let f = sirNewRegisteredIn(signature,registry,arena)
+    i = 0
+    while i < sirVectorLen(signature.paramIDs):
+        if sirManagedType(sirSignatureParam(signature,i)):
+            sirEmit1(f, 0, "void", sirOpRoot(), "", i)
+        i += 1
+    var tail = sirStatements(ast, f, bindings, compilerPackedGet(ast.children,fnNode), 0, astEdgeLen(ast,compilerPackedGet(ast.children,fnNode)), 0, 0, -1, -1)
+    if tail==-2:
+        return SIRCandidate{ok:false,function:f}
+    if tail>=0 && sirSignatureResult(f.signature)=="unit":
+        let id=sirRead0(f,tail,"unit",sirOpNull(),"")
+        f.blocks[tail].end=SIRTerminator{kind:"ret",value:id,targets:[]int{}}
+        tail=-1
+    if tail>=0:
+        return SIRCandidate{ok:false,function:f}
+    if !sirSplitExceptionEdges(f):
+        return SIRCandidate{ok: false, function: f}
+    let verification=sirVerifyFast(f)
+    if !verification.ok && !(registry.extended && verification.message=="unreachable block" && sirPruneUnreachable(f)):
+        if getEnv("TJ_COMPILER_TYPED_COVERAGE")=="1":
+            printError("TJ typed verifier fallback function="+f.name+" reason="+verification.message)
+        return SIRCandidate{ok: false, function: f}
+    if scalarReplace && !sirExtendedGraph(f):
+        return SIRCandidate{ok: true, function: sirFoldPrivateArrays(f)}
+    return SIRCandidate{ok: true, function: f}
+
+# Exact-owner private method template, not a new public/native ABI. Void init
+# is interpreted using a synthetic integer return after its assignments.
+fn sirPrivateMethod(ast: ASTStore, className: string, m: int, registry: SIRRegistry) -> SIRCandidate:
+    let receiver = "object." + className
+    let bad = SIRCandidate{ok: false, function: sirNew("", []string{}, "i64", registry)}
+    let oi = sirObjectIndex(registry, receiver)
+    if oi < 0 || registry.objects[oi].constructible || (compilerPackedGet(ast.mutables, m) != 0) || len(ast.parameters[m]) < 1 || ast.parameters[m][0].name != "self" || astEdgeLen(ast,compilerPackedGet(ast.children,m)) == 0 || astEdgeLen(ast,compilerPackedGet(ast.children,m)) > 16:
+        return bad
+    let schema = registry.objects[oi]
+    let init = ast.texts[m] == "init"
+    var method = sirMethodSignature(registry, receiver, ast.texts[m])
+    if init:
+        method = schema.initializer
+    if method.symbol != className + "_" + ast.texts[m] || sirVectorLen(method.signature.paramIDs) != len(ast.parameters[m]) - 1:
+        return bad
+    var result = sirSignatureResult(method.signature)
+    if init:
+        if result != "void" || !schema.classConstructible:
+            return bad
+        result = "i64"
+    else if !sirScalarType(result):
+        return bad
+    var params: []string = [receiver]
+    var i = 0
+    while i < sirVectorLen(method.signature.paramIDs):
+        push(params, sirSignatureParam(method.signature,i))
+        i += 1
+    let f = sirNew(receiver + "#" + ast.texts[m], params, result, registry)
+    let bindings=sirNewBindings()
+    i = 0
+    while i < len(params):
+        sirAddBinding(bindings,ast.parameters[m][i].name,astParamSymbolID(ast,m,i),i,false,params[i])
+        if sirManagedType(params[i]):
+            sirEmit1(f, 0, "void", sirOpRoot(), "", i)
+        i += 1
+    if init:
+        i = 0
+        while i < astEdgeLen(ast,compilerPackedGet(ast.children,m)):
+            if compilerPackedGet(ast.kinds, astEdgeGet(ast,compilerPackedGet(ast.children,m), i)) != kindAssign() || ast.texts[astEdgeGet(ast,compilerPackedGet(ast.children,m), i)] != "=":
+                return bad
+            i += 1
+    var tail = sirStatements(ast, f, bindings, compilerPackedGet(ast.children,m), 0, astEdgeLen(ast,compilerPackedGet(ast.children,m)), 0, 0, -1, -1)
+    if tail==-2:
+        return bad
+    if init:
+        if tail != 0:
+            return bad
+        let zero = sirEmit0(f,0,"i64",sirOpConst(),"0")
+        f.blocks[0].end = SIRTerminator{kind: "ret", value: zero, targets: []int{}}
+    else if tail >= 0:
+        return bad
+    if len(f.handlers)>0 || !sirVerifyFast(f).ok:
+        return bad
+    return SIRCandidate{ok: true, function: f}
+
+# Native class method graph (distinct from the private-object interpreter).
+fn sirNativeMethod(ast:ASTStore,owner:string,m:int,registry:SIRRegistry)->SIRCandidate:
+    let bad=SIRCandidate{ok:false,function:sirNew("",[]string{},"i64",registry)}
+    if astEdgeLen(ast,compilerPackedGet(ast.children,m))>sirBodyLimit():
+        return bad
+    let result=sirSourceTypeID(ast,compilerPackedGet(ast.typeRefs,m),registry)
+    if !sirValueType(result):
+        return bad
+    let params:[]string=[]string{}
+    let bindings=sirNewBindings()
+    var i=0
+    while i<len(ast.parameters[m]):
+        var typ=sirSourceTypeID(ast,ast.parameters[m][i].type,registry)
+        if i==0 && ast.parameters[m][i].name=="self" && compilerPackedGet(ast.mutables,m)==0:
+            typ="object."+owner
+            if sirObjectIndex(registry,typ)<0:
+                return bad
+        if !sirValueType(typ):
+            return bad
+        push(params,typ)
+        sirAddBinding(bindings,ast.parameters[m][i].name,astParamSymbolID(ast,m,i),i,false,typ)
+        i+=1
+    let f=sirNew(owner+"_"+ast.texts[m],params,result,registry)
+    i=0
+    while i<len(params):
+        if sirManagedType(params[i]):
+            sirEmit1(f,0,"void", sirOpRoot(),"", i)
+        i+=1
+    var tail=sirStatements(ast,f,bindings,compilerPackedGet(ast.children,m),0,astEdgeLen(ast,compilerPackedGet(ast.children,m)),0,0,-1,-1)
+    if tail==-2:
+        return bad
+    if tail>=0 && result=="unit":
+        let id=sirRead0(f,tail,"unit",sirOpNull(),"")
+        f.blocks[tail].end=SIRTerminator{kind:"ret",value:id,targets:[]int{}}
+        tail=-1
+    if tail>=0 || !sirSplitExceptionEdges(f) || !sirVerifyFast(f).ok:
+        return bad
+    return SIRCandidate{ok:true,function:f}
+
+fn sirTypedMayThrow(op:int)->bool:
+    return op==sirOpCall() || (sirManagedOperation(op)) || op==sirOpRuntimeCall() || op==sirOpPackedRaw() || op==sirOpStringBinary() || op==sirOpDiv() || op==sirOpRem() || op==sirOpErrorRaise() || op==sirOpTypeCast() || op==sirOpDynamicEq() || op==sirOpTaskSpawn()
+
+fn sirSplitExceptionEdges(f:SIRFunction)->bool:
+    if len(f.handlers)==0:
+        return true
+    let count=len(f.blocks)
+    let last:[]int=[]int{}
+    var b=0
+    while b<count:
+        push(last,b)
+        let handler=mapGet(f.handlers,b,0)-1
+        if handler>=0:
+            let old=f.blocks[b]
+            f.blocks[b]=sirEmptyBlock()
+            var current=b
+            var i=0
+            while i<compilerPackedLen(old.instructions):
+                let ins=compilerPackedGet(old.instructions,i)
+                compilerPackedPush(f.blocks[current].instructions,ins)
+                if sirTypedMayThrow(sirInstOp(f.typeArena,ins)):
+                    if i+1<compilerPackedLen(old.instructions) && sirInstOp(f.typeArena,compilerPackedGet(old.instructions,i+1))==sirOpRoot() && sirInstArgGet(f.typeArena,compilerPackedGet(old.instructions,i+1),0)==sirInstId(f.typeArena,ins):
+                        i+=1
+                        compilerPackedPush(f.blocks[current].instructions,compilerPackedGet(old.instructions,i))
+                    let check=sirEmit0(f,current,"i1",sirOpErrorPending(),"")
+                    if sirInstOp(f.typeArena,ins)!=sirOpErrorRaise():
+                        let next=sirAddBlock(f)
+                        if len(f.blocks)>sirBlockLimit(f.signatures.extended):
+                            return false
+                        sirCond(f,current,check,handler,next)
+                        current=next
+                i+=1
+            f.blocks[current].end=old.end
+            last[b]=current
+        b+=1
+    for block in f.blocks:
+        var sirRowIter1=0
+        while sirRowIter1<compilerPackedLen(block.instructions):
+            let ins=compilerPackedGet(block.instructions,sirRowIter1)
+            sirRowIter1+=1
+            if sirInstOp(f.typeArena,ins)==sirOpPhi():
+                let n=sirInstPredCount(f.typeArena,ins)
+                let start=compilerPackedLen(f.typeArena.words)
+                var i=0
+                while i<n:
+                    let pred=sirInstPredGet(f.typeArena,ins,i)
+                    if pred<0 || pred>=len(last):
+                        return false
+                    sirPackedOperand(f.typeArena.words,last[pred])
+                    i+=1
+                sirInstSetField(f.typeArena,ins,5,start)
+                sirInstSetPredCount(f.typeArena,ins,n)
+    f.handlers={}
+    return true
+
+# Remove graph-unreachable generated blocks without folding conditionals.
+# Publish only after the independent verifier accepts every remapped edge,
+# phi operand, SSA definition, safepoint and root.
+fn sirPruneUnreachable(f:SIRFunction)->bool:
+    let n=len(f.blocks)
+    if n==0:
+        return false
+    let live:[]int=[]int{}
+    let blocks:[]int=[]int{}
+    var i=0
+    while i<n:
+        push(live,0)
+        push(blocks,-1)
+        i+=1
+    let queue:[]int=[0]
+    live[0]=1
+    i=0
+    while i<len(queue):
+        for t in f.blocks[queue[i]].end.targets:
+            if t<=0 || t>=n:
+                return false
+            if live[t]==0:
+                live[t]=1
+                push(queue,t)
+        i+=1
+    if len(queue)==n:
+        return false
+    let out=sirNewSameSignature(f)
+    out.blocks=[]SIRBlock{}
+    let ids:[]int=[]int{}
+    i=0
+    while i<f.nextID:
+        push(ids,-1)
+        i+=1
+    i=0
+    while i<sirVectorLen(f.signature.paramIDs):
+        ids[i]=i
+        i+=1
+    var b=0
+    while b<n:
+        if live[b]!=0:
+            blocks[b]=len(out.blocks)
+            push(out.blocks,sirEmptyBlock())
+            var sirRowIter1=0
+            while sirRowIter1<compilerPackedLen(f.blocks[b].instructions):
+                let ins=compilerPackedGet(f.blocks[b].instructions,sirRowIter1)
+                sirRowIter1+=1
+                if sirInstId(f.typeArena,ins)<0 || sirInstId(f.typeArena,ins)>=len(ids) || ids[sirInstId(f.typeArena,ins)]>=0:
+                    return false
+                ids[sirInstId(f.typeArena,ins)]=out.nextID
+                out.nextID+=1
+        b+=1
+    b=0
+    while b<n:
+        if live[b]!=0:
+            let dst=out.blocks[blocks[b]]
+            var sirRowIter2=0
+            while sirRowIter2<compilerPackedLen(f.blocks[b].instructions):
+                let src=compilerPackedGet(f.blocks[b].instructions,sirRowIter2)
+                sirRowIter2+=1
+                let arena=out.typeArena
+                let op=sirInstOp(f.typeArena,src)
+                let count=sirInstArgCount(f.typeArena,src)
+                let preds=sirInstPredCount(f.typeArena,src)
+                if (op==sirOpPhi() && count!=preds) || (op!=sirOpPhi() && preds!=0):
+                    return false
+                # Append remapped operands directly into the shared numeric slab.
+                # The source row's spans remain stable as the slab grows.
+                let start=compilerPackedLen(arena.words)
+                var j=0
+                var kept=0
+                while j<count:
+                    if op==sirOpPhi():
+                        let p=sirInstPredGet(f.typeArena,src,j)
+                        if p<0 || p>=n:
+                            return false
+                        if live[p]==0:
+                            j+=1
+                            continue
+                    let a=sirInstArgGet(f.typeArena,src,j)
+                    if a<0 || a>=len(ids) || ids[a]<0:
+                        return false
+                    sirPackedOperand(arena.words,ids[a])
+                    kept+=1
+                    j+=1
+                let predStart=compilerPackedLen(arena.words)
+                if op==sirOpPhi():
+                    j=0
+                    while j<preds:
+                        let p=sirInstPredGet(f.typeArena,src,j)
+                        if live[p]!=0:
+                            sirPackedOperand(arena.words,blocks[p])
+                        j+=1
+                # sirNewSameSignature shares the original type arena; the signed
+                # type code is already canonical in that arena.
+                let row=sirAppendInstruction(arena,ids[sirInstId(f.typeArena,src)],sirInstTypeCode(f.typeArena,src),op,start,kept,predStart,compilerPackedLen(arena.words)-predStart,sirInstLiteral(f.typeArena,src))
+                compilerPackedPush(dst.instructions,row)
+            let old=f.blocks[b].end
+            let targets:[]int=[]int{}
+            for t in old.targets:
+                push(targets,blocks[t])
+            var value=-1
+            if old.kind!="br":
+                if old.value<0 || old.value>=len(ids) || ids[old.value]<0:
+                    return false
+                value=ids[old.value]
+            dst.end=SIRTerminator{kind:old.kind,value:value,targets:targets}
+        b+=1
+    if !sirVerifyFast(out).ok:
+        return false
+    f.blocks=out.blocks
+    f.typeArena=out.typeArena
+    f.nextID=out.nextID
+    return true

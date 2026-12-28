@@ -1,0 +1,44 @@
+import "lib/bittorrent"
+
+fn main():
+    if btTextHex("abc") != "616263":
+        exit(1)
+    if btEncodeInt(42) != "69343265":
+        exit(2)
+    if btEncodeBytesHex("6162") != "323a6162":
+        exit(3)
+    let magnet = magnetParse("magnet:?xt=urn:btih:37a6be7cc60aae45e6fc7e669b32663a296e4efd&dn=My%20Torrent&tr=http%3A%2F%2Ftracker.example%2Fannounce")
+    if magnet.ok != true || magnet.infoHashHex != "37a6be7cc60aae45e6fc7e669b32663a296e4efd":
+        exit(4)
+    if magnet.name != "My Torrent":
+        exit(14)
+    let magnetBase32 = magnetParse("magnet:?xt=urn:btih:G6TL47GGBKXELZX4PZTJWMTGHIUW4TX5")
+    if magnetBase32.ok != true || magnetBase32.infoHashHex != "37a6be7cc60aae45e6fc7e669b32663a296e4efd":
+        exit(13)
+    if magnetParse("magnet:?xt=urn:btih:zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz").ok:
+        exit(16)
+    let peers = btCompactPeers("c0a80101001a")
+    if len(peers) != 1 || peers[0] != "192.168.1.1:26":
+        exit(5)
+    # Unspecified and reserved high IPv4 ranges from malformed/stale tracker
+    # responses must not be offered as public peer connection targets.
+    if btCompactPeerCount("00000e550001f68fe1d40001") != 0:
+        exit(15)
+    if !btBitfieldHas("a0", 0) || btBitfieldHas("a0", 1) || !btBitfieldHas("a0", 2):
+        exit(6)
+    if btBitfieldCount("a0", 4) != 2:
+        exit(7)
+    let peerBits = ["f0", "d0"]
+    if btSelectRarestPiece(peerBits, 4, "00") != 2:
+        exit(8)
+    if btSelectRarestPiece(peerBits, 4, "20") != 0:
+        exit(9)
+    if btParseBitfieldMessage("0000000205a0") != "a0":
+        exit(10)
+    let query = dhtGetPeersQuery("0001020304050607080900010203040506070809", "37a6be7cc60aae45e6fc7e669b32663a296e4efd", "544a")
+    if !bencodeIsValid(query):
+        exit(11)
+    let url = btHttpSplitUrl("http://tracker.example:8080/announce?passkey=x")
+    if url.ok != true || toString(url.port) != "8080":
+        exit(12)
+    println("BitTorrent network helpers: PASS")

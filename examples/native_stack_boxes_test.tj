@@ -1,0 +1,26 @@
+fn retain(n: int) -> []int:
+    return [n, 99]
+fn escape(n: int) -> any:
+    return n
+fn lookup(a: []int, i: int) -> int:
+    return a[i]
+fn mapLookup(a: map[int]int, i: int) -> int:
+    return a[i]
+fn floatLookup(a: map[float64]int, i: float64) -> int:
+    return a[i]
+fn boolLookup(a: map[bool]int, i: bool) -> int:
+    return a[i]
+fn main():
+    let a = retain(40)
+    var total: int = 0
+    var i: int = 0
+    while i < 1000:
+        total += lookup(a, i % 2)
+        i += 1
+    var m: map[int]int = {1: 9}
+    m[2] = 17
+    let f: map[float64]int = {2.5: 23}
+    let b: map[bool]int = {true: 29}
+    if total != 69500 || a[0] != 40 || a[1] != 99 || mapLookup(m, 2) != 17 || floatLookup(f, 2.5) != 23 || boolLookup(b, true) != 29:
+        throw "stack box result changed"
+    println(total, a[0], a[1], escape(123), mapLookup(m, 2), floatLookup(f, 2.5), boolLookup(b, true))

@@ -1,0 +1,19 @@
+fn main():
+    let path = "/tmp/tj-random-access-write-test.bin"
+    writeFileHex(path, "")
+    if !writeFileHexAt(path, 4, "45464748", 8):
+        println("random-access tail write: FAIL")
+        exit(1)
+    if readFileHex(path) != "0000000045464748":
+        println("random-access sparse prefix: FAIL")
+        exit(1)
+    if !writeFileHexAt(path, 0, "61626364", 8):
+        println("random-access head write: FAIL")
+        exit(1)
+    if readFileHex(path) != "6162636445464748":
+        println("random-access final contents: FAIL")
+        exit(1)
+    if writeFileHexAt(path, 7, "aabb", 8):
+        println("random-access bounds check: FAIL")
+        exit(1)
+    println("TJ random-access binary writes: PASS")

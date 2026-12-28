@@ -1,0 +1,49 @@
+# Mutable managed bindings must remain rooted across loops and calls.
+struct DirectCell:
+    value:int
+
+fn directRead(xs:[]int)->int:
+    return xs[0]
+
+fn directForward(xs:[]int)->int:
+    return directRead(xs)
+
+fn directKeep(xs:[]int)->[]int:
+    return xs
+
+fn directMutable(n:int)->int:
+    var xs:[]int=[]int{1}
+    var c:DirectCell=DirectCell{value:2}
+    var i=0
+    while i<n:
+        xs=[]int{i+10}
+        c=DirectCell{value:i+20}
+        i+=1
+    return directForward(xs)+c.value
+
+fn directChecked(xs:[]int,n:int)->bool:
+    return directRead(xs)>n && xs[1]>n
+
+fn directScalar(n:int)->int:
+    var x=n+1
+    if x>4:
+        x=x*2
+    return x
+
+fn directPhi(x:int)->bool:
+    return x>0 && x<10
+
+fn main():
+    if directMutable(4)!=36 || directMutable(0)!=3:
+        throw "mutable root slots failed"
+    let xs=[]int{9,8}
+    if directForward(xs)!=9 || directKeep(xs)[1]!=8 || !directChecked(xs,7) || directChecked(xs,10):
+        throw "typed borrow or phi failed"
+    var caught=false
+    try:
+        directChecked([]int{9},7)
+    catch err:string:
+        caught=true
+    if !caught || directScalar(4)!=10 || !directPhi(5) || directPhi(11):
+        throw "typed error edge failed"
+    println("Direct backend: PASS")

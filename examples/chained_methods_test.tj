@@ -1,0 +1,17 @@
+class Counter:
+    value: int
+    fn init(self, initial: int):
+        self.value = initial
+    fn add(self, amount: int) -> Counter:
+        self.value = self.value + amount
+        return self
+    fn get(self) -> int:
+        return self.value
+
+fn main():
+    if Counter(40).add(1).add(1).get() != 42:
+        exit(1)
+    let values = []string{" test "}
+    if values[0].strip().upper() != "TEST":
+        exit(1)
+    println("Chained instance methods: PASS")

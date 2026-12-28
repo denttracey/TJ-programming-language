@@ -1,0 +1,15 @@
+fn build(base: int, values: []int) -> Callable[int,Callable[int,int]]:
+    return lambda[int,Callable[int,int]](x):
+        let offset: int = base+x
+        if x>0:
+            let extra = 2
+            return lambda[int,int](y):
+                var n = offset+y+extra
+                for v in values:
+                    n += v
+                return n
+        return lambda[int,int](y: y+offset)
+fn main():
+    let outer = build(10,[]int{3,4})
+    let inner = outer(20)
+    println(inner(3),outer(0)(32))

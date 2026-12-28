@@ -1,0 +1,26 @@
+fn constant() -> int:
+    return 7
+fn add(a: int,b: int) -> int:
+    return a+b
+fn decorate(prefix: string,a: int,b: int) -> string:
+    return prefix+toString(a+b)
+fn emit(a: int,b: string):
+    println(a,b)
+fn ping():
+    println("ping")
+fn sum8(a: int,b: int,c: int,d: int,e: int,f: int,g: int,h: int) -> int:
+    return a+b+c+d+e+f+g+h
+fn capturedOnly(value: int) -> int:
+    return value
+fn main():
+    let zero: Callable[int] = fnref[int](constant)
+    let two: Callable[int,int,int] = fnref[int,int,int](add)
+    let bound: Callable[int,int,string] = bind[string,int,int,string](decorate,"sum=")
+    let noop: Callable[void] = fnref[void](ping)
+    let output: Callable[int,string,void] = fnref[int,string,void](emit)
+    println(zero.call(),two.call(20,22),bound.call(20,22))
+    noop.call()
+    output.call(9,"ok")
+    let wide: Callable[int,int,int,int,int,int,int,int,int] = fnref[int,int,int,int,int,int,int,int,int](sum8)
+    let captured: Callable[int] = bind[int,int](capturedOnly,42)
+    println(wide.call(1,2,3,4,5,6,7,8),captured.call())

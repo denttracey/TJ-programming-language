@@ -1,0 +1,10 @@
+namespace visibility
+private fn secret() -> int:
+    return 42
+private struct Hidden:
+    value: int
+private fn extract[T](x: T) -> T:
+    return x
+public fn answer() -> int:
+    let hidden = visibility::Hidden{value:visibility::secret()}
+    return visibility::extract[int](hidden.value)

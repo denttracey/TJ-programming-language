@@ -1,0 +1,484 @@
+# Bounded loopback development server with typed handlers and middleware.
+import "lib/http"
+import "lib/json"
+import "lib/tcp"
+import "lib/tls"
+namespace web
+
+struct Route:
+    method: string
+    path: string
+    handler: Callable[http::Request,http::Response]
+    parts: []string
+    parameterized: bool
+
+struct StreamRoute:
+    path: string
+    handler: Callable[tcp::Stream,http::Reader,http::Request,void]
+
+enum Decision:
+    Allow
+    Unauthenticated
+    Forbidden
+
+struct Router:
+    routes: []web::Route
+    exact: map[string]int
+    streams: []web::StreamRoute
+    guards: []Callable[http::Request,bool]
+    authorizers: []Callable[http::Request,web::Decision]
+    filters: []Callable[http::Request,http::Response,http::Response]
+
+fn router() -> web::Router:
+    let exact: map[string]int = {}
+    return web::Router{exact:exact,routes:[]web::Route{},streams:[]web::StreamRoute{},guards:[]Callable[http::Request,bool]{},authorizers:[]Callable[http::Request,web::Decision]{},filters:[]Callable[http::Request,http::Response,http::Response]{}}
+
+fn add(router: web::Router, method: string, path: string, handler: Callable[http::Request,http::Response]):
+    if !path.startswith("/") || path.find("?")>=0 || path.find("#")>=0 || len(router.routes)>=128:
+        throw "invalid web route"
+    for route in router.routes:
+        if route.method==method && route.path==path:
+            throw "duplicate web route"
+    for route in router.streams:
+        if method=="GET" && route.path==path:
+            throw "duplicate streaming route"
+    let seen: map[string]bool = {}
+    let parts = web::segments(path)
+    if path.find("%")>=0:
+        throw "register decoded route paths"
+    var parameterized = false
+    for part in parts:
+        if part.startswith(":"):
+            let key = substr(part,1,len(part)-1)
+            if len(key)==0 || mapHas(seen,key):
+                throw "invalid route parameter"
+            seen[key]=true
+            parameterized=true
+    if !parameterized:
+        router.exact[method+" "+path]=len(router.routes)
+    push(router.routes,web::Route{method:method,path:path,handler:handler,parts:parts,parameterized:parameterized})
+
+# Streaming routes own the response framing until they return. They are GET-only
+# and exact-path; regular response filters do not rewrite streaming headers.
+fn addStream(router: web::Router, path: string, handler: Callable[tcp::Stream,http::Reader,http::Request,void]):
+    if !path.startswith("/") || path.find("?")>=0 || path.find("#")>=0 || path.find(":")>=0 || len(router.streams)>=32:
+        throw "invalid streaming route"
+    for route in router.streams:
+        if route.path==path:
+            throw "duplicate streaming route"
+    for route in router.routes:
+        if route.method=="GET" && route.path==path:
+            throw "duplicate streaming route"
+    push(router.streams,web::StreamRoute{path:path,handler:handler})
+
+fn useGuard(router: web::Router, guard: Callable[http::Request,bool]):
+    if len(router.guards)>=32:
+        throw "middleware limit"
+    push(router.guards,guard)
+
+fn useAuthorizer(router: web::Router, policy: Callable[http::Request,web::Decision]):
+    if len(router.authorizers)>=32:
+        throw "authorization policy limit"
+    push(router.authorizers,policy)
+
+fn useFilter(router: web::Router, filter: Callable[http::Request,http::Response,http::Response]):
+    if len(router.filters)>=32:
+        throw "middleware limit"
+    push(router.filters,filter)
+
+private fn digit(c: int) -> int:
+    if c>=48 && c<=57:
+        return c-48
+    if c>=65 && c<=70:
+        return c-55
+    if c>=97 && c<=102:
+        return c-87
+    throw "invalid percent escape"
+
+fn decode(value: string, plus: bool) -> string:
+    let input = value.encode()
+    var needsDecode = false
+    for c in input:
+        if c<32 || c==127:
+            throw "invalid decoded control byte"
+        if c==37 || c>=128 || (plus && c==43):
+            needsDecode=true
+    if !needsDecode:
+        return value
+    let out = bytearray()
+    var i = 0
+    while i<len(input):
+        var c = input[i]
+        if c==37:
+            if i+2>=len(input):
+                throw "invalid percent escape"
+            c=web::digit(input[i+1])*16+web::digit(input[i+2])
+            i+=2
+        elif plus && c==43:
+            c=32
+        if c<32 || c==127:
+            throw "invalid decoded control byte"
+        out.append(c)
+        i+=1
+    let result = out.freeze().decode()
+    # quote verifies UTF-8 on the original bytes as well (decode may replace).
+    if result.encode()!=out.freeze():
+        throw "invalid URL UTF-8"
+    json::quote(result)
+    return result
+
+struct Pair:
+    key: string
+    value: string
+
+fn query(text: string) -> []web::Pair:
+    if len(text)>16384:
+        throw "query limit"
+    let out: []web::Pair = []web::Pair{}
+    if len(text)==0:
+        return out
+    for part in split(text,"&"):
+        if len(out)>=128:
+            throw "query field limit"
+        let eq = part.find("=")
+        var key = part
+        var val = ""
+        if eq>=0:
+            key=substr(part,0,eq)
+            val=substr(part,eq+1,len(part)-eq-1)
+        push(out,web::Pair{key:web::decode(key,true),value:web::decode(val,true)})
+    return out
+
+private fn segments(path: string) -> []string:
+    let out: []string = []string{}
+    for part in split(path,"/"):
+        let decoded = web::decode(part,false)
+        if decoded.find("/")>=0 || decoded.find("\\")>=0 || decoded=="." || decoded=="..":
+            throw "invalid path segment"
+        push(out,decoded)
+    return out
+
+private fn routeMatch(path: []string, parts: []string) -> int:
+    if len(parts)!=len(path):
+        return -1
+    var score = 0
+    var i = 0
+    while i<len(parts):
+        let part = parts[i]
+        if part.startswith(":"):
+            if len(path[i])==0:
+                return -1
+        elif part!=path[i]:
+            return -1
+        else:
+            score+=1
+        i+=1
+    return score
+
+private fn authorization(router: web::Router, request: http::Request) -> int:
+    request.principal=""
+    for policy in router.authorizers:
+        match policy(request):
+            web::Decision.Allow:
+                continue
+            Unauthenticated:
+                request.principal=""
+                return 401
+            Forbidden:
+                request.principal=""
+                return 403
+    for guard in router.guards:
+        if !guard(request):
+            request.principal=""
+            return 403
+    return 200
+
+private fn deny(status: int) -> http::Response:
+    var result = http::text(403,"forbidden")
+    if status==401:
+        result=http::text(401,"authentication required")
+        http::setHeader(result,"WWW-Authenticate","Session realm=\"TJ\"")
+    http::setHeader(result,"Cache-Control","no-store")
+    return result
+
+private fn exactIndex(router: web::Router, request: http::Request) -> int:
+    let key = request.method+" "+request.path
+    if mapHas(router.exact,key):
+        return router.exact[key]
+    if request.method=="HEAD":
+        let fallback = "GET "+request.path
+        if mapHas(router.exact,fallback):
+            return router.exact[fallback]
+    return -1
+
+private fn methodNotAllowed(router:web::Router,parts:[]string)->http::Response:
+    let methods=[]string{}
+    let seen:map[string]bool={}
+    for route in router.routes:
+        if web::routeMatch(parts,route.parts)>=0 && !mapHas(seen,route.method):
+            seen[route.method]=true
+            push(methods,route.method)
+    if mapHas(seen,"GET") && !mapHas(seen,"HEAD"):
+        push(methods,"HEAD")
+    var allow=""
+    for method in methods:
+        if allow!="":
+            allow+=", "
+        allow+=method
+    let response=http::text(405,"method not allowed")
+    http::setHeader(response,"Allow",allow)
+    return response
+
+private fn handle(router: web::Router, request: http::Request, parts: []string, exact: int) -> http::Response:
+    var best = exact
+    var score = -1
+    var found = false
+    var i = 0
+    while exact<0 && i<len(router.routes):
+        let route = router.routes[i]
+        var quality = web::routeMatch(parts,route.parts)
+        if quality>=0:
+            quality=quality*2
+            if route.method==request.method:
+                quality+=1
+        if quality>=0:
+            found=true
+            if (route.method==request.method || (request.method=="HEAD" && route.method=="GET")) && quality>score:
+                best=i
+                score=quality
+        i+=1
+    if best>=0:
+        let route = router.routes[best]
+        if route.parameterized || len(request.params)>0:
+            let params: map[string]string = {}
+            var j = 0
+            while j<len(route.parts):
+                let part = route.parts[j]
+                if part.startswith(":"):
+                    params[substr(part,1,len(part)-1)]=parts[j]
+                j+=1
+            request.params=params
+        let status = web::authorization(router,request)
+        if status!=200:
+            return web::deny(status)
+        return route.handler(request)
+    if found:
+        return web::methodNotAllowed(router,parts)
+    return http::text(404,"not found")
+
+fn dispatch(router: web::Router, request: http::Request) -> http::Response:
+    request.principal=""
+    if len(http::header(request,"upgrade"))>0:
+        return http::text(400,"bad request")
+    # Validate target separately; only malformed target errors become 400.
+    var parts: []string = []string{}
+    let exact = web::exactIndex(router,request)
+    try:
+        if exact<0:
+            parts=web::segments(request.path)
+        if len(request.query)>0:
+            web::query(request.query)
+    catch err: string:
+        return http::text(400,"bad request")
+    var result=web::handle(router,request,parts,exact)
+    for filter in router.filters:
+        result=filter(request,result)
+    return result
+
+fn jsonResponse(status: int, data: bytes) -> http::Response:
+    json::parse(data)
+    return http::response(status,"application/json",data)
+
+# Reject foreign authorities before normal or streaming dispatch. The listener
+# binds IPv4 loopback only. Legacy HTTP/1.0 clients may omit Host.
+fn localAuthority(request: http::Request, port: int) -> bool:
+    let host = http::header(request,"host").lower()
+    if host=="":
+        return request.version=="HTTP/1.0"
+    if host=="localhost" || host=="127.0.0.1":
+        return true
+    let suffix = ":"+toString(port)
+    return port>0 && (host=="localhost"+suffix || host=="127.0.0.1"+suffix)
+
+# A connection owns its socket and reader. Pass its actual listener port.
+fn serveStream(stream: tcp::Stream, router: web::Router, timeoutMs: int, maxRequests: int, port: int):
+    let reader = http::reader()
+    var i = 0
+    try:
+        while i<maxRequests:
+            var request: http::Request = http::emptyRequest()
+            var valid = false
+            var reply = http::text(400,"bad request")
+            try:
+                try:
+                    request=http::readNext(stream,reader,timeoutMs)
+                    valid=true
+                catch err: tcp::Timeout:
+                    if i>0 && len(reader.pending)==0:
+                        return
+                    reply=http::text(408,"request timeout")
+            catch err:
+                if taskCancelled():
+                    throw err
+                if i>0 && reader.eof && len(reader.pending)==0:
+                    return
+            var keep = false
+            if valid && !web::localAuthority(request,port):
+                valid=false
+                reply=http::text(400,"invalid local authority")
+            if valid:
+                var routeIndex = 0
+                while routeIndex<len(router.streams):
+                    let route = router.streams[routeIndex]
+                    if request.method=="GET" && request.path==route.path:
+                        # Streaming routes must obey the same target and auth checks.
+                        try:
+                            web::segments(request.path)
+                            web::query(request.query)
+                        catch err: string:
+                            tcp::sendAll(stream,http::encode(http::text(400,"bad request"),false),tcp::deadline(timeoutMs))
+                            return
+                        let status = web::authorization(router,request)
+                        if status!=200:
+                            tcp::sendAll(stream,http::encode(web::deny(status),false),tcp::deadline(timeoutMs))
+                            return
+                        route.handler(stream,reader,request)
+                        return
+                    routeIndex+=1
+                try:
+                    reply=web::dispatch(router,request)
+                    keep=http::keepAlive(request) && i+1<maxRequests
+                catch err:
+                    if taskCancelled():
+                        throw err
+                    reply=http::text(500,"internal server error")
+            tcp::sendAll(stream,http::encodeConnection(reply,request.method=="HEAD",keep),tcp::deadline(timeoutMs))
+            i+=1
+            if !keep:
+                return
+    finally:
+        tcp::close(stream)
+
+fn serveOne(listener: tcp::Listener, router: web::Router, timeoutMs: int):
+    var stream = tcp::acceptMaybe(listener,timeoutMs)
+    while stream.fd<0:
+        stream=tcp::acceptMaybe(listener,timeoutMs)
+    web::serveStream(stream,router,timeoutMs,1,listener.port)
+
+struct Job:
+    stream: tcp::Stream
+    router: web::Router
+    timeoutMs: int
+    maxRequests: int
+    done: int
+    slot: int
+    context: tls::Context
+    port: int
+
+private fn serveJob(job: web::Job) -> int:
+    try:
+        if job.context.id>0:
+            tls::wrapContext(job.context,job.stream,tcp::deadline(job.timeoutMs))
+        web::serveStream(job.stream,job.router,job.timeoutMs,job.maxRequests,job.port)
+    catch err:
+        # Peer resets, malformed input and failed sends are connection-local.
+        if taskCancelled():
+            return 0
+    channelSend(job.done,job.slot)
+    return 1
+
+# Count is accepted connections (0 = unlimited). Routes must be immutable while serving.
+# When every slot is occupied, stop accepting: kernel backlog supplies backpressure.
+# Sticky cancellation does not let join block on an unfinished child. Retry
+# cooperatively until it has exited; joining a completed child always reaps it.
+private fn reapCancelled(task: int):
+    while true:
+        try:
+            join(task)
+            return
+        catch err:
+            if !isString(err) || asString(err)!="task cancelled":
+                return
+            taskYield()
+
+private fn runServer(listener: tcp::Listener, router: web::Router, count: int, concurrency: int, timeoutMs: int, maxRequests: int, context: tls::Context, stop: int):
+    if count<0 || concurrency<1 || concurrency>128 || maxRequests<1 || maxRequests>100:
+        throw "invalid web server limits"
+    tcp::deadline(timeoutMs)
+    let done = channelCreate(concurrency)
+    let tasks: []int = []int{}
+    var i = 0
+    while i<concurrency:
+        push(tasks,-1)
+        i+=1
+    var total = 0
+    var active = 0
+    var finished = false
+    try:
+        while (count==0 || total<count) && (stop<0 || atomicLoad(stop)==0):
+            if active==concurrency:
+                let slot = channelReceiveInt(done)
+                join(tasks[slot])
+                tasks[slot]=-1
+                active-=1
+            let stream = tcp::acceptMaybe(listener,250)
+            if stream.fd>=0:
+                if stop>=0 && atomicLoad(stop)!=0:
+                    tcp::close(stream)
+                    break
+                var slot = 0
+                while tasks[slot]>=0:
+                    slot+=1
+                try:
+                    tasks[slot]=spawn(web::serveJob,web::Job{stream:stream,router:router,timeoutMs:timeoutMs,maxRequests:maxRequests,done:done,slot:slot,context:context,port:listener.port})
+                catch err:
+                    tcp::close(stream)
+                    throw err
+                active+=1
+                total+=1
+        while active>0:
+            let slot = channelReceiveInt(done)
+            join(tasks[slot])
+            tasks[slot]=-1
+            active-=1
+        finished=true
+    finally:
+        if !finished:
+            for t in tasks:
+                if t>=0:
+                    taskCancel(t)
+            for t in tasks:
+                if t>=0:
+                    web::reapCancelled(t)
+        channelClose(done)
+        if !finished:
+            try:
+                while true:
+                    channelReceiveInt(done)
+            catch err:
+                channelDestroy(done)
+        else:
+            channelDestroy(done)
+
+fn serve(listener: tcp::Listener, router: web::Router, count: int, concurrency: int, timeoutMs: int, maxRequests: int):
+    web::runServer(listener,router,count,concurrency,timeoutMs,maxRequests,tls::Context{id:-1,server:true},-1)
+
+fn serveTLS(listener: tcp::Listener, router: web::Router, count: int, concurrency: int, timeoutMs: int, maxRequests: int, cert: string, key: string):
+    if !tls::available() || len(cert)==0 || len(key)==0:
+        throw "TLS server provider or configuration unavailable"
+    let context = tls::serverContext(cert,key,"")
+    try:
+        web::serveTLSContext(listener,router,count,concurrency,timeoutMs,maxRequests,context)
+    finally:
+        tls::closeContext(context)
+
+fn serveTLSContext(listener: tcp::Listener, router: web::Router, count: int, concurrency: int, timeoutMs: int, maxRequests: int, context: tls::Context):
+    if !context.server || context.id<=0:
+        throw "TLS server context required"
+    web::runServer(listener,router,count,concurrency,timeoutMs,maxRequests,context,-1)
+
+# Application-owned atomic integer: set nonzero to stop admission and drain.
+fn serveUntil(listener: tcp::Listener, router: web::Router, stop: int, concurrency: int, timeoutMs: int, maxRequests: int):
+    if stop<1:
+        throw "invalid stop handle"
+    web::runServer(listener,router,0,concurrency,timeoutMs,maxRequests,tls::Context{id:-1,server:true},stop)

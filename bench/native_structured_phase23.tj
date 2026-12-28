@@ -1,0 +1,12 @@
+fn makeArray(n: int) -> []int:
+    return []int{n, n + 1, n + 2}
+fn readArray(a: []int) -> int:
+    return a[0] * 3 + a[2]
+fn work(n: int) -> int:
+    var sum: int = 0
+    for i := 0; i < n; i++:
+        let a = makeArray(i)
+        sum += readArray(a)
+    return sum
+fn main():
+    println(work(20000))

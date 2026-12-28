@@ -1,0 +1,8 @@
+fn main():
+    let email = "  User.Name@Example.COM  "
+    println(email.strip())
+    println(email.strip().lower())
+    println(email.startswith("  User"), email.endswith("  "))
+    println(email.count("."), email.find("@"))
+    println("12345".isdigit(), "abc".isalpha(), "a1".isalnum(), "   ".isspace())
+    println("  x  ".lstrip(), "  x  ".rstrip())

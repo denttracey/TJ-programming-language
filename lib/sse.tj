@@ -1,0 +1,33 @@
+# Finite server-sent event streams over HTTP/1.1 chunked framing.
+import "lib/tcp"
+import "lib/http"
+namespace sse
+
+fn start(stream: tcp::Stream, request: http::Request, until: int) -> bool:
+    if request.method!="GET" || request.version!="HTTP/1.1" || len(request.body)!=0 || len(http::header(request,"upgrade"))!=0:
+        tcp::sendAll(stream,http::encode(http::text(400,"invalid event request"),false),until)
+        return false
+    tcp::sendAll(stream,http::chunkedHead("text/event-stream; charset=utf-8"),until)
+    return true
+
+fn event(stream: tcp::Stream, name: string, id: string, data: string, until: int):
+    if len(name)>128 || len(id)>128 || len(data.encode())>131072:
+        throw "SSE event limit"
+    for c in (name+id).encode():
+        if c<32 || c==127:
+            throw "invalid SSE field"
+    for c in data.encode():
+        if c==0 || c==13:
+            throw "invalid SSE data"
+    let out = bytearray()
+    if len(name)>0:
+        out.extend(("event: "+name+"\n").encode())
+    if len(id)>0:
+        out.extend(("id: "+id+"\n").encode())
+    for line in split(data,"\n"):
+        out.extend(("data: "+line+"\n").encode())
+    out.append(10)
+    http::writeChunk(stream,out.freeze(),until)
+
+fn finish(stream: tcp::Stream, until: int):
+    http::finishChunks(stream,until)

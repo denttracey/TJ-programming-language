@@ -1,0 +1,62 @@
+import "lib/web_features"
+import "lib/http"
+
+fn exists(store: webfeatures::Sessions,id: string)->bool:
+    match webfeatures::findSession(store,id):
+        Option[webfeatures::Session].Some(value):
+            return secureEquals(value.id,id)
+        None:
+            return false
+    return false
+
+fn main():
+    let store=webfeatures::sessions(4)
+    try:
+        let long=webfeatures::createSession(store,"long",60)
+        let short=webfeatures::createSession(store,"short",1)
+        let medium=webfeatures::createSession(store,"medium",30)
+        let other=webfeatures::createSession(store,"other",40)
+        if !exists(store,long.id) || !exists(store,short.id) || !exists(store,medium.id) || !exists(store,other.id):
+            throw "live indexed lookup"
+        if exists(store,"invalid") || exists(store,secureRandom(32).hex()):
+            throw "invalid token accepted"
+        var full=false
+        try:
+            webfeatures::createSession(store,"overflow",60)
+        catch e:string:
+            full=true
+        if !full:
+            throw "capacity enforcement"
+        webfeatures::revoke(store,medium.id)
+        webfeatures::revoke(store,medium.id)
+        if exists(store,medium.id) || !exists(store,long.id):
+            throw "revoke or heap repair"
+        var i=0
+        while i<24:
+            let next=webfeatures::createSession(store,"churn",20)
+            if !exists(store,next.id):
+                throw "churn lookup"
+            webfeatures::revoke(store,next.id)
+            if exists(store,next.id):
+                throw "stale slot accepted"
+            i+=1
+        if len(store.entries)>4 || len(mapKeys(store.index))>8 || store.heapSize!=3:
+            throw "unbounded slots or digest index"
+        if runProcess("/bin/sleep",["1.2"])!=0:
+            throw "expiry wait"
+        let fresh=webfeatures::createSession(store,"fresh",60)
+        if exists(store,short.id) || !exists(store,fresh.id) || !exists(store,long.id):
+            throw "expiry heap removal"
+        let file=arg(0)+"/sessions"
+        webfeatures::checkpointSessions(store,file)
+        webfeatures::revoke(store,long.id)
+        webfeatures::restoreSessions(store,file)
+        if !exists(store,long.id) || !exists(store,fresh.id) || exists(store,medium.id):
+            throw "restore index"
+        let valid=http::parse(("POST / HTTP/1.1\r\nHost: localhost\r\nOrigin: https://localhost\r\nX-CSRF-Token: "+fresh.csrf+"\r\n\r\n").encode())
+        let invalid=http::parse(("POST / HTTP/1.1\r\nHost: localhost\r\nOrigin: https://localhost\r\nX-CSRF-Token: "+fresh.id+"\r\n\r\n").encode())
+        if !webfeatures::csrfAllowed(valid,fresh,"https://localhost") || webfeatures::csrfAllowed(invalid,fresh,"https://localhost"):
+            throw "constant-time CSRF check"
+        println("session digest index, expiry heap, churn and restore: PASS")
+    finally:
+        webfeatures::closeSessions(store)

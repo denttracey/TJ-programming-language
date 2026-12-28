@@ -1,0 +1,56 @@
+fn empty[T]() -> []T:
+    return []T{}
+fn id[T](value:T) -> T:
+    return value
+fn wrap[A,B](value:A) -> []B:
+    return []B{}
+fn make() -> []int:
+    if true:
+        return empty()
+    return empty()
+fn testInference():
+    let a: []string = empty()
+    var b: []int = empty()
+    b = empty()
+    let c: []bool = wrap(2)
+    let n: int = 21
+    let x = id(n * (n - 19))
+    let y = id(n > 0 && !(n == 0))
+    if len(a)!=0 || len(b)!=0 || len(c)!=0 || len(make())!=0 || x!=42 || !y:
+        throw "inference"
+
+fn shadow[T](T:T) -> T:
+    let values: []T = []T{T}
+    if true:
+        let T: int = 7
+        if T!=7:
+            throw "inner"
+    return T
+fn testShadow():
+    if shadow[int](42)!=42 || shadow[string]("ok")!="ok":
+        throw "outer"
+
+class Box[T]:
+    private value:T
+    fn init(self,v:T):
+        self.value=v
+    fn pick[U](self,other:U) -> U:
+        let keep:T=self.value
+        let U:U=other
+        return U
+    fn outer[U](self,other:U) -> T:
+        return self.value
+class Other:
+    fn pick[U](self,other:U) -> U:
+        return other
+fn testMethods():
+    let box:Box[int]=Box[int](42)
+    let other:Other=Other()
+    if box.pick[string]("ok")!="ok" || box.pick[bool](true)!=true || box.outer[string]("ignored")!=42 || other.pick[int](7)!=7:
+        throw "method"
+
+fn main():
+    testInference()
+    testShadow()
+    testMethods()
+    println("Architecture III generics: PASS")

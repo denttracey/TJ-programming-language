@@ -1,0 +1,63 @@
+struct Point:
+    x: int
+    y: float64
+    enabled: bool
+
+class Counter:
+    value: int
+    fn init(self, n: int):
+        self.value = n
+    fn bump(self, n: int) -> int:
+        self.value = self.value + n
+        return self.value
+
+class Derived extends Counter:
+    extra: int
+    fn init(self, n: int):
+        self.value = n
+        self.extra = 2
+
+fn makePoint(n: int) -> Point:
+    return Point{x: n, y: 42.0, enabled: true}
+
+fn updatePoint(p: Point, n: int) -> int:
+    p.x = n
+    return p.x
+
+fn readPoint(p: Point) -> bool:
+    return p.enabled && p.y == 42.0
+
+fn points(n: int) -> int:
+    let p = makePoint(n)
+    let a = p
+    return updatePoint(p, n + 2) + a.x
+
+fn readCounter(c: Counter) -> int:
+    return c.value
+
+fn setCounter(c: Counter, n: int) -> int:
+    c.value = n
+    return c.value
+
+fn makeCounter(n: int) -> Counter:
+    return Counter(n)
+
+fn invokeCounter(n: int) -> int:
+    let c = makeCounter(n)
+    return c.bump(2)
+
+fn inherited(n: int) -> int:
+    let c = Derived(n)
+    return c.bump(2) + c.extra
+
+fn mapMutation(n: int) -> int:
+    let m = {1: n, 2: n + 2}
+    let a = m
+    m[2] = n + 4
+    m[3] = n + 6
+    return a[1] + a[2] + a[3]
+
+fn main():
+    let p = makePoint(20)
+    let c = makeCounter(10)
+    println(points(19), readPoint(p), readCounter(c), setCounter(c, 42), mapMutation(10), invokeCounter(40), inherited(38))

@@ -1,0 +1,6 @@
+class ModuleValue:
+    value: int
+    fn init(self, value: int):
+        self.value = value
+    fn get(self) -> int:
+        return self.value

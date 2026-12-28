@@ -1,0 +1,25 @@
+fn main():
+    var n: int = 0
+    if true:
+        n += 1
+    else:
+        throw "unreachable else"
+    if false:
+        throw "unreachable if"
+    elif true:
+        n += 2
+    while false:
+        throw "unreachable while"
+    while true:
+        n += 4
+        break
+    for var i: int = 0; true; i += 1:
+        if i < 2:
+            continue
+        n += 8
+        break
+    for var i: int = 0; false; i += 1:
+        throw "unreachable for"
+    if n != 15:
+        throw "boolean literal control flow mismatch"
+    println("Boolean literal control flow: PASS")

@@ -1,0 +1,67 @@
+# Mutable binary objects must retain identity across any-typed containers.
+fn makeSession() -> map[string]any:
+    let session: map[string]any = {"rx": bytearray(), "flag": true, "block": bytes.fromhex("00017f80ff")}
+    return session
+
+fn main():
+    let session = makeSession()
+    let rx = asBytearray(session["rx"])
+    let payload = asBytes(session["block"])
+    rx.reserve(2048)
+    rx.extend(payload)
+    rx.append(255)
+    let alias = asBytearray(session["rx"])
+    if alias.hex() != "00017f80ffff" || alias.length() != 6:
+        throw "map reference or binary payload lost"
+    let snapshot = bytes(rx)
+    let boxedRx: any = rx
+    let boxedPayload: any = payload
+    let boxedFlag: any = true
+    let values: []any = []any{boxedRx, boxedPayload, boxedFlag}
+    let saved = asBytearray(values[0])
+    var i = 0
+    while i < 256:
+        saved.extend(payload)
+        let junk = bytearray(128)
+        junk.writeAt(10, payload)
+        if junk.readAt(10, 5) != payload:
+            throw "binary range lost"
+        i += 1
+    if len(rx) != 1286 || snapshot.hex() != "00017f80ffff" || asBytes(values[1]) != payload:
+        throw "alias or immutable snapshot corrupted"
+    rx.consume(6)
+    if rx.readAt(0, 5) != payload || len(rx) != 1280:
+        throw "consume failed"
+    rx.clear()
+    if rx.length() != 0:
+        throw "clear failed"
+    let piece = bytearray(10)
+    piece.writeAt(5, payload)
+    piece.writeAt(0, payload)
+    if sha1Bytes(piece) != sha1Bytes(payload.concat(payload)):
+        throw "piece hash mismatch"
+    if !writeFileBytesAt(arg(0), 0, piece, 10):
+        throw "direct binary write failed"
+    if readFileBytesAt(arg(0), 0, 10) != bytes(piece):
+        throw "direct binary read failed"
+    let duplicated = bytearray()
+    duplicated.extend(payload)
+    duplicated.extend(duplicated)
+    if duplicated.hex() != "00017f80ff00017f80ff":
+        throw "duplicated append failed"
+    var bad: any = "not bytes"
+    var caught = false
+    try:
+        asBytes(bad)
+    catch err:
+        caught = true
+    if !caught:
+        throw "invalid cast accepted"
+    caught = false
+    try:
+        piece.writeAt(8, payload)
+    catch err:
+        caught = true
+    if !caught:
+        throw "out-of-range write accepted"
+    println("Native bytearray: PASS")

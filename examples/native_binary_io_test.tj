@@ -1,0 +1,25 @@
+fn main():
+    let b: bytes = bytesFromHex("00017f80ff")
+    let path = arg(0)
+    if !writeFileBytesAt(path, 2, b, 9):
+        throw "write failed"
+    let got: bytes = readFileBytesAt(path, 2, 5)
+    if got != b || sha1Bytes(got) != sha1Hex("00017f80ff"):
+        throw "binary read or hash mismatch"
+    if len(readFileBytesAt(path, 8, 2)) != 0 || writeFileBytesAt(path, 8, b, 9):
+        throw "range validation failed"
+    let fd = tcpConnect("127.0.0.1", toInt(arg(1)))
+    if fd < 0 || !tcpSendBytes(fd, b):
+        throw "send failed"
+    var result: bytes = bytesFromHex("")
+    while len(result) < len(b):
+        if tcpPollReadable(fd, 2000) != 1:
+            throw "poll failed"
+        let chunk: bytes = tcpRecvBytes(fd, 1)
+        if len(chunk) != 1:
+            throw "recv failed"
+        result = result.concat(chunk)
+    if result != b:
+        throw "binary socket roundtrip mismatch"
+    tcpClose(fd)
+    println("Native binary IO: PASS")

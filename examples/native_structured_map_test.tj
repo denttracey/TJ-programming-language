@@ -1,0 +1,20 @@
+fn makeMap(n: int) -> map[int]int:
+    return {1: n, 2: n + 2}
+
+fn readMap(m: map[int]int, key: int) -> int:
+    return m[key]
+
+fn mapSum(n: int) -> int:
+    let m = makeMap(n)
+    return readMap(m, 1) + m[2]
+
+fn floatMap(n: float64) -> float64:
+    let m = {1: n, 2: n + 2.0}
+    return m[2]
+
+fn boolMap(n: bool) -> bool:
+    let m = {1: n, 2: !n}
+    return m[2]
+
+fn main():
+    println(mapSum(20), floatMap(40.0) == 42.0, boolMap(false))

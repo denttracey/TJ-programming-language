@@ -1,0 +1,32 @@
+fn main():
+    let fd = tcpConnectStart("127.0.0.1", toInt(arg(1)))
+    if fd < 0:
+        exit(1)
+    let deadline = monotonicMillis() + 3000
+    var state = tcpConnectStatus(fd)
+    while state == 0 && monotonicMillis() < deadline:
+        state = tcpConnectStatus(fd)
+    if state != 1:
+        exit(2)
+    let buffer = bytearray()
+    if tcpRecvInto(fd, buffer, 32) != 0:
+        exit(3)
+    let payload = bytes.fromhex("00017f80ff")
+    var offset = 0
+    while offset < len(payload) && monotonicMillis() < deadline:
+        let n = tcpSendSomeBytes(fd, payload, offset)
+        if n < 0:
+            exit(4)
+        offset += n
+    while len(buffer) < len(payload) && monotonicMillis() < deadline:
+        if tcpRecvInto(fd, buffer, 32) < 0:
+            exit(5)
+    if buffer.hex() != payload.hex():
+        exit(6)
+    var eof = 0
+    while eof == 0 && monotonicMillis() < deadline:
+        eof = tcpRecvInto(fd, buffer, 32)
+    if eof != -1:
+        exit(7)
+    tcpClose(fd)
+    println("TJ nonblocking transport: PASS")

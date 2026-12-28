@@ -1,0 +1,43 @@
+import "../selfhost/ir/model"
+fn verifyCFG(f:SIRFunction):
+    let a=sirControlFlow(f)
+    let b=sirControlFlowReference(f)
+    if a.ok!=b.ok || a.message!=b.message:
+        throw "CFG status mismatch"
+    if a.ok:
+        if compilerPackedLen(a.predOffsets)!=compilerPackedLen(b.predOffsets) || compilerPackedLen(a.predEdges)!=compilerPackedLen(b.predEdges) || compilerPackedLen(a.intervals)!=compilerPackedLen(b.intervals):
+            throw "CFG length mismatch"
+        var i=0
+        while i<compilerPackedLen(a.predOffsets):
+            if compilerPackedGet(a.predOffsets,i)!=compilerPackedGet(b.predOffsets,i):
+                throw "offset mismatch"
+            i+=1
+        i=0
+        while i<compilerPackedLen(a.predEdges):
+            if compilerPackedGet(a.predEdges,i)!=compilerPackedGet(b.predEdges,i):
+                throw "edge mismatch"
+            i+=1
+        i=0
+        while i<compilerPackedLen(a.intervals):
+            if compilerPackedGet(a.intervals,i)!=compilerPackedGet(b.intervals,i):
+                throw "interval mismatch"
+            i+=1
+fn main():
+    let f=sirNew("cfg",["i1"],"i64",sirEmptyRegistry())
+    let a=sirAddBlock(f)
+    let b=sirAddBlock(f)
+    let c=sirAddBlock(f)
+    let d=sirAddBlock(f)
+    f.blocks[0].end=SIRTerminator{kind:"cond",value:0,targets:[b,a]}
+    f.blocks[a].end=SIRTerminator{kind:"br",value:-1,targets:[c]}
+    f.blocks[b].end=SIRTerminator{kind:"br",value:-1,targets:[c]}
+    f.blocks[c].end=SIRTerminator{kind:"cond",value:0,targets:[a,d]}
+    f.blocks[d].end=SIRTerminator{kind:"ret",value:0,targets:[]int{}}
+    verifyCFG(f)
+    f.blocks[c].end=SIRTerminator{kind:"br",value:-1,targets:[a]}
+    verifyCFG(f)
+    f.blocks[c].end=SIRTerminator{kind:"cond",value:0,targets:[a,a]}
+    verifyCFG(f)
+    f.blocks[c].end=SIRTerminator{kind:"cond",value:0,targets:[0,d]}
+    verifyCFG(f)
+    println("R23 CFG reference parity: PASS")

@@ -1,0 +1,11 @@
+import "lib/bittorrent"
+fn main():
+    let result = btHttpTrackerAnnounce("http://127.0.0.1:" + arg(0) + "/announce", "37a6be7cc60aae45e6fc7e669b32663a296e4efd", "2d544a3030312d31323334353637383930313233", 6881, 0, 0, 100)
+    if result.ok != true:
+        println(result.error)
+        exit(1)
+    if btCompactPeerCount(result.peersHex) != 1 || btCompactPeerAt(result.peersHex, 0) != "192.168.1.1:6881":
+        exit(2)
+    if result.interval != 1800:
+        exit(3)
+    println("HTTP tracker announce: PASS")

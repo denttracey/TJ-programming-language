@@ -1,0 +1,54 @@
+# Private nested objects are published transitively at spawn, channel send,
+# and writes into shared arrays, maps and structs.
+struct Payload:
+    values: []int
+    text: string
+
+struct Shared:
+    ready: int
+    done: int
+    entries: []Payload
+    table: map[int]Payload
+    slot: Payload
+
+fn publishLater(shared: Shared) -> int:
+    let a = Payload{values: []int{1}, text: "array"}
+    let b = Payload{values: []int{2}, text: "map"}
+    let c = Payload{values: []int{3}, text: "field"}
+    push(shared.entries, a)
+    shared.table[1] = b
+    shared.slot = c
+    channelSend(shared.ready, 1)
+    if channelReceiveInt(shared.done) != 1:
+        throw "publication synchronization failed"
+    if a.values[0] != 11 || b.values[0] != 22 || c.values[0] != 33:
+        throw "nested shared mutation not visible"
+    let payload = bytearray(0)
+    payload.append(4)
+    channelSend(shared.ready, payload)
+    if channelReceiveInt(shared.done) != 2 || payload.freeze().hex() != "042c":
+        throw "channel publication mutation failed"
+    return 1
+
+fn main():
+    let ready = channelCreate(1)
+    let done = channelCreate(1)
+    let initial = Payload{values: []int{0}, text: "initial"}
+    let shared = Shared{ready: ready, done: done, entries: []Payload{initial}, table: {0: initial}, slot: initial}
+    let task = spawn(publishLater, shared)
+    if channelReceiveInt(ready) != 1:
+        throw "publication startup failed"
+    shared.entries[1].values[0] = 11
+    shared.table[1].values[0] = 22
+    shared.slot.values[0] = 33
+    channelSend(done, 1)
+    let payload = asBytearray(channelReceive(ready))
+    payload.append(44)
+    channelSend(done, 2)
+    if join(task) != 1:
+        throw "publication task failed"
+    channelClose(ready)
+    channelClose(done)
+    channelDestroy(ready)
+    channelDestroy(done)
+    println("Native private ownership and transitive publication: PASS")

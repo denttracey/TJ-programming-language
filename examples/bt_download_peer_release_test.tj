@@ -1,0 +1,18 @@
+import "lib/bt_download"
+
+fn main():
+    let torrent = torrentFromLayout("fixture", 32768, 32768, bytes.fromhex("0000000000000000000000000000000000000000"), []TorrentFile{}, bytes.fromhex("0000000000000000000000000000000000000000"))
+    var engine = btDownloadCreate(torrent, "/tmp/tj-bt-peer-release-test.bin")
+    btDownloadWriteSlot(engine, "0:0").primary = btBlockRequest(0, 0, 0, 16384)
+    btDownloadWriteSlot(engine, "0:16384").primary = btBlockRequest(0, 0, 16384, 16384)
+    engine.slotInts["pc:0"] = 2
+    engine.pendingCount = 2
+    engine.requestsSent = 2
+    engine = btDownloadReleasePeer(engine, 0)
+    if engine.pendingCount != 0 || engine.slotInts["pc:0"] != 0 || engine.releasedRequests != 2:
+        println("disconnected peer request release: FAIL")
+        exit(1)
+    if btDownloadReadSlot(engine, "0:0").primary.active || btDownloadReadSlot(engine, "0:16384").primary.active:
+        println("abandoned block requests remain reserved: FAIL")
+        exit(1)
+    println("BitTorrent disconnected-peer request recovery: PASS")

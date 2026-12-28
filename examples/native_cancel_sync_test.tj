@@ -1,0 +1,67 @@
+# Cancellation of blocked send, mutex lock and join must leave the associated
+# synchronization object and one-use task handle reusable.
+struct WaitJob:
+    ready: int
+    resource: int
+    kind: int
+fn blocked(job: WaitJob) -> int:
+    let keep = []string{"cancel-root"}
+    channelSend(job.ready, 1)
+    try:
+        if job.kind == 1:
+            channelSend(job.resource, 99)
+        else:
+            if job.kind == 2:
+                mutexLock(job.resource)
+                mutexUnlock(job.resource)
+            else:
+                join(job.resource)
+    catch err:
+        if !taskCancelled() || keep[0] != "cancel-root":
+            throw "cancelled synchronization lost state"
+        return 23
+    throw "blocked operation unexpectedly completed"
+    return 0
+fn cancelBlocked(ready: int, resource: int, kind: int):
+    let t = spawn(blocked, WaitJob{ready: ready, resource: resource, kind: kind})
+    if channelReceiveInt(ready) != 1:
+        throw "blocked worker startup failed"
+    taskYield()
+    if !taskCancel(t) || join(t) != 23:
+        throw "blocked operation cancellation failed"
+fn waitingChild(release: int) -> int:
+    return channelReceiveInt(release)
+fn main():
+    let ready = channelCreate(1)
+    let filled = channelCreate(1)
+    channelSend(filled, 7)
+    cancelBlocked(ready, filled, 1)
+    if channelReceiveInt(filled) != 7:
+        throw "cancelled sender changed buffered value"
+    channelSend(filled, 8)
+    if channelReceiveInt(filled) != 8:
+        throw "cancelled send left queue unusable"
+    channelClose(filled)
+    channelDestroy(filled)
+    let rendezvous = channelCreate(0)
+    cancelBlocked(ready, rendezvous, 1)
+    channelClose(rendezvous)
+    channelDestroy(rendezvous)
+    let mutex = mutexCreate()
+    mutexLock(mutex)
+    cancelBlocked(ready, mutex, 2)
+    mutexUnlock(mutex)
+    mutexLock(mutex)
+    mutexUnlock(mutex)
+    mutexDestroy(mutex)
+    let release = channelCreate(1)
+    let child = spawn(waitingChild, release)
+    cancelBlocked(ready, child, 3)
+    channelSend(release, 41)
+    if join(child) != 41:
+        throw "cancelled join consumed child handle"
+    channelClose(release)
+    channelDestroy(release)
+    channelClose(ready)
+    channelDestroy(ready)
+    println("Cancellation of send, mutex and join; resource reuse: PASS")

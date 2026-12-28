@@ -1,0 +1,35 @@
+import "lib/json"
+import "lib/web_features"
+fn accepted(data: bytes) -> bool:
+    let parser = json::incremental()
+    try:
+        var i = 0
+        while i<len(data):
+            json::feed(parser,bytesSlice(data,i,1))
+            i+=1
+        json::finish(parser)
+        return true
+    catch err:
+        return false
+fn main():
+    let items = []string{"[1,]","{\"a\":}","{\"a\":1,}","{\"a\" 1}","[true false]","true false","01","1e","1.","-","nullx","\"\\uD800\"","\"\\q\"","\"unterminated","{","["}
+    for item in items:
+        if accepted(item.encode()):
+            throw "invalid incremental JSON accepted"
+    if accepted(bytesFromHex("22ff22")):
+        throw "invalid UTF8 accepted"
+    var deep = ""
+    var i = 0
+    while i<65:
+        deep+="["
+        i+=1
+    deep+="0"
+    i=0
+    while i<65:
+        deep+="]"
+        i+=1
+    if accepted(deep.encode()):
+        throw "JSON depth limit not applied"
+    if !accepted(" [null,true,\"\\uD83D\\uDE00\",-1.2E+4] ".encode()):
+        throw "valid incremental JSON rejected"
+    println("security edges PASS")

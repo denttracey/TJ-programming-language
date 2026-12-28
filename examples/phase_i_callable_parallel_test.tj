@@ -1,0 +1,20 @@
+fn twice(n: int) -> int:
+    return n*2
+
+struct Work:
+    callbacks: []Callable[int,int]
+
+fn worker(work: Work) -> int:
+    var total = 0
+    for f in work.callbacks:
+        total+=f(21)
+    return total
+
+fn main():
+    let callbacks: []Callable[int,int] = []Callable[int,int]{fnref[int,int](twice),fnref[int,int](twice)}
+    let work = Work{callbacks:callbacks}
+    let a = spawn(worker,work)
+    let b = spawn(worker,work)
+    if join(a)!=84 || join(b)!=84:
+        throw "callable iteration mismatch"
+    println("parallel callable iteration PASS")

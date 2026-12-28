@@ -1,0 +1,1302 @@
+# TJ-written static checker. Mirrors the Go checker: declaration collection,
+# nested lexical scopes, function/struct signatures, aggregate typing and flow.
+struct FnInfo:
+    name: string
+    params: []Param
+    ret: int
+
+struct StructInfo:
+    name: string
+    parent: string
+    parentID: int
+    contracts: []int
+    fields: []Param
+    kind: int
+    relations: []int
+
+struct SymbolStore:
+    names: []string
+    ids: bytearray
+    types: bytearray
+    depths: bytearray
+    mutables: bytearray
+
+fn newSymbolStore()->SymbolStore:
+    return SymbolStore{names:[]string{},ids:bytearray(),types:bytearray(),depths:bytearray(),mutables:bytearray()}
+
+fn appendSymbol(s:SymbolStore,id:int,name:string,typ:int,depth:int,mutable:bool):
+    let i=len(s.names)
+    var flag=0
+    if mutable:
+        flag=1
+    if i==compilerPackedLen(s.ids):
+        compilerPackedPush(s.ids,id)
+        compilerPackedPush(s.types,typ)
+        compilerPackedPush(s.depths,depth)
+        compilerPackedPush(s.mutables,flag)
+    else:
+        compilerPackedSet(s.ids,i,id)
+        compilerPackedSet(s.types,i,typ)
+        compilerPackedSet(s.depths,i,depth)
+        compilerPackedSet(s.mutables,i,flag)
+    push(s.names,name)
+
+struct Checker:
+    funcs: []FnInfo
+    funcIndex: map[string]int
+    structIndex: map[string]int
+    structTypeIndex: map[int]int
+    structs: []StructInfo
+    vars: SymbolStore
+    nextSymbol: int
+    ret: int
+    depth: int
+    loops: int
+    error: string
+    currentClass: string
+    currentFunction: string
+    internals: bool
+
+fn isSuperReceiver(ast: ASTStore, e: int) -> bool:
+    return (compilerPackedGet(ast.kinds, e) == kindName() && ast.texts[e] == "super") || (compilerPackedGet(ast.kinds, e) == kindCall() && astEdgeLen(ast,compilerPackedGet(ast.children,e)) == 1 && compilerPackedGet(ast.kinds, astEdgeGet(ast,compilerPackedGet(ast.children,e), 0)) == kindName() && ast.texts[astEdgeGet(ast,compilerPackedGet(ast.children,e), 0)] == "super")
+
+fn lookupClassMethod(c: Checker, className: string, methodName: string) -> int:
+    var current = className
+    var depth = 0
+    while current != "" && depth < len(c.structs):
+        let fi = lookupFunction(c, current + "." + methodName)
+        if fi >= 0:
+            return fi
+        let ci = lookupStruct(c, current)
+        if ci < 0:
+            return -1
+        current = c.structs[ci].parent
+        depth += 1
+    return -1
+
+fn compatibleType(want: string, got: string) -> bool:
+    return want == got || want == "any" || (want == "float64" && got == "int") || (want == "int64" && got == "int")
+
+fn typeStarts(t: string, prefix: string) -> bool:
+    return len(t) >= len(prefix) && substr(t, 0, len(prefix)) == prefix
+
+fn mapKeyType(t: string) -> string:
+    var i = 4
+    while i < len(t) && charAt(t, i) != "]":
+        i = i + 1
+    if i >= len(t):
+        return "any"
+    return substr(t, 4, i - 4)
+
+fn mapValueType(t: string) -> string:
+    var i = 4
+    while i < len(t) && charAt(t, i) != "]":
+        i = i + 1
+    if i >= len(t):
+        return "any"
+    return substr(t, i + 1, len(t) - i - 1)
+
+# One-based indexes preserve the first declaration lookup; zero means absent.
+fn lookupFunction(c: Checker, name: string) -> int:
+    let value: int = mapGet(c.funcIndex, name, 0)
+    return value - 1
+
+fn lookupStruct(c: Checker, name: string) -> int:
+    let value: int = mapGet(c.structIndex, name, 0)
+    return value - 1
+
+fn lookupStructID(c: Checker, id: int) -> int:
+    let value: int = mapGet(c.structTypeIndex, id, 0)
+    return value - 1
+
+fn lookupSymbol(c: Checker, name: string) -> int:
+    var i = len(c.vars.names) - 1
+    while i >= 0:
+        if c.vars.names[i] == name:
+            return i
+        i = i - 1
+    return -1
+
+fn declareSymbol(ast: ASTStore, c: Checker, name: string, typ: string, mutable: bool):
+    declareSymbolID(c, name, astTypeID(ast, typ), mutable)
+
+fn declareSymbolID(c: Checker, name: string, typ: int, mutable: bool):
+    var i = len(c.vars.names) - 1
+    while i >= 0:
+        if compilerPackedGet(c.vars.depths,i) == c.depth && c.vars.names[i] == name:
+            c.error = "'" + name + "' is already declared in this scope"
+            return
+        i = i - 1
+    c.nextSymbol += 1
+    appendSymbol(c.vars,c.nextSymbol,name,typ,c.depth,mutable)
+
+fn pushScope(c: Checker):
+    c.depth = c.depth + 1
+
+fn popScope(c: Checker):
+    var n = len(c.vars.names)
+    while n > 0 && compilerPackedGet(c.vars.depths,n-1) == c.depth:
+        n -= 1
+    compilerArrayTruncate(c.vars.names, n)
+    c.depth -= 1
+
+fn knownTypeID(ast: ASTStore, c: Checker, typ: int) -> bool:
+    if typ >= 2 && typ <= 11:
+        return true
+    let kind = astTypeKind(ast, typ)
+    if kind == 1:
+        let elem = astTypeElement(ast, typ)
+        return elem != 11 && knownTypeID(ast, c, elem)
+    if kind == 2:
+        let key = astTypeKey(ast, typ)
+        let elem = astTypeElement(ast, typ)
+        return (key == 7 || key == 2 || key == 6 || key == 10 || key == 4 || key == 8) && elem != 11 && knownTypeID(ast, c, elem)
+    return lookupStructID(c, typ) >= 0
+
+fn knownType(ast: ASTStore, c: Checker, typ: string) -> bool:
+    return knownTypeID(ast, c, astTypeID(ast, typ))
+
+fn structFieldTypeID(ast: ASTStore, c: Checker, typ: int, field: string) -> int:
+    var current: int = typ
+    var depth: int = 0
+    while current > 1 && depth < len(c.structs):
+        let si = lookupStructID(c, current)
+        if si < 0:
+            return 1
+        var i = 0
+        while i < len(c.structs[si].fields):
+            if c.structs[si].fields[i].name == field:
+                return c.structs[si].fields[i].type
+            i = i + 1
+        current = c.structs[si].parentID
+        depth = depth + 1
+    return 1
+
+fn structFieldType(ast: ASTStore, c: Checker, typ: string, field: string) -> string:
+    return astTypeName(ast, structFieldTypeID(ast, c, astTypeID(ast, typ), field))
+
+# Fixed IDs for the primitive type vocabulary are seeded by astNew. Numeric
+# expression recursion avoids string decoding for arithmetic, names and tests.
+# Complex types are interned only by the serial checker; no worker writes to
+# the published type registry.
+fn checkNumericType(t: int) -> bool:
+    return t >= 2 && t <= 5
+
+fn checkExpression(ast: ASTStore, c: Checker, e: int) -> string:
+    return astTypeName(ast, checkExpressionID(ast, c, e))
+
+# Private conversion node inserted only after checking a numeric map key.
+fn checkWidenMapKey(ast: ASTStore, parent: int, pos: int, want: int, got: int):
+    if want!=4 || got!=2:
+        return
+    let edges=compilerPackedGet(ast.children,parent)
+    let old=astEdgeGet(ast,edges,pos)
+    let cast=nodeAt(ast,kindUnary(),"__tj_numeric_map_key_float",false,[old],[]int{},[]Param{},false,compilerPackedGet(ast.lines,old),compilerPackedGet(ast.columns,old))
+    let count=astEdgeLen(ast,edges)
+    let fresh=compilerPackedCopy(ast.edgeData,ast.edgeData,edges,count+1)
+    if fresh==4294967295:
+        throw "invalid AST rewrite span"
+    compilerPackedSet(ast.edgeData,fresh+1+pos,cast)
+    compilerPackedSet(ast.children,parent,fresh)
+
+fn checkExpressionID(ast: ASTStore, c: Checker, e: int) -> int:
+    if c.error != "":
+        return 10
+    let kind = compilerPackedGet(ast.kinds, e)
+    if kind == kindNumber():
+        let text = ast.texts[e]
+        if text.find(".") >= 0 || text.find("e") >= 0 || text.find("E") >= 0:
+            return 4
+        return 2
+    if kind == kindString():
+        return 7
+    if kind == kindBool():
+        return 6
+    if kind == kindName():
+        let vi = lookupSymbol(c, ast.texts[e])
+        if vi >= 0:
+            astRecordSymbol(ast,e,compilerPackedGet(c.vars.ids,vi))
+            return compilerPackedGet(c.vars.types,vi)
+        if lookupFunction(c, ast.texts[e]) >= 0:
+            return 12
+        c.error = "undefined variable '" + ast.texts[e] + "'"
+        return 10
+    if kind == kindUnary():
+        let typ = checkExpressionID(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,e), 0))
+        if ast.texts[e]=="__tj_numeric_map_key_float":
+            return 4
+        if ast.texts[e] == "!":
+            if typ != 6:
+                c.error = "operator ! requires bool, got " + astTypeName(ast, typ)
+            return 6
+        if !checkNumericType(typ):
+            c.error = "unary - requires a number, got " + astTypeName(ast, typ)
+        return typ
+    if kind == kindBinary():
+        let edges = compilerPackedGet(ast.children,e)
+        let a = checkExpressionID(ast, c, astEdgeGet(ast,edges, 0))
+        let b = checkExpressionID(ast, c, astEdgeGet(ast,edges, 1))
+        let op = ast.texts[e]
+        if op == "&&" || op == "||":
+            if a != 6 || b != 6:
+                c.error = "logical operators require bool operands"
+            return 6
+        if op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=":
+            if !assignableTypeID(ast, c, a, b) && !assignableTypeID(ast, c, b, a):
+                c.error = "cannot compare " + astTypeName(ast, a) + " with " + astTypeName(ast, b)
+            return 6
+        if op == "+" && a == 7 && b == 7:
+            return 7
+        if !checkNumericType(a) || !checkNumericType(b):
+            c.error = "arithmetic requires numeric operands"
+            return 10
+        if a == 4 || a == 5 || b == 4 || b == 5:
+            return 4
+        return 2
+    return checkComplexExpressionID(ast, c, e)
+
+fn callableNominalType(typ: string) -> bool:
+    return typ.startswith("__tj_local_template_8_Callable_") || typ.startswith("__tj_local_callable_") || (typ.startswith("__tj_local_template_") && typ.find("___tj_local_callable_type_")>=0)
+
+fn checkComplexExpressionID(ast: ASTStore, c: Checker, e: int) -> int:
+    let kind = compilerPackedGet(ast.kinds, e)
+    if kind == kindArray():
+        if ast.texts[e] != "":
+            let declared=compilerPackedGet(ast.typeRefs,e)
+            if !knownTypeID(ast, c, declared):
+                c.error = "unknown array type " + ast.texts[e]
+            let want=astTypeElement(ast,declared)
+            var i = 0
+            while i < astEdgeLen(ast,compilerPackedGet(ast.children,e)):
+                let got = checkExpressionID(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,e), i))
+                if !assignableExpression(ast, c, want, got, astEdgeGet(ast,compilerPackedGet(ast.children,e), i)):
+                    c.error = "typed array element mismatch: expected " + astTypeName(ast, want) + ", got " + astTypeName(ast, got)
+                i += 1
+            return declared
+        if astEdgeLen(ast,compilerPackedGet(ast.children,e)) == 0:
+            return astArrayTypeID(ast, 10)
+        let first = checkExpressionID(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,e), 0))
+        var i = 1
+        while i < astEdgeLen(ast,compilerPackedGet(ast.children,e)):
+            let next = checkExpressionID(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,e), i))
+            if !assignableTypeID(ast, c, first, next):
+                c.error = "array elements have inconsistent types"
+            i += 1
+        return astArrayTypeID(ast, first)
+    if kind == kindMap():
+        if astEdgeLen(ast,compilerPackedGet(ast.children,e)) == 0:
+            return astMapTypeID(ast, 10, 10)
+        let first = astEdgeGet(ast,compilerPackedGet(ast.children,e), 0)
+        let keyType = checkExpressionID(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,first), 0))
+        var valueType = checkExpressionID(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,first), 1))
+        var i = 1
+        while i < astEdgeLen(ast,compilerPackedGet(ast.children,e)):
+            let entry = astEdgeGet(ast,compilerPackedGet(ast.children,e), i)
+            let kt = checkExpressionID(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,entry), 0))
+            let vt = checkExpressionID(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,entry), 1))
+            if !assignableTypeID(ast, c, keyType, kt):
+                c.error = "map entries must use consistent key types"
+            checkWidenMapKey(ast,entry,0,keyType,kt)
+            if !assignableTypeID(ast, c, valueType, vt):
+                valueType = 10
+            i += 1
+        return astMapTypeID(ast, keyType, valueType)
+    if compilerPackedGet(ast.kinds, e) == kindStructlit():
+        let si = lookupStruct(c, ast.texts[e])
+        if si < 0:
+            c.error = "unknown struct type '" + ast.texts[e] + "'"
+            return 10
+        if c.structs[si].kind == kindInterface():
+            c.error = "cannot instantiate interface " + ast.texts[e]
+            return 10
+        let seenFields: map[string]bool = {}
+        var i = 0
+        while i < astEdgeLen(ast,compilerPackedGet(ast.children,e)):
+            let field = astEdgeGet(ast,compilerPackedGet(ast.children,e), i)
+            if mapHas(seenFields, ast.texts[field]):
+                c.error = "duplicate struct literal field " + ast.texts[field]
+                return 10
+            seenFields[ast.texts[field]] = true
+            let want = structFieldTypeID(ast, c, astTypeID(ast, ast.texts[e]), ast.texts[field])
+            if want == 1:
+                c.error = "struct " + ast.texts[e] + " has no field '" + ast.texts[field] + "'"
+            else:
+                let got = checkExpressionID(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,field), 0))
+                if !assignableExpression(ast, c, want, got, astEdgeGet(ast,compilerPackedGet(ast.children,field), 0)):
+                    c.error = "field " + ast.texts[e] + "." + ast.texts[field] + " expects " + astTypeName(ast, want) + ", got " + astTypeName(ast, got)
+            i = i + 1
+        i = 0
+        while i < len(c.structs[si].fields):
+            let fieldName = c.structs[si].fields[i].name
+            var found = false
+            var j = 0
+            while j < astEdgeLen(ast,compilerPackedGet(ast.children,e)):
+                if ast.texts[astEdgeGet(ast,compilerPackedGet(ast.children,e), j)] == fieldName:
+                    found = true
+                j = j + 1
+            if !found:
+                c.error = "missing field '" + fieldName + "' in " + ast.texts[e] + " literal"
+            i = i + 1
+        return astTypeID(ast, ast.texts[e])
+    if kind == kindIndex():
+        let targetID = checkExpressionID(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,e), 0))
+        let ix = checkExpressionID(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,e), 1))
+        let targetKind = astTypeKind(ast, targetID)
+        if targetKind == 1:
+            if ix != 2:
+                c.error = "array index must be int"
+            return astTypeElement(ast, targetID)
+        if targetKind == 2:
+            let keyType = astTypeKey(ast, targetID)
+            if !assignableTypeID(ast, c, keyType, ix):
+                c.error = "map key type mismatch: expected " + astTypeName(ast, keyType) + ", got " + astTypeName(ast, ix)
+            checkWidenMapKey(ast,e,1,keyType,ix)
+            return astTypeElement(ast, targetID)
+        if targetID == 8 || targetID == 9:
+            if ix != 2:
+                c.error = "bytes index must be int"
+            return 2
+        if targetID == 7:
+            if ix != 2:
+                c.error = "string index must be int"
+            return 7
+        c.error = "cannot index value of type " + astTypeName(ast, targetID)
+        return 10
+    if compilerPackedGet(ast.kinds, e) == kindField():
+        let target = astEdgeGet(ast,compilerPackedGet(ast.children,e), 0)
+        let targetType = checkExpressionID(ast, c, target)
+        let fieldType = structFieldTypeID(ast, c, targetType, ast.texts[e])
+        if fieldType == 1:
+            c.error = "struct " + astTypeName(ast, targetType) + " has no field '" + ast.texts[e] + "'"
+            return 10
+        return fieldType
+    if compilerPackedGet(ast.kinds, e) == kindCall():
+        var callee = astEdgeGet(ast,compilerPackedGet(ast.children,e), 0)
+        let ck = compilerPackedGet(ast.kinds,callee)
+        var candidate = false
+        if ck == kindName():
+            candidate = lookupSymbol(c,ast.texts[callee]) >= 0
+        elif ck == kindField():
+            let recv = astEdgeGet(ast,compilerPackedGet(ast.children,callee),0)
+            if !isSuperReceiver(ast,recv):
+                if compilerPackedGet(ast.kinds,recv)!=kindName() || lookupSymbol(c,ast.texts[recv])>=0:
+                    let rt = checkExpressionID(ast,c,recv)
+                    candidate = structFieldTypeID(ast,c,rt,ast.texts[callee]) != 1 && lookupClassMethod(c,astTypeName(ast,rt),ast.texts[callee]) < 0
+        else:
+            candidate = true
+        if candidate:
+            let typ = checkExpression(ast,c,callee)
+            if callableNominalType(typ):
+                let field = nodeAt(ast,kindField(),"call",false,one(callee),[]int{},[]Param{},false,compilerPackedGet(ast.lines,callee),compilerPackedGet(ast.columns,callee))
+                let edges = astUnpackEdges(ast,compilerPackedGet(ast.children,e))
+                edges[0] = field
+                compilerPackedSet(ast.children,e,astAppendEdges(ast,edges))
+                callee = field
+            elif ck == kindName():
+                c.error = "local value of type "+typ+" is not callable"
+                return 10
+        # Native string instance methods are checked as language primitives.
+        # The receiver is an expression (not restricted to a local variable),
+        # which also permits chains such as input(...).strip().lower().
+        var receiverType = ""
+        if compilerPackedGet(ast.kinds, callee) == kindField() && astEdgeLen(ast,compilerPackedGet(ast.children,callee)) > 0:
+            if isSuperReceiver(ast, astEdgeGet(ast,compilerPackedGet(ast.children,callee), 0)):
+                let ci = lookupStruct(c, c.currentClass)
+                if ci < 0 || lookupSymbol(c, "self") < 0:
+                    c.error = "super requires an instance method with a parent class"
+                    return 10
+                receiverType = c.structs[ci].parent
+                if receiverType == "":
+                    c.error = "super requires a parent class"
+                    return 10
+            else if compilerPackedGet(ast.kinds, astEdgeGet(ast,compilerPackedGet(ast.children,callee), 0)) == kindName():
+                if ast.texts[astEdgeGet(ast,compilerPackedGet(ast.children,callee), 0)] == "bytes" && ast.texts[callee] == "fromhex":
+                    if astEdgeLen(ast,compilerPackedGet(ast.children,e)) != 2 || checkExpressionID(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,e), 1)) != 7:
+                        c.error = "bytes.fromhex expects one string"
+                    return 8
+                let bi = lookupSymbol(c, ast.texts[astEdgeGet(ast,compilerPackedGet(ast.children,callee), 0)])
+                if bi >= 0:
+                    receiverType = astTypeName(ast, compilerPackedGet(c.vars.types,bi))
+            else:
+                receiverType = checkExpression(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,callee), 0))
+            let spec = builtinMethodSpec(receiverType, ast.texts[callee])
+            if len(spec) > 0:
+                if astEdgeLen(ast,compilerPackedGet(ast.children,e)) - 1 != len(spec) - 2:
+                    c.error = "wrong argument count for " + receiverType + "." + ast.texts[callee]
+                    return 10
+                var ai = 1
+                while ai < astEdgeLen(ast,compilerPackedGet(ast.children,e)):
+                    let actual = astTypeName(ast, checkExpressionID(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,e), ai)))
+                    let expected = spec[ai + 1]
+                    if actual != expected && !(expected == "binary" && (actual == "bytes" || actual == "bytearray")):
+                        c.error = "wrong argument type for " + receiverType + "." + ast.texts[callee]
+                    ai += 1
+                return astTypeID(ast, spec[1])
+        if compilerPackedGet(ast.kinds, callee) == kindField() && astEdgeLen(ast,compilerPackedGet(ast.children,callee)) > 0:
+            var classOnly = false
+            if compilerPackedGet(ast.kinds, astEdgeGet(ast,compilerPackedGet(ast.children,callee), 0)) == kindName() && !isSuperReceiver(ast, astEdgeGet(ast,compilerPackedGet(ast.children,callee), 0)) && lookupSymbol(c, ast.texts[astEdgeGet(ast,compilerPackedGet(ast.children,callee), 0)]) < 0 && lookupStruct(c, ast.texts[astEdgeGet(ast,compilerPackedGet(ast.children,callee), 0)]) >= 0:
+                receiverType = ast.texts[astEdgeGet(ast,compilerPackedGet(ast.children,callee), 0)]
+                classOnly = true
+            if lookupStruct(c, receiverType) >= 0:
+                let fi = lookupClassMethod(c, receiverType, ast.texts[callee])
+                if fi < 0:
+                    c.error = "unknown method " + receiverType + "." + ast.texts[callee]
+                    return 10
+                let info = c.funcs[fi]
+                var offset = 0
+                if len(info.params) > 0 && info.params[0].name == "self":
+                    offset = 1
+                if (classOnly && offset == 1) || (!classOnly && offset == 0):
+                    c.error = "static methods require class receiver; instance methods require instance receiver"
+                    return 10
+                if astEdgeLen(ast,compilerPackedGet(ast.children,e)) - 1 + offset != len(info.params):
+                    c.error = "wrong argument count for " + info.name
+                    return 10
+                var ai = 1
+                while ai < astEdgeLen(ast,compilerPackedGet(ast.children,e)):
+                    if !assignableExpression(ast, c, info.params[ai - 1 + offset].type, checkExpressionID(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,e), ai)), astEdgeGet(ast,compilerPackedGet(ast.children,e), ai)):
+                        c.error = "argument type mismatch for " + info.name
+                    ai += 1
+                return info.ret
+        if receiverType == "string":
+            c.error = "string has no method '" + ast.texts[callee] + "'"
+            return 10
+        var name = ""
+        if compilerPackedGet(ast.kinds, callee) == kindName():
+            name = ast.texts[callee]
+        else if compilerPackedGet(ast.kinds, callee) == kindField() && compilerPackedGet(ast.kinds, astEdgeGet(ast,compilerPackedGet(ast.children,callee), 0)) == kindName():
+            let receiver = lookupSymbol(c, ast.texts[astEdgeGet(ast,compilerPackedGet(ast.children,callee), 0)])
+            if receiver >= 0:
+                name = astTypeName(ast, compilerPackedGet(c.vars.types,receiver)) + "." + ast.texts[callee]
+            else:
+                name = ast.texts[astEdgeGet(ast,compilerPackedGet(ast.children,callee), 0)] + "." + ast.texts[callee]
+        else if compilerPackedGet(ast.kinds, callee) == kindField() && astEdgeLen(ast,compilerPackedGet(ast.children,callee)) > 0:
+            name = checkExpression(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,callee), 0)) + "." + ast.texts[callee]
+        else:
+            c.error = "call target must be a function name"
+            return 10
+        if !c.internals && name == "compilerPackedFill":
+            c.error = name + " is a compiler-internal operation (TJ_COMPILER_INTERNALS=1 required)"
+            return 10
+        if !c.internals && !trustedGlobalHelper(c.currentFunction,name) && (name == "compilerPublishArtifact" || name == "compilerTrustedAsset" || name == "compilerPackedRootGraph" || name == "compilerPackedGraphScan" || name == "compilerPackedGraphRoots" || name == "compilerBuildTempDir" || name == "compilerSelectStrictBackend" || name == "compilerModuleGlobalInit" || name == "compilerModuleGlobalRead" || name == "compilerModuleGlobalWrite" || name == "compilerStringByteLen" || name == "compilerStringByteAt" || name == "compilerPackedGet" || name == "compilerPackedLen" || name == "compilerPackedPush" || name == "compilerPackedAppendRow" || name == "compilerPackedCopy" || name == "compilerPackedRowField" || name == "compilerPackedOperand" || name == "compilerPackedSet" || name == "compilerPackedTake" || name == "compilerPackedValidateRows" || name == "compilerPackedSpanGet" || name == "compilerPackedRemap" || name == "compilerPackedIndexBlock" || name == "compilerPackedDefAt" || name == "compilerPackedCFG" || name == "compilerPackedSeal" || name == "compilerPackedRetire" || name == "compilerSealGraph" || name == "compilerSealRecord" || name == "compilerArrayTruncate" || name == "compilerArrayExtend" || name == "compilerFormatSpan" || name == "compilerIRFormat" || name == "compilerArenaPhase" || name == "compilerFunctionProfile" || name == "compilerStartWorkers" || name == "compilerGCProfile" || name == "compilerEpoch" || name == "compilerIRStream"):
+            c.error = name + " is a compiler-internal operation (TJ_COMPILER_INTERNALS=1 required)"
+            return 10
+        var argc = astEdgeLen(ast,compilerPackedGet(ast.children,e)) - 1
+        if name == "isType" || name == "asType":
+            if argc != 2:
+                c.error = "dynamic cast expects a value and concrete type literal"
+                return 10
+            let ignored = checkExpressionID(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,e), 1))
+            let target = astEdgeGet(ast,compilerPackedGet(ast.children,e), 2)
+            if compilerPackedGet(ast.kinds, target) != kindString():
+                c.error = "concrete type literal required"
+                return 10
+            let typ = canonicalScalarType(irUnquote(ast.texts[target]))
+            var valid = typ == "int" || typ == "float64" || typ == "bool" || typ == "string" || typ == "bytes" || typ == "bytearray"
+            let si = lookupStruct(c, typ)
+            if si >= 0:
+                valid = c.structs[si].kind == kindStruct() || c.structs[si].kind == kindClass()
+            if !valid:
+                c.error = "unsupported dynamic cast target " + typ
+                return 10
+            let targetID=astTypeID(ast,typ)
+            compilerPackedSet(ast.typeRefs,target,targetID)
+            if name == "isType":
+                return 6
+            return targetID
+        if name == "sequenceLen":
+            if argc != 1:
+                c.error = "sequenceLen expects one sequence"
+                return 2
+            let seq = checkExpressionID(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,e), 1))
+            if astTypeKind(ast, seq) != 1 && seq != 7 && seq != 8 && seq != 9:
+                c.error = "sequence required"
+            return 2
+        let builtin = fixedBuiltinSpec(name)
+        if len(builtin) > 0:
+            let result = astTypeID(ast, builtin[1])
+            if argc != len(builtin) - 2:
+                c.error = name + " expects " + intToString(len(builtin) - 2) + " arguments"
+                return result
+            var bi = 0
+            while bi < argc:
+                let argument = astEdgeGet(ast,compilerPackedGet(ast.children,e), bi + 1)
+                let want = builtin[bi + 2]
+                let got = checkExpressionID(ast, c, argument)
+                var valid = false
+                if want.startswith("!"):
+                    let expected = substr(want, 1, len(want) - 1)
+                    if expected == "any":
+                        valid = true
+                    else:
+                        let choices = split(expected, "|")
+                        var ci = 0
+                        while ci < len(choices):
+                            if astTypeName(ast, got) == choices[ci]:
+                                valid = true
+                            ci += 1
+                else:
+                    valid = assignableExpression(ast, c, astTypeID(ast, want), got, argument)
+                if !valid:
+                    c.error = name + " argument " + intToString(bi + 1) + " must be " + builtin[bi + 2]
+                bi += 1
+            return result
+        if name == "spawn":
+            if argc != 2 || compilerPackedGet(ast.kinds, astEdgeGet(ast,compilerPackedGet(ast.children,e), 1)) != kindName():
+                c.error = "spawn expects (named worker, argument)"
+                return 2
+            let fi = lookupFunction(c, ast.texts[astEdgeGet(ast,compilerPackedGet(ast.children,e), 1)])
+            if fi < 0 || ast.texts[astEdgeGet(ast,compilerPackedGet(ast.children,e), 1)] == "main":
+                c.error = "spawn requires a named worker function"
+                return 2
+            let info = c.funcs[fi]
+            if len(info.params) != 1 || astTypeName(ast, info.ret) != "int":
+                c.error = "spawn worker must accept one argument and return int"
+                return 2
+            let got = checkExpressionID(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,e), 2))
+            if !assignableTypeID(ast, c, info.params[0].type, got):
+                c.error = "spawn argument type mismatch"
+            return 2
+        if name == "print" || name == "println":
+            var i = 1
+            while i < astEdgeLen(ast,compilerPackedGet(ast.children,e)):
+                let ignored = checkExpression(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,e), i))
+                i = i + 1
+            return 11
+        if name == "printError":
+            var i = 1
+            while i < astEdgeLen(ast,compilerPackedGet(ast.children,e)):
+                let ignored = checkExpression(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,e), i))
+                i = i + 1
+            return 11
+        if name == "iterationSequence":
+            if argc != 1:
+                c.error = "iterationSequence expects one value"
+                return 10
+            let typ = checkExpressionID(ast,c,astEdgeGet(ast,compilerPackedGet(ast.children,e),1))
+            if astTypeKind(ast,typ)==2:
+                return astArrayTypeID(ast,astTypeKey(ast,typ))
+            if typ==7:
+                return astArrayTypeID(ast,7)
+            if astTypeKind(ast,typ)==1 || typ==8 || typ==9:
+                return typ
+            c.error = "iteration requires a map or sequence"
+            return 10
+        if name == "mapKeys":
+            if argc != 1:
+                c.error = "mapKeys expects one map"
+                return 10
+            let mapID = checkExpressionID(ast,c,astEdgeGet(ast,compilerPackedGet(ast.children,e),1))
+            if astTypeKind(ast,mapID) != 2:
+                c.error = "mapKeys requires a map"
+                return 10
+            return astArrayTypeID(ast,astTypeKey(ast,mapID))
+        if name == "mapGet" || name == "mapHas":
+            var expected = 2
+            if name == "mapGet":
+                expected = 3
+            if argc != expected:
+                c.error = "invalid map argument count"
+                return 10
+            let mapID = checkExpressionID(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,e), 1))
+            if astTypeKind(ast, mapID) != 2:
+                c.error = "map required"
+                return 10
+            let key = checkExpressionID(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,e), 2))
+            if !assignableTypeID(ast, c, astTypeKey(ast, mapID), key):
+                c.error = "map key type mismatch"
+                return 10
+            checkWidenMapKey(ast,e,2,astTypeKey(ast,mapID),key)
+            if name == "mapHas":
+                return 6
+            let elem = astTypeElement(ast, mapID)
+            let defaultNode = astEdgeGet(ast,compilerPackedGet(ast.children,e), 3)
+            if !assignableExpression(ast, c, elem, checkExpressionID(ast, c, defaultNode), defaultNode):
+                c.error = "map default type mismatch"
+            return elem
+        if name == "bytearray":
+            if argc > 1 || (argc == 1 && checkExpressionID(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,e), 1)) != 2):
+                c.error = "bytearray expects zero or one integer"
+            return 9
+        if name == "push":
+            if argc != 2:
+                c.error = "push expects two arguments"
+            if argc == 2:
+                let arrType = checkExpressionID(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,e), 1))
+                let itemType = checkExpressionID(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,e), 2))
+                if astTypeKind(ast, arrType) != 1 || !assignableExpression(ast, c, astTypeElement(ast, arrType), itemType, astEdgeGet(ast,compilerPackedGet(ast.children,e), 2)):
+                    c.error = "push element type mismatch"
+            return 11
+        if lookupStruct(c, name) >= 0:
+            let structure = c.structs[lookupStruct(c, name)]
+            if structure.kind != kindClass():
+                c.error = "cannot call non-class type " + name
+                return 10
+            let initializer = lookupClassMethod(c, name, "init")
+            var expected = 0
+            if initializer >= 0:
+                expected = len(c.funcs[initializer].params) - 1
+            if argc != expected:
+                c.error = "wrong constructor argument count for " + name
+                return astTypeID(ast, name)
+            var i = 0
+            while i < argc:
+                let argument = astEdgeGet(ast,compilerPackedGet(ast.children,e), i+1)
+                let got = checkExpressionID(ast, c, argument)
+                if !assignableExpression(ast, c, c.funcs[initializer].params[i+1].type, got, argument):
+                    c.error = "constructor argument type mismatch for " + name
+                i += 1
+            return astTypeID(ast, name)
+        let fi = lookupFunction(c, name)
+        if fi < 0:
+            c.error = "unknown function '" + name + "'"
+            return 10
+        let info = c.funcs[fi]
+        var implicit = 0
+        if compilerPackedGet(ast.kinds, callee) == kindField() && compilerPackedGet(ast.kinds, astEdgeGet(ast,compilerPackedGet(ast.children,callee), 0)) == kindName():
+            let receiver = lookupSymbol(c, ast.texts[astEdgeGet(ast,compilerPackedGet(ast.children,callee), 0)])
+            if receiver >= 0:
+                implicit = 1
+        else if compilerPackedGet(ast.kinds, callee) == kindField():
+            implicit = 1
+        if argc + implicit != len(info.params):
+            c.error = "wrong argument count for " + name
+        var i = 0
+        while i < argc && i + implicit < len(info.params):
+            let got = checkExpressionID(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,e), i + 1))
+            if !assignableExpression(ast, c, info.params[i + implicit].type, got, astEdgeGet(ast,compilerPackedGet(ast.children,e), i + 1)):
+                c.error = "argument type mismatch in " + name
+            i = i + 1
+        return info.ret
+    return 10
+
+fn checkStatements(ast: ASTStore, c: Checker, body: int, first: int, end: int):
+    var i = first
+    while i < end && c.error == "":
+        let s = astEdgeGet(ast,body, i)
+        if compilerPackedGet(ast.kinds, s) == kindVar():
+            var got = 1
+            if astEdgeLen(ast,compilerPackedGet(ast.children,s)) > 0:
+                got = checkExpressionID(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,s), 0))
+            var typ = got
+            let declared = compilerPackedGet(ast.typeRefs,s)
+            if declared > 1:
+                typ = declared
+                if !knownTypeID(ast, c, typ):
+                    c.error = "unknown type '" + astTypeName(ast,typ) + "'"
+                if got != 1 && !assignableExpression(ast, c, typ, got, astEdgeGet(ast,compilerPackedGet(ast.children,s), 0)):
+                    c.error = "TJ:" + intToString(compilerPackedGet(ast.lines, s)) + ":" + intToString(compilerPackedGet(ast.columns, s)) + ": cannot initialize " + astTypeName(ast,typ) + " variable '" + ast.texts[s] + "' with " + astTypeName(ast,got)
+            if typ <= 1:
+                c.error = "variable '" + ast.texts[s] + "' needs a type or initializer"
+            declareSymbolID(c, ast.texts[s], typ, (compilerPackedGet(ast.mutables, s) != 0))
+            if c.error=="":
+                astRecordSymbol(ast,s,c.nextSymbol)
+        else if compilerPackedGet(ast.kinds, s) == kindAssign():
+            let target = astEdgeGet(ast,compilerPackedGet(ast.children,s), 0)
+            let rhs=astEdgeGet(ast,compilerPackedGet(ast.children,s),1)
+            let got=checkExpressionID(ast,c,rhs)
+            if compilerPackedGet(ast.kinds, target) == kindName():
+                let vi = lookupSymbol(c, ast.texts[target])
+                if vi < 0 && ast.texts[s] == ":=":
+                    declareSymbolID(c,ast.texts[target],got,true)
+                    if c.error=="":
+                        astRecordSymbol(ast,target,c.nextSymbol)
+                else if vi < 0:
+                    c.error = "assignment to undefined variable '" + ast.texts[target] + "'"
+                else:
+                    astRecordSymbol(ast,target,compilerPackedGet(c.vars.ids,vi))
+                    if compilerPackedGet(c.vars.mutables,vi)==0:
+                        c.error = "cannot assign to immutable binding " + ast.texts[target]
+                    else if !assignmentExpressionID(ast,c,ast.texts[s],compilerPackedGet(c.vars.types,vi),got,rhs):
+                        c.error = "assignment type mismatch for '" + ast.texts[target] + "'"
+            else if compilerPackedGet(ast.kinds, target) == kindIndex():
+                let targetType=checkExpressionID(ast,c,astEdgeGet(ast,compilerPackedGet(ast.children,target),0))
+                let indexType=checkExpressionID(ast,c,astEdgeGet(ast,compilerPackedGet(ast.children,target),1))
+                let kind=astTypeKind(ast,targetType)
+                if kind==1:
+                    if indexType!=2 || !assignmentExpressionID(ast,c,ast.texts[s],astTypeElement(ast,targetType),got,rhs):
+                        c.error="invalid array element assignment"
+                else if kind==2:
+                    let key=astTypeKey(ast,targetType)
+                    if !assignableTypeID(ast,c,key,indexType) || !assignmentExpressionID(ast,c,ast.texts[s],astTypeElement(ast,targetType),got,rhs):
+                        c.error="invalid map element assignment"
+                    else:
+                        checkWidenMapKey(ast,target,1,key,indexType)
+                else:
+                    c.error = "indexed assignment requires array or map"
+            else if compilerPackedGet(ast.kinds, target) == kindField():
+                let baseType=checkExpressionID(ast,c,astEdgeGet(ast,compilerPackedGet(ast.children,target),0))
+                let fieldType=structFieldTypeID(ast,c,baseType,ast.texts[target])
+                if fieldType<=1 || !assignmentExpressionID(ast,c,ast.texts[s],fieldType,got,rhs):
+                    c.error = "invalid struct field assignment"
+            else:
+                c.error = "invalid assignment target"
+        else if compilerPackedGet(ast.kinds, s) == kindExpr():
+            let ignored = checkExpression(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,s), 0))
+        else if compilerPackedGet(ast.kinds, s) == kindThrow():
+            if astEdgeLen(ast,compilerPackedGet(ast.children,s)) > 0:
+                let ignored = checkExpression(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,s), 0))
+        else if compilerPackedGet(ast.kinds, s) == kindTry():
+            pushScope(c)
+            checkStatements(ast, c, compilerPackedGet(ast.children,s), 0, astEdgeLen(ast,compilerPackedGet(ast.children,s)))
+            popScope(c)
+            pushScope(c)
+            declareSymbol(ast, c, ast.texts[s], "any", false)
+            if c.error=="":
+                astRecordSymbol(ast,s,c.nextSymbol)
+            checkStatements(ast, c, compilerPackedGet(ast.alternates,s), 0, astEdgeLen(ast,compilerPackedGet(ast.alternates,s)))
+            popScope(c)
+        else if compilerPackedGet(ast.kinds, s) == kindReturn():
+            if astEdgeLen(ast,compilerPackedGet(ast.children,s)) > 0 && compilerPackedGet(ast.kinds, astEdgeGet(ast,compilerPackedGet(ast.children,s), 0)) != kindEmpty():
+                let got = checkExpressionID(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,s), 0))
+                if c.ret == 11:
+                    c.error = "void function cannot return a value"
+                else if !assignableExpression(ast, c, c.ret, got, astEdgeGet(ast,compilerPackedGet(ast.children,s), 0)):
+                    c.error = "return type mismatch: expected " + astTypeName(ast, c.ret) + ", got " + astTypeName(ast, got)
+            else if c.ret != 11:
+                c.error = "missing return value"
+        else if compilerPackedGet(ast.kinds, s) == kindIf():
+            let cond = checkExpressionID(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,s), 0))
+            if cond != 6:
+                c.error = "if condition must be bool, got " + astTypeName(ast, cond)
+            pushScope(c)
+            checkStatements(ast, c, compilerPackedGet(ast.children,s), 1, astEdgeLen(ast,compilerPackedGet(ast.children,s)))
+            popScope(c)
+            pushScope(c)
+            checkStatements(ast, c, compilerPackedGet(ast.alternates,s), 0, astEdgeLen(ast,compilerPackedGet(ast.alternates,s)))
+            popScope(c)
+        else if compilerPackedGet(ast.kinds, s) == kindWhile():
+            let cond = checkExpressionID(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,s), 0))
+            if cond != 6:
+                c.error = "while condition must be bool, got " + astTypeName(ast, cond)
+            c.loops = c.loops + 1
+            pushScope(c)
+            checkStatements(ast, c, compilerPackedGet(ast.children,s), 1, astEdgeLen(ast,compilerPackedGet(ast.children,s)))
+            popScope(c)
+            c.loops = c.loops - 1
+        else if compilerPackedGet(ast.kinds, s) == kindFor():
+            pushScope(c)
+            if compilerPackedGet(ast.kinds, astEdgeGet(ast,compilerPackedGet(ast.children,s), 0)) != kindEmpty():
+                checkStatements(ast, c, compilerPackedGet(ast.children,s), 0, 1)
+            let cond = checkExpressionID(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,s), 1))
+            if cond != 6:
+                c.error = "for condition must be bool"
+            c.loops = c.loops + 1
+            checkStatements(ast, c, compilerPackedGet(ast.children,s), 3, astEdgeLen(ast,compilerPackedGet(ast.children,s)))
+            if compilerPackedGet(ast.kinds, astEdgeGet(ast,compilerPackedGet(ast.children,s), 2)) != kindEmpty():
+                checkStatements(ast, c, compilerPackedGet(ast.children,s), 2, 3)
+            c.loops = c.loops - 1
+            popScope(c)
+        else if compilerPackedGet(ast.kinds, s) == kindBreak() || compilerPackedGet(ast.kinds, s) == kindContinue():
+            if c.loops == 0:
+                c.error = astKindName(compilerPackedGet(ast.kinds, s)) + " can only be used inside a loop"
+        i = i + 1
+
+# Trait composition is performed once, after imports have been merged. The
+# resulting classes use the same object layout and GC-rooted method ABI.
+fn featureClassIndex(ast: ASTStore, items: []int, name: string) -> int:
+    var i = 0
+    while i < len(items):
+        let item = items[i]
+        if (compilerPackedGet(ast.kinds, item) == kindClass() || compilerPackedGet(ast.kinds, item) == kindInterface() || compilerPackedGet(ast.kinds, item) == kindTrait()) && ast.texts[item] == name:
+            return i
+        i += 1
+    return -1
+
+fn featureMethodIndex(ast: ASTStore, methods: []int, name: string) -> int:
+    var i = 0
+    while i < len(methods):
+        if ast.texts[methods[i]] == name:
+            return i
+        i += 1
+    return -1
+
+fn featurePublic(ast: ASTStore, method: int) -> bool:
+    return astEdgeLen(ast,compilerPackedGet(ast.alternates,method)) == 0 || ast.texts[astEdgeGet(ast,compilerPackedGet(ast.alternates,method), 0)] == "public"
+
+fn featureImplements(ast: ASTStore, items: []int, child: string, contract: string) -> bool:
+    var current = child
+    var depth = 0
+    while current != "" && depth < len(items):
+        let ci = featureClassIndex(ast, items, current)
+        if ci < 0 || compilerPackedGet(ast.kinds, items[ci]) != kindClass():
+            return false
+        let cl = items[ci]
+        var r = 0
+        while r < astEdgeLen(ast,compilerPackedGet(ast.alternates,cl)):
+            if compilerPackedGet(ast.kinds, astEdgeGet(ast,compilerPackedGet(ast.alternates,cl), r)) == kindImplements() && ast.texts[astEdgeGet(ast,compilerPackedGet(ast.alternates,cl), r)] == contract:
+                return true
+            r += 1
+        current = toString(astValue(ast, cl))
+        depth += 1
+    return false
+
+fn featureMethod(ast: ASTStore, items: []int, child: string, name: string) -> int:
+    var current = child
+    var depth = 0
+    while current != "" && depth < len(items):
+        let ci = featureClassIndex(ast, items, current)
+        if ci < 0:
+            break
+        let cl = items[ci]
+        let mi = featureMethodIndex(ast, astUnpackEdges(ast,compilerPackedGet(ast.children,cl)), name)
+        if mi >= 0:
+            return astEdgeGet(ast,compilerPackedGet(ast.children,cl), mi)
+        current = toString(astValue(ast, cl))
+        depth += 1
+    return 0
+
+fn prepareClassFeatures(ast: ASTStore, program: int) -> string:
+    var items: []int = []int{}
+    var i = 0
+    while i < astEdgeLen(ast,compilerPackedGet(ast.children,program)):
+        let item = astEdgeGet(ast,compilerPackedGet(ast.children,program), i)
+        if compilerPackedGet(ast.kinds, item) == kindClass() || compilerPackedGet(ast.kinds, item) == kindInterface() || compilerPackedGet(ast.kinds, item) == kindTrait():
+            if featureClassIndex(ast, astUnpackEdges(ast,compilerPackedGet(ast.children,program)), ast.texts[item]) != i:
+                return "duplicate class, interface or trait " + ast.texts[item]
+            var j = 0
+            while j < astEdgeLen(ast,compilerPackedGet(ast.children,item)):
+                if featureMethodIndex(ast, astUnpackEdges(ast,compilerPackedGet(ast.children,item)), ast.texts[astEdgeGet(ast,compilerPackedGet(ast.children,item), j)]) != j:
+                    return "duplicate method " + ast.texts[item] + "." + ast.texts[astEdgeGet(ast,compilerPackedGet(ast.children,item), j)]
+                j += 1
+        if compilerPackedGet(ast.kinds, item) == kindTrait():
+            i += 1
+            continue
+        if compilerPackedGet(ast.kinds, item) == kindClass() && astEdgeLen(ast,compilerPackedGet(ast.alternates,item)) > 0:
+            var methods: []int = []int{}
+            var relations: []int = []int{}
+            var j = 0
+            while j < astEdgeLen(ast,compilerPackedGet(ast.children,item)):
+                push(methods, astEdgeGet(ast,compilerPackedGet(ast.children,item), j))
+                j += 1
+            let own = astUnpackEdges(ast,compilerPackedGet(ast.children,item))
+            var seen = {"": 0}
+            var r = 0
+            while r < astEdgeLen(ast,compilerPackedGet(ast.alternates,item)):
+                let relation = astEdgeGet(ast,compilerPackedGet(ast.alternates,item), r)
+                let target = featureClassIndex(ast, astUnpackEdges(ast,compilerPackedGet(ast.children,program)), ast.texts[relation])
+                if compilerPackedGet(ast.kinds, relation) == kindImplements():
+                    if target < 0 || compilerPackedGet(ast.kinds, astEdgeGet(ast,compilerPackedGet(ast.children,program), target)) != kindInterface():
+                        return "unknown interface " + ast.texts[relation]
+                    if mapGet(seen, "interface:" + ast.texts[relation], 0) == 1:
+                        return "duplicate interface " + ast.texts[relation]
+                    seen["interface:" + ast.texts[relation]] = 1
+                    push(relations, relation)
+                else:
+                    if target < 0 || compilerPackedGet(ast.kinds, astEdgeGet(ast,compilerPackedGet(ast.children,program), target)) != kindTrait():
+                        return "unknown trait " + ast.texts[relation]
+                    if mapGet(seen, "trait:" + ast.texts[relation], 0) == 1:
+                        return "duplicate trait " + ast.texts[relation]
+                    seen["trait:" + ast.texts[relation]] = 1
+                    let tr = astEdgeGet(ast,compilerPackedGet(ast.children,program), target)
+                    j = 0
+                    while j < astEdgeLen(ast,compilerPackedGet(ast.children,tr)):
+                        let method = astEdgeGet(ast,compilerPackedGet(ast.children,tr), j)
+                        if featureMethodIndex(ast, own, ast.texts[method]) < 0:
+                            if featureMethodIndex(ast, methods, ast.texts[method]) >= 0:
+                                return "trait conflict for " + ast.texts[method] + "; define an explicit override"
+                            var params: []Param = []Param{}
+                            push(params, Param{name: "self", type: astTypeID(ast, ast.texts[item]), defaultValue: 0})
+                            var k = 1
+                            while k < len(ast.parameters[method]):
+                                push(params, ast.parameters[method][k])
+                                k += 1
+                            push(methods, nodeAt(ast, compilerPackedGet(ast.kinds, method), ast.texts[method], astValue(ast, method), astUnpackEdges(ast,compilerPackedGet(ast.children,method)), astUnpackEdges(ast,compilerPackedGet(ast.alternates,method)), params, (compilerPackedGet(ast.mutables, method) != 0), compilerPackedGet(ast.lines, method), compilerPackedGet(ast.columns, method)))
+                        j += 1
+                r += 1
+            push(items, nodeAt(ast, compilerPackedGet(ast.kinds, item), ast.texts[item], astValue(ast, item), methods, relations, ast.parameters[item], (compilerPackedGet(ast.mutables, item) != 0), compilerPackedGet(ast.lines, item), compilerPackedGet(ast.columns, item)))
+        else:
+            push(items, item)
+        i += 1
+    # Validate inheritance before looking for inherited interface methods.
+    i = 0
+    while i < len(items):
+        let cl = items[i]
+        if compilerPackedGet(ast.kinds, cl) == kindClass():
+            var current = toString(astValue(ast, cl))
+            var depth = 0
+            while current != "":
+                let parent = featureClassIndex(ast, items, current)
+                if parent < 0 || compilerPackedGet(ast.kinds, items[parent]) != kindClass():
+                    return "unknown parent class " + current
+                if current == ast.texts[cl] || depth >= len(items):
+                    return "inheritance cycle involving class " + ast.texts[cl]
+                current = toString(astValue(ast, items[parent]))
+                depth += 1
+            var k = 0
+            while k < len(items):
+                let contract = items[k]
+                if compilerPackedGet(ast.kinds, contract) == kindInterface() && featureImplements(ast, items, ast.texts[cl], ast.texts[contract]):
+                    var m = 0
+                    while m < astEdgeLen(ast,compilerPackedGet(ast.children,contract)):
+                        let required = astEdgeGet(ast,compilerPackedGet(ast.children,contract), m)
+                        let actual = featureMethod(ast, items, ast.texts[cl], ast.texts[required])
+                        let message = ast.texts[cl] + " does not satisfy interface " + ast.texts[contract] + ": " + ast.texts[required]
+                        if compilerPackedGet(ast.kinds, actual) == kindMissing() || (compilerPackedGet(ast.mutables, actual) != 0) || !featurePublic(ast, actual) || toString(astValue(ast, actual)) != toString(astValue(ast, required)) || len(ast.parameters[actual]) != len(ast.parameters[required]):
+                            return message
+                        var a = 1
+                        while a < len(ast.parameters[required]):
+                            if ast.parameters[actual][a].type != ast.parameters[required][a].type:
+                                return message + " parameter type"
+                            a += 1
+                        m += 1
+                k += 1
+        i += 1
+    compilerPackedSet(ast.children,program,astAppendEdges(ast, items))
+    return ""
+
+fn assignableTypeID(ast: ASTStore, c: Checker, want: int, got: int) -> bool:
+    if want == got || want == 10 || ((want == 4 || want == 3) && got == 2):
+        return true
+    # Nominal lookup retains its string-keyed declaration index; equality
+    # and interface/parent traversal use canonical numeric IDs.
+    var current = got
+    var depth = 0
+    while current > 1 && depth < len(c.structs):
+        if current == want:
+            return true
+        let ci = lookupStructID(c, current)
+        if ci < 0 || c.structs[ci].kind != kindClass():
+            return false
+        var r = 0
+        while r < len(c.structs[ci].contracts):
+            if c.structs[ci].contracts[r] == want:
+                return true
+            r += 1
+        current = c.structs[ci].parentID
+        depth += 1
+    return false
+
+fn assignableExpression(ast: ASTStore, c: Checker, want: int, got: int, e: int) -> bool:
+    if assignableTypeID(ast, c, want, got):
+        return true
+    if astTypeKind(ast, want) == 2 && compilerPackedGet(ast.kinds, e) == kindMap():
+        let key = astTypeKey(ast, want)
+        let value = astTypeElement(ast, want)
+        var j = 0
+        while j < astEdgeLen(ast,compilerPackedGet(ast.children,e)):
+            let entry = astEdgeGet(ast,compilerPackedGet(ast.children,e), j)
+            let k = astEdgeGet(ast,compilerPackedGet(ast.children,entry), 0)
+            let v = astEdgeGet(ast,compilerPackedGet(ast.children,entry), 1)
+            let kt=checkExpressionID(ast,c,k)
+            if !assignableExpression(ast,c,key,kt,k) || !assignableExpression(ast,c,value,checkExpressionID(ast,c,v),v):
+                return false
+            checkWidenMapKey(ast,entry,0,key,kt)
+            j += 1
+        return true
+    if astTypeKind(ast, want) != 1 || compilerPackedGet(ast.kinds, e) != kindArray() || ast.texts[e] != "":
+        return false
+    let elem = astTypeElement(ast, want)
+    var i = 0
+    while i < astEdgeLen(ast,compilerPackedGet(ast.children,e)):
+        let item = astEdgeGet(ast,compilerPackedGet(ast.children,e), i)
+        if !assignableExpression(ast, c, elem, checkExpressionID(ast, c, item), item):
+            return false
+        i += 1
+    return true
+
+fn assignmentExpressionID(ast:ASTStore,c:Checker,op:string,want:int,got:int,e:int)->bool:
+    if op=="=":
+        return assignableExpression(ast,c,want,got,e)
+    if op==":=":
+        return assignableTypeID(ast,c,want,got)
+    if op=="+=" && want==7 && got==7:
+        return true
+    let wi=want==2 || want==3
+    let gi=got==2 || got==3
+    let wf=want==4 || want==5
+    let gf=got==4 || got==5
+    if op=="%=":
+        return wi && gi
+    if op=="+=" || op=="-=" || op=="*=" || op=="/=" || op=="++" || op=="--":
+        return (wi && gi) || (wf && (gi || gf))
+    return false
+
+fn assignableType(ast: ASTStore, c: Checker, want: string, got: string) -> bool:
+    return assignableTypeID(ast, c, astTypeID(ast, want), astTypeID(ast, got))
+
+
+fn checkProgram(ast: ASTStore, program: int) -> string:
+    let enumIssue = lowerEnums(ast, program)
+    if enumIssue != "":
+        return enumIssue
+    let sugar = lowerSourceSugar(ast, program)
+    if sugar != "":
+        return sugar
+    let features = prepareClassFeatures(ast, program)
+    if features != "":
+        return features
+    var functionIndex: map[string]int = {"": 0}
+    var typeIndex: map[string]int = {"": 0}
+    var c = Checker{funcs: []FnInfo{}, funcIndex: functionIndex, structIndex: typeIndex, structTypeIndex: {0: 0}, structs: []StructInfo{}, vars: newSymbolStore(), nextSymbol:0, ret: astTypeID(ast, "void"), depth: 0, loops: 0, error: "", currentClass: "", currentFunction:"", internals: getEnv("TJ_COMPILER_INTERNALS") == "1"}
+    var i = 0
+    while i < astEdgeLen(ast,compilerPackedGet(ast.children,program)):
+        let item = astEdgeGet(ast,compilerPackedGet(ast.children,program), i)
+        if compilerPackedGet(ast.kinds, item) == kindFunction():
+            if lookupFunction(c, ast.texts[item]) < 0:
+                c.funcIndex[ast.texts[item]] = len(c.funcs) + 1
+            push(c.funcs, FnInfo{name: ast.texts[item], params: ast.parameters[item], ret: compilerPackedGet(ast.typeRefs, item)})
+        else if compilerPackedGet(ast.kinds, item) == kindStruct() || compilerPackedGet(ast.kinds, item) == kindClass() || compilerPackedGet(ast.kinds, item) == kindInterface():
+            if lookupStruct(c, ast.texts[item]) < 0:
+                c.structIndex[ast.texts[item]] = len(c.structs) + 1
+                c.structTypeIndex[astTypeID(ast, ast.texts[item])] = len(c.structs) + 1
+            let parentID = compilerPackedGet(ast.typeRefs, item)
+            var contracts: []int = []int{}
+            var ri: int = 0
+            while ri < astEdgeLen(ast,compilerPackedGet(ast.alternates,item)):
+                push(contracts, astTypeID(ast, ast.texts[astEdgeGet(ast,compilerPackedGet(ast.alternates,item), ri)]))
+                ri += 1
+            push(c.structs, StructInfo{name: ast.texts[item], parent: toString(astValue(ast, item)), parentID: parentID, contracts: contracts, fields: ast.parameters[item], kind: compilerPackedGet(ast.kinds, item), relations: astUnpackEdges(ast,compilerPackedGet(ast.alternates,item))})
+            if compilerPackedGet(ast.kinds, item) == kindClass() || compilerPackedGet(ast.kinds, item) == kindInterface():
+                var j = 0
+                while j < astEdgeLen(ast,compilerPackedGet(ast.children,item)):
+                    let method = astEdgeGet(ast,compilerPackedGet(ast.children,item), j)
+                    let methodName: string = ast.texts[item] + "." + ast.texts[method]
+                    if lookupFunction(c, methodName) < 0:
+                        c.funcIndex[methodName] = len(c.funcs) + 1
+                    push(c.funcs, FnInfo{name: methodName, params: ast.parameters[method], ret: compilerPackedGet(ast.typeRefs, method)})
+                    j = j + 1
+        i = i + 1
+    for structure in c.structs:
+        for field in structure.fields:
+            let typ = astTypeName(ast, field.type)
+            if typ == "void" || !knownTypeID(ast, c, field.type):
+                return "unknown or invalid field type " + structure.name + "." + field.name + ": " + typ
+    for function in c.funcs:
+        let ret = astTypeName(ast, function.ret)
+        if function.name.startswith("__tj_local_constraint_"):
+            let ci = lookupStructID(c,function.ret)
+            if ci<0 || c.structs[ci].kind!=kindInterface():
+                return "generic constraint must name an interface: "+ret
+            if len(function.params)!=1 || !assignableTypeID(ast,c,function.ret,function.params[0].type):
+                return "generic argument does not satisfy interface constraint "+ret
+        if ret != "Self" && !knownTypeID(ast, c, function.ret):
+            return "unknown return type " + ret
+        for parameter in function.params:
+            let typ = astTypeName(ast, parameter.type)
+            if typ != "Self" && (typ == "void" || !knownTypeID(ast, c, parameter.type)):
+                return "unknown or invalid parameter type " + typ
+    let globalSlots:map[int]int={0:-1}
+    let globalTypes:[]int=[]int{}
+    let rootEdges=compilerPackedGet(ast.children,program)
+    i=0
+    while i<astEdgeLen(ast,rootEdges) && c.error=="":
+        let item=astEdgeGet(ast,rootEdges,i)
+        if compilerPackedGet(ast.kinds,item)==kindVar() && ast.texts[item].startswith("__tj_local_ns_") && !isModuleGlobalNode(ast,item):
+            return "namespace global must be mutable"
+        if isModuleGlobalNode(ast,item):
+            if lookupFunction(c,ast.texts[item])>=0 || lookupStruct(c,ast.texts[item])>=0:
+                return "module global conflicts with function or type "+ast.texts[item]
+            if compilerPackedGet(ast.typeRefs,item)==11:
+                return "invalid module global type void"
+            if astEdgeLen(ast,compilerPackedGet(ast.children,item))==0:
+                let initial=moduleGlobalDefaultNode(ast,item)
+                if initial==0:
+                    return "module global "+ast.texts[item]+" requires an initializer for type "+astTypeName(ast,compilerPackedGet(ast.typeRefs,item))
+                compilerPackedSet(ast.children,item,astAppendEdges(ast,one(initial)))
+            checkStatements(ast,c,rootEdges,i,i+1)
+            if c.error=="":
+                let typ=compilerPackedGet(c.vars.types,lookupSymbol(c,ast.texts[item]))
+                if typ==11 || typ==12 || !knownTypeID(ast,c,typ):
+                    return "invalid module global type "+astTypeName(ast,typ)
+                compilerPackedSet(ast.typeRefs,item,typ)
+                globalSlots[c.nextSymbol]=len(globalTypes)
+                push(globalTypes,typ)
+        i+=1
+    let globals=c.vars
+    i = 0
+    while i < astEdgeLen(ast,compilerPackedGet(ast.children,program)) && c.error == "":
+        let item = astEdgeGet(ast,compilerPackedGet(ast.children,program), i)
+        if compilerPackedGet(ast.kinds, item) == kindFunction() || compilerPackedGet(ast.kinds, item) == kindClass():
+            if compilerPackedGet(ast.kinds, item) == kindFunction():
+                c.currentClass = ""
+                c.vars = globals
+                c.currentFunction=ast.texts[item]
+                c.depth = 0
+                c.loops = 0
+                c.ret = compilerPackedGet(ast.typeRefs, item)
+                pushScope(c)
+                var j = 0
+                let paramIDs=[]int{}
+                while j < len(ast.parameters[item]):
+                    if !knownTypeID(ast, c, ast.parameters[item][j].type):
+                        c.error = "unknown parameter type '" + astTypeName(ast, ast.parameters[item][j].type) + "'"
+                    if ast.parameters[item][j].defaultValue > 0:
+                        let got = checkExpressionID(ast, c, ast.parameters[item][j].defaultValue)
+                        if !assignableTypeID(ast, c, ast.parameters[item][j].type, got):
+                            c.error = "default argument type mismatch for " + ast.parameters[item][j].name
+                    declareSymbolID(c, ast.parameters[item][j].name, ast.parameters[item][j].type, false)
+                    push(paramIDs,c.nextSymbol)
+                    j = j + 1
+                astRecordParamSymbols(ast,item,paramIDs)
+                checkStatements(ast, c, compilerPackedGet(ast.children,item), 0, astEdgeLen(ast,compilerPackedGet(ast.children,item)))
+                if c.error == "" && c.ret != 11 && !definitelyReturns(ast, compilerPackedGet(ast.children,item), 0):
+                    c.error = "function " + ast.texts[item] + " may exit without returning " + astTypeName(ast, c.ret)
+                popScope(c)
+            else:
+                c.currentClass = ast.texts[item]
+                var k = 0
+                while k < astEdgeLen(ast,compilerPackedGet(ast.children,item)):
+                    let method = astEdgeGet(ast,compilerPackedGet(ast.children,item), k)
+                    c.vars = globals
+                    c.currentFunction=ast.texts[method]
+                    c.depth = 0
+                    c.loops = 0
+                    c.ret = compilerPackedGet(ast.typeRefs, method)
+                    pushScope(c)
+                    var j = 0
+                    let paramIDs=[]int{}
+                    while j < len(ast.parameters[method]):
+                        declareSymbolID(c, ast.parameters[method][j].name, ast.parameters[method][j].type, false)
+                        push(paramIDs,c.nextSymbol)
+                        j = j + 1
+                    astRecordParamSymbols(ast,method,paramIDs)
+                    checkStatements(ast, c, compilerPackedGet(ast.children,method), 0, astEdgeLen(ast,compilerPackedGet(ast.children,method)))
+                    if c.error == "" && c.ret != 11 && !definitelyReturns(ast, compilerPackedGet(ast.children,method), 0):
+                        c.error = "function " + ast.texts[method] + " may exit without returning " + astTypeName(ast, c.ret)
+                    popScope(c)
+                    k = k + 1
+        i = i + 1
+    c.vars = globals
+    c.currentFunction=""
+    c.currentClass = ""
+    c.depth = 0
+    c.loops = 0
+    c.ret = 11
+    pushScope(c)
+    i = 0
+    while i < astEdgeLen(ast,compilerPackedGet(ast.children,program)) && c.error == "":
+        let item = astEdgeGet(ast,compilerPackedGet(ast.children,program), i)
+        let k = compilerPackedGet(ast.kinds, item)
+        if k != kindFunction() && k != kindClass() && k != kindStruct() && k != kindInterface() && k != kindTrait() && k != kindImport() && !isModuleGlobalNode(ast,item):
+            checkStatements(ast, c, compilerPackedGet(ast.children,program), i, i + 1)
+        i += 1
+    popScope(c)
+    if c.error=="" && len(globalTypes)>0:
+        lowerModuleGlobalNodes(ast,program,globalSlots,globalTypes)
+        # Recheck generated typed helpers and reset old lexical identities.
+        i=0
+        while i<compilerPackedLen(ast.symbolRefs):
+            compilerPackedSet(ast.symbolRefs,i,0)
+            compilerPackedSet(ast.paramSymbols,i,0)
+            i+=1
+        return checkProgram(ast,program)
+    return c.error
+
+# Mutable top-level declarations use a compiler-owned nominal cell.
+fn isModuleGlobalNode(ast:ASTStore,n:int)->bool:
+    return compilerPackedGet(ast.kinds,n)==kindVar() && compilerPackedGet(ast.mutables,n)!=0
+
+fn moduleGlobalDefaultNode(ast:ASTStore,n:int)->int:
+    let t=enumToken(ast,n)
+    let typ=compilerPackedGet(ast.typeRefs,n)
+    if typ==2 || typ==3:
+        return enumNumber(ast,t,0)
+    if typ==4 || typ==5:
+        return node(ast,kindNumber(),"0.0","0.0",ast.emptyNodes, ast.emptyNodes, ast.emptyParams,false,t)
+    if typ==6:
+        return enumBool(ast,t,false)
+    if typ==7:
+        return enumString(ast,t,"")
+    if typ==9:
+        return globalCall(ast,t,"bytearray",[]int{})
+    if typ==8:
+        return node(ast,kindCall(),"",false,one(enumField(ast,t,enumString(ast,t,""),"encode")),[]int{},[]Param{},false,t)
+    if astTypeKind(ast,typ)==1:
+        return node(ast,kindArray(),astTypeName(ast,typ),false,ast.emptyNodes, ast.emptyNodes, ast.emptyParams,false,t)
+    if astTypeKind(ast,typ)==2:
+        return node(ast,kindMap(),"",false,ast.emptyNodes, ast.emptyNodes, ast.emptyParams,false,t)
+    return 0
+
+fn globalHelper(kind:string,slot:int)->string:
+    return "__tj_local_global_"+kind+"_"+intToString(slot)
+
+fn trustedGlobalHelper(name:string,builtin:string)->bool:
+    return (name.startswith("__tj_local_global_get_") && builtin=="compilerModuleGlobalRead") || (name.startswith("__tj_local_global_set_") && builtin=="compilerModuleGlobalWrite") || (name.startswith("__tj_local_global_init_") && builtin=="compilerModuleGlobalInit")
+
+fn globalCall(ast:ASTStore,t:Token,name:string,args:[]int)->int:
+    let edges=[]int{enumNameNode(ast,t,name)}
+    for arg in args:
+        push(edges,arg)
+    return node(ast,kindCall(),"",false,edges,[]int{},[]Param{},false,t)
+
+fn globalRewriteNode(ast:ASTStore,n:int,slots:map[int]int)->int:
+    if n<=1:
+        return n
+    let k=compilerPackedGet(ast.kinds,n)
+    let edges=compilerPackedGet(ast.children,n)
+    let t=enumToken(ast,n)
+    if k==kindName():
+        let slot=mapGet(slots,astSymbolID(ast,n),-1)
+        if slot>=0:
+            return globalCall(ast,t,globalHelper("get",slot),[]int{})
+        return n
+    if k==kindAssign() && ast.texts[n]!=":=":
+        let target=astEdgeGet(ast,edges,0)
+        if compilerPackedGet(ast.kinds,target)==kindName():
+            let slot=mapGet(slots,astSymbolID(ast,target),-1)
+            if slot>=0:
+                var rhs=globalRewriteNode(ast,astEdgeGet(ast,edges,1),slots)
+                if ast.texts[n]!="=":
+                    rhs=node(ast,kindBinary(),substr(ast.texts[n],0,len(ast.texts[n])-1),false,[]int{globalRewriteNode(ast,target,slots),rhs},[]int{},[]Param{},false,t)
+                return node(ast,kindExpr(),"",false,one(globalCall(ast,t,globalHelper("set",slot),one(rhs))),[]int{},[]Param{},false,t)
+    let children=[]int{}
+    let alternate=[]int{}
+    var changed=false
+    var i=0
+    while i<astEdgeLen(ast,edges):
+        let old=astEdgeGet(ast,edges,i)
+        let next=globalRewriteNode(ast,old,slots)
+        push(children,next)
+        changed=changed || old!=next
+        i+=1
+    if changed:
+        compilerPackedSet(ast.children,n,astAppendEdges(ast,children))
+    let ae=compilerPackedGet(ast.alternates,n)
+    changed=false
+    i=0
+    while i<astEdgeLen(ast,ae):
+        let old=astEdgeGet(ast,ae,i)
+        let next=globalRewriteNode(ast,old,slots)
+        push(alternate,next)
+        changed=changed || old!=next
+        i+=1
+    if changed:
+        compilerPackedSet(ast.alternates,n,astAppendEdges(ast,alternate))
+    return n
+
+fn lowerModuleGlobalNodes(ast:ASTStore,program:int,slots:map[int]int,types:[]int):
+    let roots=[]int{}
+    let init=[]int{}
+    let helpers=[]int{}
+    let edges=compilerPackedGet(ast.children,program)
+    var i=0
+    while i<astEdgeLen(ast,edges):
+        let n=astEdgeGet(ast,edges,i)
+        if isModuleGlobalNode(ast,n):
+            let slot=slots[astSymbolID(ast,n)]
+            let t=enumToken(ast,n)
+            let typ=astTypeName(ast,types[slot])
+            let v=globalRewriteNode(ast,astEdgeGet(ast,compilerPackedGet(ast.children,n),0),slots)
+            push(init,node(ast,kindExpr(),"",false,one(globalCall(ast,t,globalHelper("init",slot),one(v))),[]int{},[]Param{},false,t))
+            let cell=globalHelper("cell",slot)
+            push(helpers,node(ast,kindStruct(),cell,false,[]int{},[]int{},[]Param{Param{name:"value",type:types[slot],defaultValue:0}},false,t))
+            let read=enumField(ast,t,enumCast(ast,t,globalCall(ast,t,"compilerModuleGlobalRead",one(enumNumber(ast,t,slot))),cell),"value")
+            let ret=node(ast,kindReturn(),"",false,one(read),[]int{},[]Param{},false,t)
+            push(helpers,node(ast,kindFunction(),globalHelper("get",slot),typ,one(ret),[]int{},[]Param{},false,t))
+            for kind in []string{"init","set"}:
+                var builtin="compilerModuleGlobalInit"
+                if kind=="set":
+                    builtin="compilerModuleGlobalWrite"
+                let wrapped=node(ast,kindStructlit(),cell,false,one(enumInit(ast,t,enumNameNode(ast,t,"value"),"value")),[]int{},[]Param{},false,t)
+                let call=globalCall(ast,t,builtin,[]int{enumNumber(ast,t,slot),wrapped})
+                let statement=node(ast,kindExpr(),"",false,one(call),[]int{},[]Param{},false,t)
+                push(helpers,node(ast,kindFunction(),globalHelper(kind,slot),"void",one(statement),[]int{},[]Param{Param{name:"value",type:types[slot],defaultValue:0}},false,t))
+        else:
+            let newNode=globalRewriteNode(ast,n,slots)
+            push(roots,newNode)
+        i+=1
+    push(roots,node(ast,kindFunction(),"__tj_local_global_boot","void",init,[]int{},[]Param{},false,enumToken(ast,program)))
+    for helper in helpers:
+        push(roots,helper)
+    compilerPackedSet(ast.children,program,astAppendEdges(ast,roots))

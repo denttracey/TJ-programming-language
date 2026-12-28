@@ -1,0 +1,441 @@
+# bzip2 block sorting, move-to-front coding, run coding and canonical Huffman.
+namespace bzip
+
+import "lib/binary"
+import "lib/archive_io"
+import "lib/deflate"
+
+private fn combine(xor: bytes, sum: int, block: int) -> int:
+    return binary::xorWord(xor, sum % 2147483648 * 2 + sum / 2147483648, block)
+
+private fn alphabet(input: binary::BitReader) -> []int:
+    let groups = []int{}
+    let values = []int{}
+    var i = 0
+    while i < 16:
+        push(groups, binary::readBits(input, 1))
+        i += 1
+    i = 0
+    while i < 16:
+        if groups[i] != 0:
+            var j = 0
+            while j < 16:
+                if binary::readBits(input, 1) != 0:
+                    push(values, i * 16 + j)
+                j += 1
+        i += 1
+    return values
+
+private fn order(n: int) -> bytearray:
+    let positions = bytearray()
+    var i = 0
+    while i < n:
+        positions.append(i)
+        i += 1
+    return positions
+
+private struct Symbols:
+    input: binary::BitReader
+    selectors: []int
+    trees: []deflate::Tree
+    count: int
+
+private fn symbols(input: binary::BitReader, n: int) -> bzip::Symbols:
+    let groups = binary::readBits(input, 3)
+    let count = binary::readBits(input, 15)
+    if groups < 2 || groups > 6 || count == 0 || count > 18002:
+        throw "invalid bzip2 Huffman group count"
+    let mtf = bzip::order(groups)
+    let selectors = []int{}
+    while len(selectors) < count:
+        var at = 0
+        while binary::readBits(input, 1) != 0:
+            at += 1
+            if at >= groups:
+                throw "invalid bzip2 table selector"
+        push(selectors, archiveMoveToFront(mtf, at, true))
+    let trees = []deflate::Tree{}
+    while len(trees) < groups:
+        let widths = []int{}
+        var width = binary::readBits(input, 5)
+        while len(widths) < n:
+            if width < 1 || width > 20:
+                throw "invalid bzip2 Huffman width"
+            while binary::readBits(input, 1) != 0:
+                width += 1 - 2 * binary::readBits(input, 1)
+                if width < 1 || width > 20:
+                    throw "invalid bzip2 Huffman width"
+            push(widths, width)
+        push(trees, deflate::treeForOrder(widths, 20, true))
+    return bzip::Symbols{input: input, selectors: selectors, trees: trees, count: 0}
+
+private fn readSymbol(symbols: bzip::Symbols) -> int:
+    let group = symbols.count / 50
+    if group >= len(symbols.selectors):
+        throw "bzip2 Huffman selector list exhausted"
+    symbols.count += 1
+    return deflate::symbol(symbols.input, symbols.trees[symbols.selectors[group]])
+
+private fn decodeColumn(input: binary::BitReader, blockLimit: int) -> bytes:
+    let values = bzip::alphabet(input)
+    let count = len(values)
+    if count == 0:
+        throw "empty bzip2 alphabet"
+    let mtf = bzip::order(count)
+    let symbols = bzip::symbols(input, count + 2)
+    let out = bytearray()
+    var symbol = bzip::readSymbol(symbols)
+    while symbol != count + 1:
+        if symbol < 2:
+            var run = 0
+            var place = 1
+            while symbol < 2:
+                run += (symbol + 1) * place
+                if run > blockLimit - len(out):
+                    throw "bzip2 zero run exceeds block"
+                place *= 2
+                symbol = bzip::readSymbol(symbols)
+            let value = values[mtf[0]]
+            while run > 0:
+                out.append(value)
+                run -= 1
+        else:
+            if symbol > count || len(out) == blockLimit:
+                throw "invalid bzip2 move-to-front symbol"
+            out.append(values[archiveMoveToFront(mtf, symbol - 1, true)])
+            symbol = bzip::readSymbol(symbols)
+    return out.freeze()
+
+private fn unsort(column: bytes, primary: int, limit: int, cancel: int) -> bytes:
+    let count = len(column)
+    if primary >= count:
+        throw "invalid bzip2 primary index"
+    let positions = binary::zeros(256)
+    for value in column:
+        positions[value] += 1
+    var offset = 0
+    var i = 0
+    while i < 256:
+        let size = positions[i]
+        positions[i] = offset
+        offset += size
+        i += 1
+    let links = binary::zeros(count)
+    i = 0
+    while i < count:
+        let value = column[i]
+        links[positions[value]] = i
+        positions[value] += 1
+        i += 1
+    # Invert the BWT by following the sorted-to-original permutation.
+    # Undo the first run coding as bytes emerge from that permutation.
+    let out = bytearray()
+    var cursor = links[primary]
+    var previous = -1
+    var copies = 0
+    i = 0
+    while i < count:
+        if i % 4096 == 0:
+            archiveio::cancelled(cancel)
+        let value = column[cursor]
+        cursor = links[cursor]
+        if copies == 4:
+            if value > limit - len(out):
+                throw "bzip2 decompression limit"
+            var repeat = value
+            while repeat > 0:
+                out.append(previous)
+                repeat -= 1
+            previous = -1
+            copies = 0
+        else:
+            if len(out) == limit:
+                throw "bzip2 decompression limit"
+            out.append(value)
+            if value == previous:
+                copies += 1
+            else:
+                previous = value
+                copies = 1
+        i += 1
+    if copies == 4:
+        throw "truncated bzip2 run"
+    return out.freeze()
+
+fn decode(data: bytes, limit: int) -> bytes:
+    if limit < 0 || limit > 67108864 || len(data) < 4:
+        throw "invalid bzip2 input or limit"
+    let output = bytearray()
+    bzip::decodeTo(data, false, archiveio::emptyReader(), output, archiveio::writer(-1, -1, -1), limit)
+    return output.freeze()
+
+fn decodeFile(stream: archiveio::Reader, output: archiveio::Writer, limit: int):
+    bzip::decodeTo(bytes.fromhex(""), true, stream, bytearray(), output, limit)
+
+private fn decodeTo(data: bytes, file: bool, stream: archiveio::Reader, memory: bytearray, output: archiveio::Writer, limit: int):
+    let xor = binary::xorTable()
+    var end = len(data)
+    if file:
+        end = stream.size
+    if end < 4:
+        throw "invalid bzip2 input"
+    var pos = 0
+    var total = 0
+    while pos < end:
+        var header = bytes.fromhex("")
+        var input = binary::reader(header, 0, 0, true)
+        if file:
+            header = archiveio::read(stream, pos, 4)
+            input = binary::fileReader(stream, pos + 4, end, true)
+        else:
+            header = data.slice(pos, 4)
+            input = binary::reader(data, pos + 4, end, true)
+        let blockLimit = (header[3] - 48) * 100000
+        if header[0] != 66 || header[1] != 90 || header[2] != 104 || blockLimit < 100000 || blockLimit > 900000:
+            throw "invalid bzip2 stream header"
+        var sum = 0
+        var done = false
+        while !done:
+            let markerA = binary::readBits(input, 24)
+            let markerB = binary::readBits(input, 24)
+            let check = binary::readBits(input, 32)
+            if markerA == 1536581 && markerB == 3690640:
+                if check != sum || input.word != 0:
+                    throw "bzip2 stream checksum or padding mismatch"
+                done = true
+            elif markerA == 3227993 && markerB == 2511705:
+                if binary::readBits(input, 1) != 0:
+                    throw "unsupported randomized bzip2 block"
+                let primary = binary::readBits(input, 24)
+                let column = bzip::decodeColumn(input, blockLimit)
+                let block = bzip::unsort(column, primary, limit - total, stream.cancel)
+                if archiveBzipCRC(block) != check:
+                    throw "bzip2 block checksum mismatch"
+                sum = bzip::combine(xor, sum, check)
+                total += len(block)
+                if file:
+                    archiveio::write(output, block)
+                else:
+                    memory.extend(block)
+            else:
+                throw "invalid bzip2 block marker"
+        pos = input.pos
+
+fn decompress(data: bytes) -> bytes:
+    return bzip::decode(data, 16777216)
+
+private fn runEncode(data: bytes) -> bytes:
+    let out = bytearray()
+    var pos = 0
+    while pos < len(data):
+        let value = data[pos]
+        var n = 1
+        while n < 259 && pos + n < len(data) && data[pos + n] == value:
+            n += 1
+        var written = 0
+        while written < n && written < 4:
+            out.append(value)
+            written += 1
+        if n >= 4:
+            out.append(n - 4)
+        pos += n
+    return out.freeze()
+
+private struct Column:
+    last: bytes
+    primary: int
+
+# Sort cyclic rotations by doubling the compared prefix at each step.
+# Stable counting sorts over integer equivalence classes avoid comparing
+# full rotations, even for inputs with long identical prefixes.
+private fn sort(data: bytes) -> bzip::Column:
+    let n = len(data)
+    var positions = binary::zeros(n)
+    var reordered = binary::zeros(n)
+    var ranks = binary::zeros(n)
+    var nextRanks = binary::zeros(n)
+    var capacity = n
+    if capacity < 256:
+        capacity = 256
+    let counts = binary::zeros(capacity)
+    for value in data:
+        counts[value] += 1
+    var sum = 0
+    var i = 0
+    while i < 256:
+        let size = counts[i]
+        counts[i] = sum
+        sum += size
+        i += 1
+    i = 0
+    while i < n:
+        let value = data[i]
+        positions[counts[value]] = i
+        counts[value] += 1
+        i += 1
+    var classes = 1
+    i = 1
+    while i < n:
+        if data[positions[i]] != data[positions[i - 1]]:
+            classes += 1
+        ranks[positions[i]] = classes - 1
+        i += 1
+    var width = 1
+    while width < n && classes < n:
+        i = 0
+        while i < classes:
+            counts[i] = 0
+            i += 1
+        i = 0
+        while i < n:
+            let start = (positions[i] + n - width) % n
+            counts[ranks[start]] += 1
+            i += 1
+        sum = 0
+        i = 0
+        while i < classes:
+            let size = counts[i]
+            counts[i] = sum
+            sum += size
+            i += 1
+        i = 0
+        while i < n:
+            let start = (positions[i] + n - width) % n
+            let rank = ranks[start]
+            reordered[counts[rank]] = start
+            counts[rank] += 1
+            i += 1
+        nextRanks[reordered[0]] = 0
+        classes = 1
+        i = 1
+        while i < n:
+            let prev = reordered[i - 1]
+            let curr = reordered[i]
+            if ranks[prev] != ranks[curr] || ranks[(prev + width) % n] != ranks[(curr + width) % n]:
+                classes += 1
+            nextRanks[curr] = classes - 1
+            i += 1
+        let oldRanks = ranks
+        ranks = nextRanks
+        nextRanks = oldRanks
+        let oldPositions = positions
+        positions = reordered
+        reordered = oldPositions
+        width *= 2
+    let out = bytearray()
+    var primary = 0
+    i = 0
+    while i < n:
+        let start = positions[i]
+        if start == 0:
+            primary = i
+        out.append(data[(start + n - 1) % n])
+        i += 1
+    return bzip::Column{last: out.freeze(), primary: primary}
+
+private fn putRun(tokens: []int, run: int):
+    var value = run - 1
+    while value >= 0:
+        push(tokens, value % 2)
+        value = value / 2 - 1
+
+private fn encodeColumn(out: binary::BitWriter, column: bytes):
+    let used = binary::zeros(256)
+    let bitmap = binary::zeros(16)
+    for v in column:
+        used[v] = 1
+        bitmap[v / 16] = 1
+    for group in bitmap:
+        binary::writeBits(out, group, 1)
+    let mtf = bytearray()
+    var i = 0
+    while i < 256:
+        if bitmap[i / 16] == 1:
+            binary::writeBits(out, used[i], 1)
+        if used[i] == 1:
+            mtf.append(i)
+        i += 1
+
+    let tokens = []int{}
+    var run = 0
+    for v in column:
+        if v == mtf[0]:
+            run += 1
+        else:
+            bzip::putRun(tokens, run)
+            run = 0
+            push(tokens, archiveMoveToFront(mtf, v, false) + 1)
+    bzip::putRun(tokens, run)
+    push(tokens, len(mtf) + 1)
+
+    # The encoder uses two identical balanced canonical tables. The format
+    # requires at least two groups. Each selector uses the first table.
+    let alpha = len(mtf) + 2
+    var wide = 1
+    var space = 2
+    while space < alpha:
+        wide += 1
+        space *= 2
+    let short = space - alpha
+    let groups = (len(tokens) + 49) / 50
+    binary::writeBits(out, 2, 3)
+    binary::writeBits(out, groups, 15)
+    i = 0
+    while i < groups:
+        binary::writeBits(out, 0, 1)
+        i += 1
+    var table = 0
+    while table < 2:
+        var width = wide
+        if short > 0:
+            width -= 1
+        binary::writeBits(out, width, 5)
+        i = 0
+        while i < alpha:
+            if i == short && short > 0:
+                binary::writeBits(out, 2, 2)
+            binary::writeBits(out, 0, 1)
+            i += 1
+        table += 1
+    for value in tokens:
+        if value < short:
+            binary::writeBits(out, value, wide - 1)
+        else:
+            binary::writeBits(out, value + short, wide)
+
+fn compress(data: bytes) -> bytes:
+    return bzip::compressLevel(data, 2)
+
+fn compressLevel(data: bytes, level: int) -> bytes:
+    var blockSize = 32768
+    if level == 0:
+        blockSize = 4096
+    elif level == 1:
+        blockSize = 8192
+    if len(data) > 16777216:
+        throw "bzip2 input limit"
+    let out = binary::writer(true)
+    out.out.extend("BZh1".encode())
+    let xor = binary::xorTable()
+    var sum = 0
+    var pos = 0
+    while pos < len(data):
+        var count = len(data) - pos
+        if count > blockSize:
+            count = blockSize
+        let plain = data.slice(pos, count)
+        let column = bzip::sort(bzip::runEncode(plain))
+        let check = archiveBzipCRC(plain)
+        binary::writeBits(out, 3227993, 24)
+        binary::writeBits(out, 2511705, 24)
+        binary::writeBits(out, check, 32)
+        binary::writeBits(out, 0, 1)
+        binary::writeBits(out, column.primary, 24)
+        bzip::encodeColumn(out, column.last)
+        sum = bzip::combine(xor, sum, check)
+        pos += count
+    binary::writeBits(out, 1536581, 24)
+    binary::writeBits(out, 3690640, 24)
+    binary::writeBits(out, sum, 32)
+    binary::finish(out)
+    return out.out.freeze()

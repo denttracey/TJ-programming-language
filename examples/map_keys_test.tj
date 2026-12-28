@@ -1,0 +1,35 @@
+# Concurrent readers keep independent snapshots; no unsynchronized map writes.
+fn snapshotReader(data: map[string]int) -> int:
+    var total = 0
+    var i = 0
+    while i < 20:
+        let keys = mapKeys(data)
+        for key in keys:
+            total += data[key]
+        i += 1
+    return total
+
+fn main():
+    var numbers: map[int]string = {4:"four",2:"two",9:"nine"}
+    let keys: []int = mapKeys(numbers)
+    numbers[1] = "one"
+    numbers[4] = "updated"
+    if len(keys) != 3 || keys[0] != 4 || keys[1] != 2 || keys[2] != 9:
+        throw "map snapshot order"
+    var sum = 0
+    for k in mapKeys(numbers):
+        sum += k
+    if sum != 16:
+        throw "map iteration"
+    let words: map[string]int = {"alpha":1,"beta":2}
+    let names = mapKeys(words)
+    if names[1].upper() != "BETA":
+        throw "typed keys"
+    let empty: map[string]int = {}
+    if len(mapKeys(empty)) != 0:
+        throw "empty map"
+    let task1 = spawn(snapshotReader,words)
+    let task2 = spawn(snapshotReader,words)
+    if join(task1) != 60 || join(task2) != 60:
+        throw "parallel key snapshots"
+    println("map keys: PASS")

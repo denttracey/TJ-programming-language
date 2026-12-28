@@ -1,0 +1,48 @@
+# Worker input strings are created inside the helper and cease to be TJ roots
+# on return. The native network job must retain the actual managed buffers.
+fn startEcho(port: int, suffix: string) -> int:
+    return netJobStart(0, "4:" + "127.0.0.1", port, "abcd" + suffix, 1500)
+
+fn waitJob(id: int) -> string:
+    let deadline = monotonicMillis() + 4000
+    var result = netJobPoll(id)
+    while result == "P" && monotonicMillis() < deadline:
+        # Allocate temporary managed objects and reach compiler safepoints.
+        var junk = ""
+        var i = 0
+        while i < 12:
+            junk = junk + toString(i)
+            i += 1
+        result = netJobPoll(id)
+    return result
+
+fn main():
+    let port = toInt(arg(0))
+    let base = arg(1)
+    let cancelled = startEcho(port, "00")
+    if cancelled < 1 || !netJobCancel(cancelled) || netJobPoll(cancelled) != "E":
+        exit(1)
+    let a = startEcho(port, "01")
+    let b = startEcho(port, "02")
+    let c = netJobStart(1, base + "/small", 0, "", 4000)
+    let d = netJobStart(1, base + "/large", 0, "", 4000)
+    if a < 1 || b < 1 || c < 1 || d < 1:
+        exit(2)
+    let ra = waitJob(a)
+    let rb = waitJob(b)
+    let rc = waitJob(c)
+    let rd = waitJob(d)
+    if ra != "Dabcd01" || rb != "Dabcd02" || rc != "D200|6f6b":
+        exit(3)
+    if len(rd) != 160005 || substr(rd, 0, 9) != "D200|7878" || substr(rd, len(rd) - 4, 4) != "7878":
+        exit(4)
+    var j = 0
+    while j < 100:
+        let trash = toString(j) + rc
+        j += 1
+    if ra != "Dabcd01" || len(rd) != 160005 || netJobPoll(a) != "E":
+        exit(5)
+    let next = startEcho(port, "03")
+    if next < 1 || waitJob(next) != "Dabcd03":
+        exit(6)
+    println("Managed network roots, worker replies, cancellation, large reply fallback: PASS")

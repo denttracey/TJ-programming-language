@@ -1,0 +1,17 @@
+# Reuse native workers across waves and support nested joins.
+fn leaf(n: int) -> int:
+    let a: []int = []int{n, n + 1}
+    return a[0] + a[1]
+
+fn parent(n: int) -> int:
+    let child = spawn(leaf, n)
+    return join(child)
+
+fn main():
+    var i: int = 0
+    while i < 100:
+        let task = spawn(parent, i)
+        if join(task) != 2 * i + 1:
+            throw "nested join mismatch"
+        i += 1
+    println("Native pool reuse and nested join: PASS")

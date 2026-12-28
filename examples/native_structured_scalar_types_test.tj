@@ -1,0 +1,48 @@
+fn multiplyAdd(a: float64, b: float64, c: float64) -> float64:
+    return a * b + c
+
+fn negate(a: float64) -> float64:
+    return -a
+
+fn different(a: float64, b: float64) -> bool:
+    return a != b
+
+fn same(a: bool, b: bool) -> bool:
+    return a == b
+
+fn invert(a: bool) -> bool:
+    return !a
+
+fn selectFloat(a: float64, b: float64) -> float64:
+    if a < b:
+        return a
+    else:
+        return b
+
+fn fail() -> bool:
+    throw "short circuit failed"
+    return true
+
+fn guarded(a: bool) -> bool:
+    return a && fail()
+
+fn equalFloat(a: float64, b: float64) -> bool:
+    return a == b
+
+fn makeNaN(a: float64) -> float64:
+    let inf = a * a
+    return inf - inf
+
+fn main():
+    if multiplyAdd(2.5, 4.0, 0.5) != 10.5 || negate(2.5) != -2.5 || selectFloat(3.5, 2.5) != 2.5:
+        throw "floating point arithmetic changed"
+    if !different(1.5, 2.5) || different(2.5, 2.5) || !same(true, true) || same(true, false) || !invert(false):
+        throw "comparison changed"
+    if guarded(false) || !(true || fail()):
+        throw "short circuit changed"
+    let nan = makeNaN(1.0e200)
+    if !different(nan, nan) || equalFloat(nan, nan) || !different(nan, 1.0) || equalFloat(nan, 1.0):
+        throw "NaN comparison changed"
+    if !equalFloat(negate(0.0), 0.0):
+        throw "signed zero comparison changed"
+    println("Structured scalar types: PASS")

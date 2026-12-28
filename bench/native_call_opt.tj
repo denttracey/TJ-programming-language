@@ -1,0 +1,18 @@
+fn factor() -> int:
+    return 3 * 3 + 2
+fn scale(x: int, k: int) -> int:
+    return x * (k * k + 2) + k * 3 - 4
+fn index() -> int:
+    return 2 - 1
+fn privateArray(x: int) -> int:
+    let a = []int{x, x + 1}
+    return a[index()]
+fn probe(x: int) -> int:
+    return scale(privateArray(x), 3) + factor()
+fn main():
+    var sum: int = 0
+    var i: int = 0
+    while i < 20000:
+        sum += probe(i % 251)
+        i += 1
+    println(sum)

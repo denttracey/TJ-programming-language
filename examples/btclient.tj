@@ -1,0 +1,61 @@
+# Minimal BitTorrent v1 peer-wire client.
+# Usage: ./btclient HOST PORT INFO_HASH_HEX PEER_ID_HEX
+# This connects to one known peer, performs the 68-byte handshake, sends
+# interested, and prints the first peer-wire message received.
+import "lib/bittorrent"
+
+fn main():
+    if arg(0) == "" || arg(1) == "" || arg(2) == "" || arg(3) == "":
+        println("Usage: btclient HOST PORT INFO_HASH_HEX PEER_ID_HEX")
+        println("INFO_HASH_HEX and PEER_ID_HEX must each be 40 hex characters.")
+        exit(2)
+    let host = arg(0)
+    let port = toInt(arg(1))
+    let infoHash = toLower(arg(2))
+    let peerId = toLower(arg(3))
+    if port < 1 || port > 65535:
+        println("Error: port must be between 1 and 65535")
+        exit(2)
+    if len(infoHash) != 40 || len(peerId) != 40:
+        println("Error: info hash and peer ID must each be 40 hex characters")
+        exit(2)
+    let handshake = btHandshake(infoHash, peerId)
+    if handshake == "":
+        println("Error: could not build handshake")
+        exit(2)
+    println("Connecting to " + host + ":" + toString(port))
+    let fd = tcpConnect(host, port)
+    if fd < 0:
+        println("Connection failed")
+        exit(1)
+    if !tcpSendHex(fd, handshake):
+        println("Could not send handshake")
+        tcpClose(fd)
+        exit(1)
+    var response = ""
+    while len(response) < 136:
+        let part = tcpRecvHex(fd, (136 - len(response)) / 2)
+        if part == "":
+            break
+        response = response + part
+    if len(response) != 136:
+        println("Peer closed or returned an incomplete handshake")
+        tcpClose(fd)
+        exit(1)
+    if substr(response, 0, 40) != "13426974546f7272656e742070726f746f636f6c":
+        println("Peer returned an invalid BitTorrent handshake")
+        tcpClose(fd)
+        exit(1)
+    let remoteHash = substr(response, 56, 40)
+    if remoteHash != infoHash:
+        println("Peer handshake info hash does not match")
+        tcpClose(fd)
+        exit(1)
+    println("Handshake successful")
+    tcpSendHex(fd, btInterested())
+    let message = tcpRecvHex(fd, 65536)
+    if message == "":
+        println("Peer closed without sending a message")
+    else:
+        println("Received peer-wire bytes (hex): " + message)
+    tcpClose(fd)

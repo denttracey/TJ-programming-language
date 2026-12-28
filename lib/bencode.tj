@@ -1,0 +1,186 @@
+# Binary-safe bencode parser. Offsets in native APIs are byte offsets.
+# Legacy hex APIs below preserve the public protocol interfaces.
+
+fn beByte(data: bytes, at: int) -> int:
+    if at < 0 || at >= len(data):
+        return -1
+    return data[at]
+
+# Bounded decimal length parsing avoids integer overflow on untrusted input.
+fn beLength(data: bytes, start: int, colon: int) -> int:
+    if start >= colon || (colon - start > 1 && beByte(data, start) == 48):
+        return -1
+    var count = 0
+    var i = start
+    while i < colon:
+        let digit = beByte(data, i) - 48
+        if digit < 0 || digit > 9 || count > len(data) / 10:
+            return -1
+        count = count * 10 + digit
+        if count > len(data):
+            return -1
+        i += 1
+    return count
+
+fn beSkipBytes(data: bytes, at: int, depth: int) -> int:
+    if depth > 64 || at < 0 || at >= len(data):
+        return -1
+    let marker = beByte(data, at)
+    if marker == 105:
+        var cursor = at + 1
+        let negative = beByte(data, cursor) == 45
+        if negative:
+            cursor += 1
+        let digitsStart = cursor
+        let first = beByte(data, cursor)
+        if first < 48 || first > 57 || (first == 48 && (negative || beByte(data, cursor + 1) != 101)):
+            return -1
+        while cursor < len(data):
+            let digit = beByte(data, cursor)
+            if digit == 101:
+                let digits = cursor - digitsStart
+                if digits > 19:
+                    return -1
+                if digits == 19:
+                    var maximum = "9223372036854775807".encode()
+                    if negative:
+                        maximum = "9223372036854775808".encode()
+                    var j = 0
+                    while j < 19:
+                        if beByte(data, digitsStart + j) > maximum[j]:
+                            return -1
+                        if beByte(data, digitsStart + j) < maximum[j]:
+                            break
+                        j += 1
+                return cursor + 1
+            if digit < 48 || digit > 57:
+                return -1
+            cursor += 1
+        return -1
+    if marker == 108 || marker == 100:
+        var cursor = at + 1
+        while cursor < len(data):
+            if beByte(data, cursor) == 101:
+                return cursor + 1
+            if marker == 100 && (beByte(data, cursor) < 48 || beByte(data, cursor) > 57):
+                return -1
+            let next = beSkipBytes(data, cursor, depth + 1)
+            if next <= cursor:
+                return -1
+            cursor = next
+            if marker == 100:
+                let valueEnd = beSkipBytes(data, cursor, depth + 1)
+                if valueEnd <= cursor:
+                    return -1
+                cursor = valueEnd
+        return -1
+    if marker >= 48 && marker <= 57:
+        var colon = at
+        while colon < len(data) && beByte(data, colon) != 58:
+            if beByte(data, colon) < 48 || beByte(data, colon) > 57:
+                return -1
+            colon += 1
+        if colon >= len(data):
+            return -1
+        let count = beLength(data, at, colon)
+        if count < 0 || count > len(data) - colon - 1:
+            return -1
+        return colon + 1 + count
+    return -1
+
+fn beStringBytes(encoded: bytes) -> bytes:
+    let colon = encoded.find(":".encode())
+    if colon < 0:
+        return bytes.fromhex("")
+    let count = beLength(encoded, 0, colon)
+    if count < 0 || count != len(encoded) - colon - 1:
+        return bytes.fromhex("")
+    return encoded.slice(colon + 1, count)
+
+fn beIntegerBytes(encoded: bytes) -> int:
+    if len(encoded) < 3 || beByte(encoded, 0) != 105 || beSkipBytes(encoded, 0, 0) != len(encoded):
+        throw "invalid bencode integer"
+    return parseInt(encoded.slice(1, len(encoded) - 2).decode())
+
+fn bencodeValidBytes(data: bytes) -> bool:
+    return len(data) > 0 && beSkipBytes(data, 0, 0) == len(data)
+
+fn bencodeGetEncoded(data: bytes, wantedKey: string) -> bytes:
+    let empty = bytes.fromhex("")
+    if len(data) < 2 || beByte(data, 0) != 100:
+        return empty
+    let wanted = wantedKey.encode()
+    var cursor = 1
+    while cursor < len(data) && beByte(data, cursor) != 101:
+        let keyEnd = beSkipBytes(data, cursor, 1)
+        if keyEnd <= cursor:
+            return empty
+        let valueEnd = beSkipBytes(data, keyEnd, 1)
+        if valueEnd <= keyEnd:
+            return empty
+        if beStringBytes(data.slice(cursor, keyEnd - cursor)) == wanted:
+            return data.slice(keyEnd, valueEnd - keyEnd)
+        cursor = valueEnd
+    return empty
+
+fn bencodeGetBytes(data: bytes, key: string) -> bytes:
+    return beStringBytes(bencodeGetEncoded(data, key))
+
+fn bencodeGetText(data: bytes, key: string) -> string:
+    return bencodeGetBytes(data, key).decode()
+
+fn bencodeGetInteger(data: bytes, key: string) -> int:
+    return beIntegerBytes(bencodeGetEncoded(data, key))
+
+# Explicit fallback for optional protocol statistics/extension fields.
+fn bencodeGetIntegerOr(data: bytes, key: string, fallback: int) -> int:
+    let encoded = bencodeGetEncoded(data, key)
+    if len(encoded) < 3 || beByte(encoded, 0) != 105 || beSkipBytes(encoded, 0, 0) != len(encoded):
+        return fallback
+    return beIntegerBytes(encoded)
+
+# Compatibility adapters; malformed hex must not throw into callers.
+fn beTryHex(data: string) -> bytes:
+    if len(data) % 2 != 0:
+        return bytes.fromhex("")
+    var i = 0
+    while i < len(data):
+        if hexByteAt(data, i) < 0:
+            return bytes.fromhex("")
+        i += 2
+    return bytes.fromhex(data)
+
+fn beHexByte(data: string, at: int) -> int:
+    return hexByteAt(data, at)
+
+fn beSkipValue(data: string, at: int, depth: int) -> int:
+    if at < 0 || at % 2 != 0:
+        return -1
+    let end = beSkipBytes(beTryHex(data), at / 2, depth)
+    if end < 0:
+        return -1
+    return end * 2
+
+fn beStringHex(encoded: string) -> string:
+    return beStringBytes(beTryHex(encoded)).hex()
+
+fn beStringText(encoded: string) -> string:
+    return hexToText(beStringHex(encoded))
+
+fn beInteger(encoded: string) -> int:
+    return beIntegerBytes(beTryHex(encoded))
+
+fn bencodeIsValid(data: string) -> bool:
+    return bencodeValidBytes(beTryHex(data))
+
+fn bencodeGetHex(dictionaryHex: string, wantedKey: string) -> string:
+    return bencodeGetEncoded(beTryHex(dictionaryHex), wantedKey).hex()
+
+fn bencodeGetString(dictionaryHex: string, wantedKey: string) -> string:
+    return hexToText(bencodeGetBytes(beTryHex(dictionaryHex), wantedKey).hex())
+
+fn bencodeGetBytesHex(dictionaryHex: string, wantedKey: string) -> string:
+    return bencodeGetBytes(beTryHex(dictionaryHex), wantedKey).hex()
+
+fn bencodeGetIntOr(dictionaryHex: string, wantedKey: string, fallback: int) -> int:
+    return bencodeGetIntegerOr(beTryHex(dictionaryHex), wantedKey, fallback)

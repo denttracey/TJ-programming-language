@@ -103,7 +103,7 @@ fn path(points: []geometry::Point,t: geometry::Transform,r: geometry::Clip,close
     var i=0
     while i<count:
         match geometry::clipLine(r,transformed[i],transformed[(i+1)%len(points)]):
-            Option[geometry::Segment].Some(segment):
+            Some(segment):
                 push(segments,segment)
             None:
                 let clipped=true

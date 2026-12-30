@@ -1,7 +1,7 @@
 fn step(n: int) -> int:
     return n/7+n%13-n/31
 fn main():
-    let count: int = toInt(arg(0))
+    let count: int = parseInt(arg(0))
     var i: int = 0
     var sum: int = 0
     while i<count:

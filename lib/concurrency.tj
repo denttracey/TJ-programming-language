@@ -1,0 +1,45 @@
+# A bounded native mailbox for one concrete payload type.
+namespace concurrency
+
+struct Mailbox[T]:
+    lock: int
+    slots: []Option[T]
+    head: int
+    count: int
+
+fn mailbox[T](capacity: int) -> concurrency::Mailbox[T]:
+    if capacity < 1 || capacity > 65536:
+        raiseError("InvalidArgument", "invalid mailbox capacity")
+    let slots = []Option[T]{}
+    for i in 0..capacity:
+        push(slots, Option[T].None)
+    return concurrency::Mailbox[T]{lock: mutexCreate(), slots: slots, head: 0, count: 0}
+
+fn trySend[T](mailbox: concurrency::Mailbox[T], value: T) -> bool:
+    mutexLock(mailbox.lock)
+    with mutexUnlock(mailbox.lock):
+        if mailbox.count == len(mailbox.slots):
+            return false
+        let tail = (mailbox.head + mailbox.count) % len(mailbox.slots)
+        mailbox.slots[tail] = Option[T].Some(value)
+        mailbox.count += 1
+        return true
+
+fn send[T](mailbox: concurrency::Mailbox[T], value: T):
+    if !concurrency::trySend[T](mailbox, value):
+        raiseError("MailboxFull", "mailbox full")
+
+fn tryReceive[T](mailbox: concurrency::Mailbox[T]) -> Option[T]:
+    mutexLock(mailbox.lock)
+    with mutexUnlock(mailbox.lock):
+        if mailbox.count == 0:
+            return Option[T].None
+        let message = mailbox.slots[mailbox.head]
+        mailbox.slots[mailbox.head] = Option[T].None
+        mailbox.head = (mailbox.head + 1) % len(mailbox.slots)
+        mailbox.count -= 1
+        return message
+
+# Call only after all producers and consumers have stopped using the mailbox.
+fn destroyMailbox[T](mailbox: concurrency::Mailbox[T]):
+    mutexDestroy(mailbox.lock)

@@ -21,7 +21,7 @@ fn waitForRelease(job: WaitingJob) -> int:
 fn main():
     let ready = channelCreate(2048)
     let release = channelCreate(0)
-    let tasks: []int = []int{}
+    let tasks: []Task = []Task{}
     let count = 1024
     var i = 0
     while i < count:

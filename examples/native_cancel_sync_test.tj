@@ -4,6 +4,7 @@ struct WaitJob:
     ready: int
     resource: int
     kind: int
+    child: Option[Task]
 fn blocked(job: WaitJob) -> int:
     let keep = []string{"cancel-root"}
     channelSend(job.ready, 1)
@@ -15,15 +16,19 @@ fn blocked(job: WaitJob) -> int:
                 mutexLock(job.resource)
                 mutexUnlock(job.resource)
             else:
-                join(job.resource)
+                match job.child:
+                    Some(child):
+                        join(child)
+                    None:
+                        throw "missing child task"
     catch err:
         if !taskCancelled() || keep[0] != "cancel-root":
             throw "cancelled synchronization lost state"
         return 23
     throw "blocked operation unexpectedly completed"
     return 0
-fn cancelBlocked(ready: int, resource: int, kind: int):
-    let t = spawn(blocked, WaitJob{ready: ready, resource: resource, kind: kind})
+fn cancelBlocked(ready: int, resource: int, kind: int, child: Option[Task]):
+    let t = spawn(blocked, WaitJob{ready: ready, resource: resource, kind: kind, child: child})
     if channelReceiveInt(ready) != 1:
         throw "blocked worker startup failed"
     taskYield()
@@ -35,7 +40,7 @@ fn main():
     let ready = channelCreate(1)
     let filled = channelCreate(1)
     channelSend(filled, 7)
-    cancelBlocked(ready, filled, 1)
+    cancelBlocked(ready, filled, 1, Option[Task].None)
     if channelReceiveInt(filled) != 7:
         throw "cancelled sender changed buffered value"
     channelSend(filled, 8)
@@ -44,19 +49,19 @@ fn main():
     channelClose(filled)
     channelDestroy(filled)
     let rendezvous = channelCreate(0)
-    cancelBlocked(ready, rendezvous, 1)
+    cancelBlocked(ready, rendezvous, 1, Option[Task].None)
     channelClose(rendezvous)
     channelDestroy(rendezvous)
     let mutex = mutexCreate()
     mutexLock(mutex)
-    cancelBlocked(ready, mutex, 2)
+    cancelBlocked(ready, mutex, 2, Option[Task].None)
     mutexUnlock(mutex)
     mutexLock(mutex)
     mutexUnlock(mutex)
     mutexDestroy(mutex)
     let release = channelCreate(1)
     let child = spawn(waitingChild, release)
-    cancelBlocked(ready, child, 3)
+    cancelBlocked(ready, 0, 3, Option[Task].Some(child))
     channelSend(release, 41)
     if join(child) != 41:
         throw "cancelled join consumed child handle"

@@ -12,9 +12,9 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = '''import "lib/http"
 fn main():
     match http::getResult(arg(0)):
-        Result[http::ClientResponse,string].Ok(reply):
+        Ok(reply):
             print(toString(reply.status)+":"+reply.body.hex())
-        Result[http::ClientResponse,string].Err(error):
+        Err(error):
             print("error:"+error)
 '''
 class Handler(http.server.BaseHTTPRequestHandler):

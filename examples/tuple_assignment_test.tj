@@ -33,21 +33,21 @@ fn main():
             throw "tuple assignment through finally"
     let o = optionAndThen[string,int](Option[string].Some("42"), fnref[string,Option[int]](parseOption))
     match o:
-        Option[int].Some(n):
+        Some(n):
             if n != 42:
                 throw "option composition"
         None:
             throw "missing option"
     let r = resultAndThen[string,int,string](Result[string,string].Ok("17"), fnref[string,Result[int,string]](parseResult))
     match r:
-        Result[int,string].Ok(n):
+        Ok(n):
             if n != 17:
                 throw "result composition"
         Err(e):
             throw e
     let mapped = resultMapErr[int,string,int](Result[int,string].Err("bad"), fnref[string,int](errorLength))
     match mapped:
-        Result[int,int].Ok(n):
+        Ok(n):
             throw "unexpected success"
         Err(n):
             if n != 3:

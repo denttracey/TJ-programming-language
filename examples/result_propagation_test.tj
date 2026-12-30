@@ -1,7 +1,7 @@
 fn parse(s: string) -> Result[int,string]:
     if s == "bad":
         return Result[int,string].Err("bad value")
-    return Result[int,string].Ok(toInt(s))
+    return Result[int,string].Ok(parseInt(s))
 fn compute(s: string) -> Result[int,string]:
     try:
         let a = parse(s)?
@@ -30,38 +30,38 @@ fn oncePass(counter: []int, fail: bool) -> Result[int,string]:
     return Result[int,string].Ok(value)
 fn main():
     match compute("40"):
-        Result[int,string].Ok(v):
+        Ok(v):
             println(v)
         Err(e):
             println(e)
     match compute("bad"):
-        Result[int,string].Ok(v):
+        Ok(v):
             println(v)
         Err(e):
             println(e)
     match optionalNext(true):
-        Option[int].Some(v):
+        Some(v):
             println(v)
         None:
             println("none")
     match optionalNext(false):
-        Option[int].Some(v):
+        Some(v):
             println(v)
         None:
             println("none")
     let counter = []int{0}
     match oncePass(counter,false):
-        Result[int,string].Ok(v):
+        Ok(v):
             println(v,counter[0])
         Err(e):
             println(e)
     match oncePass(counter,true):
-        Result[int,string].Ok(v):
+        Ok(v):
             println(v)
         Err(e):
             println(e,counter[0])
     match genericPass[string](Result[string,string].Ok("generic")):
-        Result[string,string].Ok(v):
+        Ok(v):
             println(v)
         Err(e):
             println(e)

@@ -568,7 +568,7 @@ fn restoreSessions(store: webfeatures::Sessions, trustedPath: string):
             elif field.key=="csrf":
                 csrf=json::stringValue(field.value)
             elif field.key=="expires":
-                expires=toInt(json::numberText(field.value))
+                expires=parseInt(json::numberText(field.value))
             else:
                 throw "unknown stored session field"
         if !webfeatures::sessionToken(id) || !webfeatures::sessionToken(csrf) || len(principal)<1 || len(principal)>256 || mapHas(seen,id) || expires>wall+86400:
@@ -603,7 +603,7 @@ fn authorizeSession(store: webfeatures::Sessions, request: http::Request, cookie
     request.principal=""
     try:
         match webfeatures::sessionFromRequest(store,request,cookieName):
-            Option[webfeatures::Session].Some(session):
+            Some(session):
                 if !webfeatures::csrfAllowed(request,session,origin) || !policy(session.principal,request):
                     return web::Decision.Forbidden
                 request.principal=session.principal

@@ -8,7 +8,7 @@ fn main():
     let invalidDiagnostic = checkProgram(ast, invalidTree)
     if diagnostic != "":
         println("CHECK ERROR:", diagnostic)
-    else if invalidDiagnostic == "":
+    elif invalidDiagnostic == "":
         println("CHECK ERROR: invalid string method argument accepted")
     else:
         println(emitLLVM(ast, tree))

@@ -30,7 +30,7 @@ fn holdGraph(b: Batch) -> int:
 fn main():
     let ready = channelCreate(8)
     let resume = channelCreate(8)
-    let jobs: []int = []int{}
+    let jobs: []Task = []Task{}
     var i = 0
     while i < 8:
         push(jobs, spawn(holdGraph, Batch{ready: ready, resume: resume, offset: i * 512}))

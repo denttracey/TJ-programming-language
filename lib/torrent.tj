@@ -35,7 +35,7 @@ enum TorrentError:
 
 fn torrentDescribeError(error: TorrentError) -> string:
     match error:
-        TorrentError.InvalidBencode:
+        InvalidBencode:
             return "invalid bencode or integer outside signed 64-bit range"
         MissingField(name):
             return "missing field " + name
@@ -163,13 +163,19 @@ fn torrentFromBytes(data: bytes) -> Result[Torrent, TorrentError]:
     catch error: TorrentError:
         return Result[Torrent, TorrentError].Err(error)
 
-fn torrentRead(path: string) -> Result[Torrent, TorrentError]:
+fn torrentLoad(path: string) -> Torrent:
     if path == "" || path.find("\0") >= 0 || !fileExists(path):
-        return Result[Torrent, TorrentError].Err(TorrentError.FileMissing(path))
+        throw TorrentError.FileMissing(path)
     let data = readBytes(path)
     if len(data) == 0:
-        return Result[Torrent, TorrentError].Err(TorrentError.FileMissing(path))
-    return torrentFromBytes(data)
+        throw TorrentError.FileMissing(path)
+    return torrentParse(data)
+
+fn torrentRead(path: string) -> Result[Torrent, TorrentError]:
+    try:
+        return Result[Torrent, TorrentError].Ok(torrentLoad(path))
+    catch error: TorrentError:
+        return Result[Torrent, TorrentError].Err(error)
 
 # Explicit construction helper for applications supplying metadata from another
 # source. The download engine revalidates the complete layout before I/O.

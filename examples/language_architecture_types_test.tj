@@ -23,13 +23,13 @@ fn combine(flag: bool) -> Result[int,string]:
     return Result[int,string].Ok(f(n))
 fn main():
     match combine(true):
-        Result[int,string].Ok(v):
+        Ok(v):
             if v != 42:
                 throw "typed composition"
         Err(e):
             throw e
     match combine(false):
-        Result[int,string].Ok(v):
+        Ok(v):
             throw "unexpected success"
         Err(e):
             if e != "failure":

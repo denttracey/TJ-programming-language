@@ -17,7 +17,7 @@ fn waitJob(id: int) -> string:
     return result
 
 fn main():
-    let port = toInt(arg(0))
+    let port = parseInt(arg(0))
     let base = arg(1)
     let cancelled = startEcho(port, "00")
     if cancelled < 1 || !netJobCancel(cancelled) || netJobPoll(cancelled) != "E":

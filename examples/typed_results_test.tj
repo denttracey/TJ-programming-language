@@ -7,7 +7,7 @@ enum Outcome:
 
 fn classify(value: Outcome) -> int:
     match value:
-        Outcome.Good(values):
+        Good(values):
             var sum = 0
             for number in values:
                 sum += number
@@ -31,12 +31,12 @@ fn checkParse(text: string):
         parseInt(text)
         println("UNREACHABLE")
         exit(1)
-    catch err: string:
+    catch err: Error:
         println("parse rejected")
 
 fn badTorrent(data: bytes):
     match torrentFromBytes(data):
-        Result[Torrent, TorrentError].Ok(torrent):
+        Ok(torrent):
             println("UNREACHABLE torrent")
             exit(1)
         Err(error):
@@ -52,7 +52,7 @@ fn main():
         println(classify(err))
     let boxed: any = Outcome.Good([]int{40, 2})
     match asType(boxed, "Outcome"):
-        Outcome.Good(values):
+        Good(values):
             println(values[0] + values[1])
         Bad(message):
             exit(3)

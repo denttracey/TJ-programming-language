@@ -1,6 +1,6 @@
 # TJ self-hosting front end
 
-`lexer.tj`, `parser.tj`, and `checker.tj` are the separately maintained TJ implementations. `compiler_frontend.tj` is their concatenated smoke-test program so the current Go stage-0 compiler can compile and run them as one TJ program.
+`lexer.tj`, `parser.tj`, and `checker.tj` are the separately maintained TJ implementations. `compiler_frontend.tj` is a generated concatenated smoke-test program so the current Go stage-0 compiler can compile and run them as one TJ program.
 
 Regenerate all combined sources from the repository root:
 
@@ -10,8 +10,8 @@ sh selfhost/bootstrap.sh -O3
 ```
 
 The canonical compiler includes the separately maintained files in `ir/`.
-The combined files are generated and intentionally omitted from source releases.
-See [self-hosting status](../docs/compiler/SELF_HOSTING_STATUS.md) and the
+The combined files are generated and intentionally omitted from source releases. Both parsers accept `elif` (not the obsolete chained-conditional spelling); ordinary indented nesting remains supported.
+See [compiler and self-hosting status](../docs/COMPILER.md) and the
 [current architecture preview](../CHANGELOG.md#compiler-history-structured-ir-preview).
 
 ## Native string instance methods

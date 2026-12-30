@@ -387,7 +387,7 @@ fn outputPath(cli: []string, defaultPath: string) -> string:
                 usageError()
                 return ""
             i = i + 2
-        else if (cli[0] == "build" || cli[0] == "emit-ir") && isOptimization(cli[i]):
+        elif (cli[0] == "build" || cli[0] == "emit-ir") && isOptimization(cli[i]):
             i = i + 1
         else:
             printError("unexpected argument: " + cli[i])
@@ -405,7 +405,7 @@ fn optimizationLevel(cli: []string) -> string:
     while i < len(cli):
         if cli[i] == "-o" && (cli[0] == "build" || cli[0] == "emit-ir"):
             i = i + 2
-        else if isOptimization(cli[i]):
+        elif isOptimization(cli[i]):
             level = cli[i]
             i = i + 1
         else:
@@ -577,7 +577,7 @@ fn main():
         if len(cli)==1:
             push(normalized,"-o")
             push(normalized,"a.out")
-        else if !cli[1].startswith("-"):
+        elif !cli[1].startswith("-"):
             push(normalized,"-o")
             push(normalized,cli[1])
             i=2

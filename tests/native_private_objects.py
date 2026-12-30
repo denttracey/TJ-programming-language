@@ -13,21 +13,33 @@ def body(ir,name):
     return re.search(r'^define [^\n]*@tj_fn_'+name+r'\([^\n]*\) \{\n(.*?)^\}',ir,re.M|re.S)[1]
 def check(ir,enabled):
     if enabled:
-        for name in ('localPair','localNested','localCalls','localArray','localClass','localMap','dynamicArray','dynamicMutation','dynamicBool','dynamicFloat','privateArrayCall'):
+        scalar_leaves=('localPair','localNested','localCalls','localClass','localMap')
+        for name in scalar_leaves:
             fn=body(ir,name)
             for token in ('@tj_struct_fixed(','@tj_array_fixed(','@tj_map_fixed','@tj_int(','@tj_bool(','@tj_float(','@tj_setindex(','@tj_setfield(','store ptr ','%sir.root.'):
                 assert token not in fn,(name,token,fn)
-            assert '@tj_gc_poll()' in fn,(name,'lost polls')
+            assert '@tj_scalar_enter()' in fn and '@tj_scalar_leave()' in fn and '@tj_gc_poll()' not in fn and '@tj_gc_enter(' not in fn,(name,'expected parallel scalar region')
         assert '@tj_fn_privateRead(' not in body(ir,'localCalls') and '@tj_fn_privateWrite(' not in body(ir,'localCalls')
         assert '@tj_method_PrivateCounter_' not in body(ir,'localClass')
         assert '@tj_fn_readPrivateMap(' not in body(ir,'localMap')
-        assert '@tj_fn_readPrivateArray(' not in body(ir,'privateArrayCall')
-        for name,typ in [('dynamicArray','i64'),('dynamicMutation','i64'),('dynamicBool','i1'),('dynamicFloat','double'),('privateArrayCall','i64')]:
+        # Typed arrays currently lower to tj_array_{int,bool,float}_fixed/*_raw rather than stack [3 x T].
+        typed_arrays=[
+            ('localArray','@tj_array_int_fixed(',('@tj_array_index_int_raw(','@tj_array_set_int_raw(')),
+            ('dynamicArray','@tj_array_int_fixed(',('@tj_array_index_int_raw(',)),
+            ('dynamicMutation','@tj_array_int_fixed(',('@tj_array_index_int_raw(','@tj_array_set_int_raw(')),
+            ('dynamicBool','@tj_array_bool_fixed(',('@tj_array_index_bool_raw(',)),
+            ('dynamicFloat','@tj_array_float_fixed(',('@tj_array_index_float_raw(','@tj_array_set_float_raw(')),
+            ('privateArrayCall','@tj_array_int_fixed(',('@tj_fn_readPrivateArray(',)),
+        ]
+        for name,ctor,ops in typed_arrays:
             fn=body(ir,name)
-            assert f'alloca [3 x {typ}]' in fn and 'icmp ult i64' in fn,(name,'missing stack placement')
+            for token in ('@tj_struct_fixed(','@tj_array_fixed(','@tj_map_fixed','@tj_int(','@tj_bool(','@tj_float(','@tj_setindex(','@tj_setfield('):
+                assert token not in fn,(name,token,fn)
+            assert ctor in fn and all(op in fn for op in ops),(name,'unexpected typed array lowering',fn)
+            assert '@tj_gc_poll()' in fn and '%sir.root.' in fn and 'store ptr null, ptr %sir.root.' in fn,(name,'lost poll or root clear',fn)
     else:
         # Some older scalar replacement paths may remove constant-only arrays.
-        for name,token in [('localPair','@tj_struct_fixed('),('localClass','@tj_struct_fixed('),('dynamicArray','@tj_array_fixed('),('dynamicMutation','@tj_array_fixed('),('localMap','@tj_map_fixed')]:
+        for name,token in [('localPair','@tj_struct_fixed('),('localClass','@tj_struct_fixed('),('dynamicArray','@tj_array_int_fixed('),('dynamicMutation','@tj_array_int_fixed('),('localMap','@tj_map_fixed')]:
             assert token in body(ir,name),(name,'expected heap fallback')
     for name,token in [('escapedPair','@tj_struct_fixed('),('retainedPair','@tj_struct_fixed('),('escapeThroughCall','@tj_struct_fixed('),('opaqueClass','@tj_struct_fixed('),('dynamicMap','@tj_map_fixed')]:
         assert token in body(ir,name),(name,'unsafe heap removal')

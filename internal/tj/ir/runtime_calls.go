@@ -32,6 +32,10 @@ func RuntimeType(t string) Type {
 		return Any
 	case "void":
 		return Unit
+	case "Task":
+		return Task
+	case "Error":
+		return ErrorValue
 	}
 	if strings.HasPrefix(t, "[]") {
 		return ArrayType(RuntimeType(t[2:]))

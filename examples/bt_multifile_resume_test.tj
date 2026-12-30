@@ -9,7 +9,7 @@ fn main():
     let torrentPrefix = "d4:infod5:filesld6:lengthi3e4:pathl3:one5:a.bineed6:lengthi5e4:pathl3:two5:b.bineee4:name6:bundle12:piece lengthi4e6:pieces40:"
     let torrentHex = btTextHex(torrentPrefix) + sha1Hex(first) + sha1Hex(second) + btTextHex("ee")
     match torrentFromBytes(bytes.fromhex(torrentHex)):
-        Result[Torrent, TorrentError].Ok(parsed):
+        Ok(parsed):
             if len(parsed.files) != 2 || parsed.length != 8 || parsed.files[1].path != "two/b.bin":
                 exit(1)
         Err(error):

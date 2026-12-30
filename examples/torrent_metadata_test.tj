@@ -2,7 +2,7 @@ import "../lib/torrent"
 
 fn main():
     match torrentRead("examples/sample.torrent"):
-        Result[Torrent, TorrentError].Ok(torrent):
+        Ok(torrent):
             println(true)
             println(torrent.name)
             println(torrent.pieceLength)

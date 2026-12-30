@@ -279,6 +279,9 @@ fn kindModuleError() -> int:
 fn kindName() -> int:
     return 25
 
+fn kindExprStmt() -> int:
+    return 11
+
 fn kindNumber() -> int:
     return 26
 
@@ -663,6 +666,8 @@ fn needIndex(p: Parser, kind: string) -> int:
         p.message="expected "+kind+", found "+actual
         if actual=="?":
             p.primaryMessage=propagationFormError()
+        elif actual=="..":
+            p.primaryMessage=rangeDelimiterError()
     return at
 
 fn need(p: Parser, kind: string) -> Token:
@@ -727,7 +732,7 @@ fn astInstanceShape(typ: string) -> TypeInstanceShape:
             if "0123456789".find(charAt(rest,j))<0:
                 return invalid
             j += 1
-        let n = toInt(substr(rest,0,sep))
+        let n = parseInt(substr(rest,0,sep))
         let start = sep+1
         if n<1 || start+n>=len(rest) || charAt(rest,start+n)!="_":
             return invalid
@@ -801,7 +806,7 @@ fn astTypeID(ast: ASTStore, typ: string) -> int:
             let ch = charAt(typ, close)
             if ch == "[":
                 depth += 1
-            else if ch == "]":
+            elif ch == "]":
                 depth -= 1
                 if depth == 0:
                     break
@@ -965,7 +970,7 @@ fn parseFunctionMode(ast: ASTStore, p: Parser, start: int, signatureOnly: bool) 
                 p.failed = true
                 p.message = "default must be a scalar literal"
             sawDefault = true
-        else if sawDefault:
+        elif sawDefault:
             p.failed = true
             p.message = "required parameter after default parameter"
         push(params, Param{name: paramName, type: astTypeID(ast, pt), defaultValue: def})
@@ -1031,7 +1036,7 @@ fn parseClass(ast: ASTStore, p: Parser, start: int, flavor: string) -> int:
         var visibility = "public"
         if matchToken(p, "private"):
             visibility = "private"
-        else if matchToken(p, "protected"):
+        elif matchToken(p, "protected"):
             visibility = "protected"
         else:
             matchToken(p, "public")
@@ -1056,7 +1061,7 @@ fn parseClass(ast: ASTStore, p: Parser, start: int, flavor: string) -> int:
                         p.failed = true
                         p.message = "static methods cannot declare self"
                     pi += 1
-            else if len(ast.parameters[method]) > 0 && ast.parameters[method][0].name == "self":
+            elif len(ast.parameters[method]) > 0 && ast.parameters[method][0].name == "self":
                 ast.parameters[method][0].type = astTypeID(ast, name)
             else:
                 p.failed = true
@@ -1080,15 +1085,17 @@ fn parseClass(ast: ASTStore, p: Parser, start: int, flavor: string) -> int:
 fn parseIf(ast: ASTStore, p: Parser, start: int) -> int:
     let cond = parseExpression(ast, p, 0)
     let thenBody = parseBlock(ast, p)
+    if p.failed:
+        return 0
     var elseBody: []int = []int{}
     if matchToken(p, "else"):
-        if matchToken(p, "if"):
-            var nested: []int = []int{}
-            push(nested, parseIf(ast, p, parserCursor(p)-1))
-            elseBody = nested
-        else:
-            elseBody = parseBlock(ast, p)
-    else if matchToken(p, "elif"):
+        if check(p, "if"):
+            let at = parserCursor(p)-1
+            p.failed = true
+            p.primaryMessage = "TJ:" + intToString(parserLineAt(p, at)) + ":" + intToString(parserColumnAt(p, at)) + ": 'else if' is unsupported; use 'elif'"
+            return 0
+        elseBody = parseBlock(ast, p)
+    elif matchToken(p, "elif"):
         var nested: []int = []int{}
         push(nested, parseIf(ast, p, parserCursor(p)-1))
         elseBody = nested
@@ -1114,10 +1121,41 @@ fn sugarCall(ast: ASTStore, p: Parser, t: Token, name: string, arg: int) -> int:
 fn sugarAssign(ast: ASTStore, p: Parser, t: Token, name: int, value: int) -> int:
     return node(ast, kindAssign(), "=", false, []int{name, value}, parserEmptyNodes(p), parserEmptyParams(p), false, t)
 
+fn rangeDelimiterError() -> string:
+    return "'..' is only valid between two bounds in a for-in header"
+
+# Lower the bounds to scalar locals before entering the normal C-style loop.
+# A separate immutable item in the body preserves the for-in binding rules.
+fn lowerRangeLoop(ast: ASTStore, p: Parser, t: Token, item: string, start: int, end: int, body: []int) -> int:
+    let suffix = intToString(t.line) + "_" + intToString(t.col)
+    let first = "__tj_local_range_start_" + suffix
+    let last = "__tj_local_range_end_" + suffix
+    let index = "__tj_local_range_index_" + suffix
+    let idx = sugarName(ast, p, t, index)
+    let init = sugarVar(ast, p, t, index, "int", sugarName(ast, p, t, first), true)
+    let cond = node(ast, kindBinary(), "<", false, []int{idx, sugarName(ast, p, t, last)}, parserEmptyNodes(p), parserEmptyParams(p), false, t)
+    let post = node(ast, kindAssign(), "+=", false, []int{idx, sugarNumber(ast, p, t, 1)}, parserEmptyNodes(p), parserEmptyParams(p), false, t)
+    let parts = []int{init, cond, post, sugarVar(ast, p, t, item, "int", idx, false)}
+    compilerArrayExtend(parts, body)
+    let loop = node(ast, kindFor(), "", false, parts, parserEmptyNodes(p), parserEmptyParams(p), false, t)
+    let startToken = makeToken("", "", compilerPackedGet(ast.lines,start), compilerPackedGet(ast.columns,start))
+    let endToken = makeToken("", "", compilerPackedGet(ast.lines,end), compilerPackedGet(ast.columns,end))
+    return sugarIf(ast, p, t, sugarBool(ast, p, t, true), []int{sugarVar(ast,p,startToken,first,"int",start,false), sugarVar(ast,p,endToken,last,"int",end,false), loop}, parserEmptyNodes(p))
+
 fn parseForEach(ast: ASTStore, p: Parser, t: Token) -> int:
     let item = needText(p,"IDENT")
     needIndex(p, "IDENT")
     let sequence = parseExpression(ast, p, 0)
+    if p.failed:
+        return sequence
+    if matchToken(p, ".."):
+        let end = parseExpression(ast, p, 0)
+        if p.failed:
+            if p.primaryMessage=="":
+                p.primaryMessage="expected expression after '..' in range loop"
+            return end
+        let body = parseBlock(ast, p)
+        return lowerRangeLoop(ast, p, t, item, sequence, end, body)
     let body = parseBlock(ast, p)
     let hidden = "__tj_local_iter_" + intToString(t.line) + "_" + intToString(t.col)
     let seq = sugarName(ast, p, t, hidden + "_seq")
@@ -1218,7 +1256,7 @@ fn rewriteFinally(ast: ASTStore, p: Parser, t: Token, f: FinallySugar, body: int
                 push(out, sugarAssign(ast, p, t, f.result, value))
             push(out, sugarState(ast, p, t, f, 1))
             push(out, sugarFlow(ast, p, t, kindBreak()))
-        else if (k == kindBreak() || k == kindContinue()) && depth == 0:
+        elif (k == kindBreak() || k == kindContinue()) && depth == 0:
             if k == kindBreak():
                 f.breaks = true
                 push(out, sugarState(ast, p, t, f, 2))
@@ -1226,16 +1264,16 @@ fn rewriteFinally(ast: ASTStore, p: Parser, t: Token, f: FinallySugar, body: int
                 f.continues = true
                 push(out, sugarState(ast, p, t, f, 3))
             push(out, sugarFlow(ast, p, t, kindBreak()))
-        else if k == 42:
+        elif k == 42:
             for arm in astUnpackEdges(ast,compilerPackedGet(ast.alternates,s)):
                 compilerPackedSet(ast.children,arm,astAppendEdges(ast, rewriteFinally(ast, p, t, f, compilerPackedGet(ast.children,arm), 0, depth)))
             push(out, s)
-        else if k == kindIf() || k == kindWhile() || k == kindFor() || k == kindTry():
+        elif k == kindIf() || k == kindWhile() || k == kindFor() || k == kindTry():
             var start = 0
             var nested = depth
             if k == kindIf() || k == kindWhile():
                 start = 1
-            else if k == kindFor():
+            elif k == kindFor():
                 start = 3
             if k == kindWhile() || k == kindFor():
                 nested += 1
@@ -1304,7 +1342,7 @@ fn parseTry(ast: ASTStore, p: Parser, t: Token) -> int:
             let cast = node(ast, kindCall(), "", false, []int{sugarName(ast, p, t, "asType"), raw, typLit}, parserEmptyNodes(p), parserEmptyParams(p), false, t)
             handler = one(sugarIf(ast, p, t, cond, prepend(sugarVar(ast, p, t, name, typ, cast, false), handler), one(sugarThrow(ast, p, t, raw))))
         tryBody = one(node(ast, kindTry(), rawName, false, body, handler, parserEmptyParams(p), false, t))
-    else if !check(p, "IDENT") || parserTextAt(p,parserPeekIndex(p)) != "finally":
+    elif !check(p, "IDENT") || parserTextAt(p,parserPeekIndex(p)) != "finally":
         p.failed = true
         p.message = "expected catch or finally after try block"
         return 0
@@ -1312,7 +1350,33 @@ fn parseTry(ast: ASTStore, p: Parser, t: Token) -> int:
         return tryBody[0]
     takeIndex(p)
     let cleanup = parseBlock(ast, p)
-    let packed = astAppendEdges(ast, tryBody)
+    return lowerFinally(ast, p, t, prefix, tryBody, cleanup)
+
+fn parseWith(ast: ASTStore, p: Parser, t: Token) -> int:
+    let cleanups = []int{}
+    var more = true
+    while more && !p.failed:
+        let call = parseExpression(ast, p, 0)
+        if compilerPackedGet(ast.kinds, call) != kindCall():
+            p.failed = true
+            p.primaryMessage = "with requires a cleanup call"
+            return 0
+        push(cleanups, node(ast, kindExprStmt(), "", false, one(call), parserEmptyNodes(p), parserEmptyParams(p), false, t))
+        more = matchToken(p, ",")
+    if p.failed:
+        return 0
+    var body = parseBlock(ast, p)
+    if p.failed:
+        return 0
+    let prefix = "__tj_local_finally_with_" + intToString(t.line) + "_" + intToString(t.col) + "_"
+    var i = len(cleanups)
+    while i > 0:
+        i -= 1
+        body = one(lowerFinally(ast, p, t, prefix + intToString(i), body, one(cleanups[i])))
+    return body[0]
+
+fn lowerFinally(ast: ASTStore, p: Parser, t: Token, prefix: string, body: []int, cleanup: []int) -> int:
+    let packed = astAppendEdges(ast, body)
     let definite = definitelyReturns(ast, packed, 0)
     let f = FinallySugar{reason: sugarName(ast, p, t, prefix + "_reason"), result: sugarName(ast, p, t, prefix + "_result"), ret: p.returnType, returns: false, breaks: false, continues: false}
     let rewritten = rewriteFinally(ast, p, t, f, packed, 0, 0)
@@ -1345,7 +1409,7 @@ fn parseTry(ast: ASTStore, p: Parser, t: Token) -> int:
 fn parseEnum(ast: ASTStore, p: Parser, t: Token) -> int:
     ast.needsEnums = true
     let name = needText(p,"IDENT")
-    if name == "int" || name == "int64" || name == "float" || name == "float64" || name == "bool" || name == "string" || name == "bytes" || name == "bytearray" || name == "any" || name == "void" || name == "function" || name == "null":
+    if name == "int" || name == "int64" || name == "float" || name == "float64" || name == "bool" || name == "string" || name == "bytes" || name == "bytearray" || name == "any" || name == "void" || name == "function" || name == "null" || name == "Task" || name == "Error":
         p.failed = true
         p.message = "enum name conflicts with built-in type " + name
         return 0
@@ -1391,6 +1455,10 @@ fn parseMatch(ast: ASTStore, p: Parser, t: Token) -> int:
     needIndex(p, "INDENT")
     var arms: []int = []int{}
     while !check(p, "DEDENT") && !check(p, "EOF") && !p.failed:
+        if check(p, "else"):
+            p.failed = true
+            p.primaryMessage = "default match arms are unsupported; name an enum variant"
+            break
         let at = needIndex(p, "IDENT")
         let name = parseSumName(p, at)
         let token = parserTokenAt(p, at)
@@ -1404,6 +1472,10 @@ fn parseMatch(ast: ASTStore, p: Parser, t: Token) -> int:
         if matchToken(p, "("):
             while !check(p, ")") && !p.failed:
                 let binding = needText(p,"IDENT")
+                if check(p, "("):
+                    p.failed = true
+                    p.primaryMessage = "nested match patterns are unsupported"
+                    break
                 if mapGet(seen, binding, false):
                     p.failed = true
                     p.message = "duplicate match binding"
@@ -1505,38 +1577,136 @@ fn enumReplace(ast: ASTStore, target: int, replacement: int):
     compilerPackedSet(ast.alternates,target,compilerPackedGet(ast.alternates,replacement))
     ast.parameters[target] = ast.parameters[replacement]
 
-fn lowerEnumMatch(ast: ASTStore, m: int, enums: []int) -> string:
-    let t = enumToken(ast, m)
-    let arms = astUnpackEdges(ast,compilerPackedGet(ast.alternates,m))
-    var selected: int = 0
+fn enumMatchTypeName(typ: string) -> string:
+    let shape = astInstanceShape(typ)
+    if shape.kind == 0:
+        return typ
+    let args = []string{}
+    for arg in shape.arguments:
+        push(args, enumMatchTypeName(arg))
+    return shape.owner + "[" + joinStrings(args, ", ") + "]"
+
+fn enumMatchError(ast: ASTStore, n: int, message: string) -> string:
+    let t = enumToken(ast, n)
+    return "TJ:" + intToString(t.line) + ":" + intToString(t.col) + ": " + message
+
+fn enumMatchType(ast: ASTStore, enums: []int, typ: int) -> int:
     for d in enums:
+        if astTypeID(ast, ast.texts[d]) == typ:
+            return d
+    return 0
+
+fn resolveDynamicEnumMatch(ast: ASTStore, c: Checker, m: int, arms: []int) -> int:
+    var selected = 0
+    for d in c.enums:
         var valid = true
         for arm in arms:
-            let qualifier = toString(ast.values[arm])
-            if (qualifier != "" && qualifier != ast.texts[d]) || enumFind(ast, d, ast.texts[arm]) < 0:
+            if enumFind(ast, d, ast.texts[arm]) < 0:
                 valid = false
+                break
         if valid:
             if selected != 0:
-                return "match variants must identify exactly one enum; use qualified patterns"
+                c.error = enumMatchError(ast, m, "ambiguous match on any: multiple enums match the variants; qualify an arm")
+                return 0
             selected = d
-    if selected == 0:
-        return "match variants must identify exactly one enum; use qualified patterns"
-    let typ = ast.texts[selected]
+    if selected != 0:
+        return selected
+    for arm in arms:
+        let name = ast.texts[arm]
+        var found = false
+        for d in c.enums:
+            if enumFind(ast, d, name) >= 0:
+                found = true
+                break
+        if !found:
+            c.error = enumMatchError(ast, arm, "unknown match variant " + name + ": no enum declares it for this any scrutinee")
+            return 0
+    c.error = enumMatchError(ast, m, "no enum matches all variants of match on any")
+    return 0
+
+fn resolveEnumMatch(ast: ASTStore, c: Checker, m: int, subjectType: int, arms: []int) -> int:
+    var selected = 0
+    if subjectType != 10:
+        selected = enumMatchType(ast, c.enums, subjectType)
+        if selected == 0:
+            c.error = enumMatchError(ast, m, "match scrutinee must be an enum, got " + enumMatchTypeName(astTypeName(ast, subjectType)))
+            return 0
     let seen: map[string]bool = {"": false}
     for arm in arms:
         let name = ast.texts[arm]
+        let qualifier = toString(ast.values[arm])
+        if qualifier == "" && name == "_":
+            c.error = enumMatchError(ast, arm, "wildcard match arms are unsupported; name an enum variant")
+            return 0
+        if qualifier != "":
+            let qualified = enumMatchType(ast, c.enums, astTypeID(ast, qualifier))
+            if qualified == 0:
+                c.error = enumMatchError(ast, arm, "unknown enum qualifier " + enumMatchTypeName(qualifier))
+                return 0
+            if selected != 0 && qualified != selected:
+                let want = enumMatchTypeName(ast.texts[selected])
+                let got = enumMatchTypeName(ast.texts[qualified])
+                if subjectType == 10:
+                    c.error = enumMatchError(ast, arm, "conflicting match enum qualifiers " + want + " and " + got)
+                else:
+                    c.error = enumMatchError(ast, arm, "qualified match pattern names " + got + ", but scrutinee has enum type " + want)
+                return 0
+            selected = qualified
         if mapGet(seen, name, false):
-            return "duplicate match variant " + name
+            c.error = enumMatchError(ast, arm, "duplicate match variant " + name)
+            return 0
         seen[name] = true
-        let v = astEdgeGet(ast,compilerPackedGet(ast.children,selected), enumFind(ast, selected, name))
-        if len(ast.parameters[arm]) != len(ast.parameters[v]):
-            return "wrong payload arity for " + name
-    if len(arms) != astEdgeLen(ast,compilerPackedGet(ast.children,selected)):
-        return "non-exhaustive match for " + typ
+    if selected == 0:
+        selected = resolveDynamicEnumMatch(ast, c, m, arms)
+        if selected == 0:
+            return 0
+    let variants = compilerPackedGet(ast.children, selected)
+    for arm in arms:
+        let name = ast.texts[arm]
+        let tag = enumFind(ast, selected, name)
+        if tag < 0:
+            c.error = enumMatchError(ast, arm, "unknown match variant " + name + " for enum " + enumMatchTypeName(ast.texts[selected]))
+            return 0
+        let v = astEdgeGet(ast, variants, tag)
+        let expected = len(ast.parameters[v])
+        let actual = len(ast.parameters[arm])
+        if expected != actual:
+            c.error = enumMatchError(ast, arm, "wrong payload arity for " + name + ": expected " + intToString(expected) + ", got " + intToString(actual))
+            return 0
+    if len(arms) != astEdgeLen(ast, variants):
+        c.error = enumMatchError(ast, m, "non-exhaustive match for " + enumMatchTypeName(ast.texts[selected]))
+        return 0
+    return selected
+
+# Check in the enclosing lexical scope, then lower using the selected enum.
+# The synthesized declaration is the only runtime evaluation of the subject.
+fn checkAndLowerEnumMatch(ast: ASTStore, c: Checker, m: int):
+    let subject = astEdgeGet(ast, compilerPackedGet(ast.children, m), 0)
+    let subjectType = checkExpressionID(ast, c, subject)
+    if c.error != "":
+        return
+    let arms = astUnpackEdges(ast, compilerPackedGet(ast.alternates, m))
+    let selected = resolveEnumMatch(ast, c, m, subjectType, arms)
+    if selected == 0:
+        return
+    let declaration = lowerEnumMatch(ast, m, subject, selected, arms)
+    # Bind the already-checked subject inside the synthesized branch scope.
+    # Its first two children are the true condition and subject declaration.
+    pushScope(c)
+    declareSymbolID(c, ast.texts[declaration], subjectType, false)
+    if c.error == "":
+        astRecordSymbol(ast, declaration, c.nextSymbol)
+        let body = compilerPackedGet(ast.children, m)
+        checkStatements(ast, c, body, 2, astEdgeLen(ast, body))
+    popScope(c)
+
+fn lowerEnumMatch(ast: ASTStore, m: int, subject: int, selected: int, arms: []int) -> int:
+    let t = enumToken(ast, m)
+    let typ = ast.texts[selected]
     let tmp = "__tj_local_enum_match_" + intToString(m)
-    let subject = astEdgeGet(ast,compilerPackedGet(ast.children,m), 0)
     let checked = enumNameNode(ast, t, tmp + "_checked")
-    var body: []int = []int{enumVar(ast, t, tmp, typ, subject), enumVar(ast, t, tmp + "_checked", typ, enumCast(ast, t, enumNameNode(ast, t, tmp), typ))}
+    let declaration = enumVar(ast, t, tmp, "", subject)
+    var body: []int = []int{declaration, enumVar(ast, t, tmp + "_checked", typ, enumCast(ast, t, enumNameNode(ast, t, tmp), typ))}
     var other: []int = one(node(ast, kindThrow(), "", false, one(enumString(ast, t, "invalid enum tag")), []int{}, []Param{}, false, t))
     var i = len(arms) - 1
     while i >= 0:
@@ -1560,7 +1730,7 @@ fn lowerEnumMatch(ast: ASTStore, m: int, enums: []int) -> string:
         i -= 1
     compilerArrayExtend(body, other)
     enumReplace(ast, m, node(ast, kindIf(), "", false, prepend(enumBool(ast, t, true), body), []int{}, []Param{}, false, t))
-    return ""
+    return declaration
 
 fn rewriteEnumTree(ast: ASTStore, n: int, enums: []int) -> string:
     let k = compilerPackedGet(ast.kinds, n)
@@ -1571,7 +1741,7 @@ fn rewriteEnumTree(ast: ASTStore, n: int, enums: []int) -> string:
         let constructor = enumConstructor(ast, callee, enums)
         if constructor != "":
             enumReplace(ast, callee, enumNameNode(ast, enumToken(ast, callee), constructor))
-    else if k == kindField():
+    elif k == kindField():
         let constructor = enumConstructor(ast, n, enums)
         if constructor != "":
             let t = enumToken(ast, n)
@@ -1589,14 +1759,11 @@ fn rewriteEnumTree(ast: ASTStore, n: int, enums: []int) -> string:
         if issue != "":
             return issue
         i += 1
-    if k == 42:
-        return lowerEnumMatch(ast, n, enums)
     return ""
 
-fn lowerEnums(ast: ASTStore, program: int) -> string:
+fn lowerEnums(ast: ASTStore, program: int, enums: []int) -> string:
     if !ast.needsEnums:
         return ""
-    var enums: []int = []int{}
     let names: map[string]bool = {"": false}
     let ordinary: map[string]bool = {"": false}
     let items = astUnpackEdges(ast,compilerPackedGet(ast.children,program))
@@ -1610,7 +1777,7 @@ fn lowerEnums(ast: ASTStore, program: int) -> string:
                 return "duplicate enum " + name
             names[name] = true
             push(enums, item)
-        else if k == kindFunction() || k == kindStruct() || k == kindClass() || k == kindInterface() || k == kindTrait():
+        elif k == kindFunction() || k == kindStruct() || k == kindClass() || k == kindInterface() || k == kindTrait():
             ordinary[ast.texts[item]] = true
     for d in enums:
         if mapGet(ordinary, ast.texts[d], false):
@@ -1818,7 +1985,7 @@ fn parseStatement(ast: ASTStore, p: Parser) -> int:
         if matchToken(p, "="):
             let value = parseExpression(ast, p, 0)
             values = one(value)
-        else if !mutable || typ == "":
+        elif !mutable || typ == "":
             p.failed = true
             p.message = "declaration requires an initializer or an explicit var type"
         if matchToken(p,"?"):
@@ -1869,6 +2036,10 @@ fn parseStatement(ast: ASTStore, p: Parser) -> int:
         return parserNode(ast,p, 39, "", false, prepend(cond, body), parserEmptyNodes(p), parserEmptyParams(p), false,start)
     if head == "for":
         parserAdvance(p,1)
+        if check(p, "IDENT") && parserCursor(p) + 1 < parserTokenCount(p) && parserKindAt(p,parserCursor(p)+1) == ",":
+            p.failed=true
+            p.primaryMessage="for-in loop requires one binding"
+            return parserNode(ast,p,kindEmpty(),"",false,parserEmptyNodes(p),parserEmptyNodes(p),parserEmptyParams(p),false,start)
         if check(p, "IDENT") && parserCursor(p) + 1 < parserTokenCount(p) && parserKindAt(p,parserCursor(p)+1) == "IDENT" && parserTextAt(p,parserCursor(p)+1) == "in":
             return parseForEach(ast, p, parserTokenAt(p,start))
         var init = parserNode(ast,p, 9, "", false, parserEmptyNodes(p), parserEmptyNodes(p), parserEmptyParams(p), false,start)
@@ -1897,6 +2068,9 @@ fn parseStatement(ast: ASTStore, p: Parser) -> int:
     if head == "try":
         parserAdvance(p,1)
         return parseTry(ast, p, parserTokenAt(p,start))
+    if head == "with":
+        parserAdvance(p,1)
+        return parseWith(ast, p, parserTokenAt(p,start))
     if head == "break":
         parserAdvance(p,1)
         needIndex(p, "NEWLINE")
@@ -1920,7 +2094,7 @@ fn parseStatement(ast: ASTStore, p: Parser) -> int:
             return parserNode1(ast,p, kindVar(), ast.texts[expr], "", rhs, true,start)
         return parserNode2(ast,p, 2, op, false, expr, rhs, false,start)
     needIndex(p, "NEWLINE")
-    return parserNode1(ast,p, 11, "", false, expr, false,start)
+    return parserNode1(ast,p, kindExprStmt(), "", false, expr, false,start)
 
 fn parseInlineStatement(ast: ASTStore, p: Parser) -> int:
     let start = parserPeekIndex(p)
@@ -1934,7 +2108,7 @@ fn parseInlineStatement(ast: ASTStore, p: Parser) -> int:
         if matchToken(p, "="):
             let value = parseExpression(ast, p, 0)
             values = one(value)
-        else if !mutable || typ == "":
+        elif !mutable || typ == "":
             p.failed = true
             p.message = "declaration requires an initializer or an explicit var type"
         return parserNode(ast,p, 37, name, typ, values, parserEmptyNodes(p), parserEmptyParams(p), mutable,start)
@@ -1985,13 +2159,13 @@ fn parseInterpolation(ast: ASTStore, p: Parser, t: Token) -> int:
         if c == "\\" && i + 1 < len(raw):
             literal = literal + substr(raw, i, 2)
             i += 2
-        else if (c == "{" || c == "}") && i + 1 < len(raw) && charAt(raw, i + 1) == c:
+        elif (c == "{" || c == "}") && i + 1 < len(raw) && charAt(raw, i + 1) == c:
             literal = literal + c
             i += 2
-        else if c == "}":
+        elif c == "}":
             p.failed = true
             p.message = "unmatched interpolation brace"
-        else if c != "{":
+        elif c != "{":
             literal = literal + c
             i += 1
         else:
@@ -2090,6 +2264,8 @@ fn parsePrefix(ast: ASTStore, p: Parser) -> int:
         return parserNode(ast,p, 22, "", false, entries, parserEmptyNodes(p), parserEmptyParams(p), false, t)
     p.failed = true
     p.message = "unexpected token " + tokenKind
+    if tokenKind=="..":
+        p.primaryMessage=rangeDelimiterError()
     return parserNode(ast,p, 10, parserTextAt(p,t), false, parserEmptyNodes(p), parserEmptyNodes(p), parserEmptyParams(p), false, t)
 
 fn parseExpression(ast: ASTStore, p: Parser, minPrec: int) -> int:
@@ -2111,12 +2287,12 @@ fn parseExpression(ast: ASTStore, p: Parser, minPrec: int) -> int:
                 p.failed = true
                 p.message = "reserved compiler type literal"
             left = parserNode(ast,p, 6, "", false, args, parserEmptyNodes(p), parserEmptyParams(p), false, start)
-        else if op == "[":
+        elif op == "[":
             parserAdvance(p,1)
             let ix = parseExpression(ast, p, 0)
             needIndex(p, "]")
             left = parserNode2(ast,p, 20, "", false, left, ix, false, parserPeekIndex(p))
-        else if op == ".":
+        elif op == ".":
             parserAdvance(p,1)
             let field = needIndex(p, "IDENT")
             left = parserNode1(ast,p, 13, parserTextAt(p,field), false, left, false, field)
@@ -3325,7 +3501,7 @@ fn templateCallable(g: TemplateScan, t: Token) -> []Token:
             elif v.text == "Target":
                 push(body,target)
             elif v.text.startswith("Argument"):
-                let index = toInt(substr(v.text,8,len(v.text)-8))
+                let index = parseInt(substr(v.text,8,len(v.text)-8))
                 compilerArrayExtend(body,types[offset+index])
             else:
                 push(body,v)
@@ -3524,7 +3700,7 @@ fn checkedScalarEvidence(expr: []Token, env: map[string][]Token) -> []Token:
     if len(expr)==0 || len(expr)>128:
         return []Token{}
     let ast=astNew()
-    let c=Checker{funcs:[]FnInfo{},funcIndex:{"":0},structIndex:{"":0},structTypeIndex:{0:0},structs:[]StructInfo{},vars:newSymbolStore(),nextSymbol:0,ret:11,depth:0,loops:0,error:"",currentClass:"",currentFunction:"",internals:false}
+    let c=Checker{enums:[]int{},funcs:[]FnInfo{},funcIndex:{"":0},structIndex:{"":0},structTypeIndex:{0:0},structs:[]StructInfo{},vars:newSymbolStore(),nextSymbol:0,ret:11,depth:0,loops:0,error:"",currentClass:"",currentFunction:"",internals:false}
     var j=0
     for t in expr:
         if t.kind=="IDENT":
@@ -4723,6 +4899,13 @@ fn expandParseTokens(ast: ASTStore, tokens: []Token, context: TemplateContext) -
     return ExpandedParseTokens{tokens: specialized, error: template.error, astPending: template.astPending}
 
 fn parseWithTemplates(ast: ASTStore, tokens: []Token, context: TemplateContext) -> int:
+    # A terminal lexer error can leave the current statement incomplete.
+    # Report it before token expansion or delimiter checks obscure it.
+    if len(tokens) >= 2:
+        let terminal = tokens[len(tokens) - 2]
+        if terminal.kind == "ERROR":
+            let message = "TJ:" + toString(terminal.line) + ":" + toString(terminal.col) + ": " + terminal.text
+            return node(ast, 27, "", message, ast.emptyNodes, ast.emptyNodes, ast.emptyParams, false, terminal)
     let result = expandParseTokens(ast, tokens, context)
     if result.error != "":
         return node(ast, 27, "", result.error, ast.emptyNodes, ast.emptyNodes, ast.emptyParams, false, tokens[0])
@@ -4892,7 +5075,7 @@ fn lowerSourceSugar(ast: ASTStore, program: int) -> string:
                     defaults[ast.texts[f]] = f
                     break
                 j += 1
-        else if k == kindClass() || k == kindInterface() || k == kindTrait():
+        elif k == kindClass() || k == kindInterface() || k == kindTrait():
             var j: int = 0
             while j < astEdgeLen(ast,compilerPackedGet(ast.children,f)):
                 let method = astEdgeGet(ast,compilerPackedGet(ast.children,f), j)
@@ -4912,7 +5095,7 @@ fn lowerSourceSugar(ast: ASTStore, program: int) -> string:
             let issue = rewriteSugarFunction(ast, f, noNames, defaults)
             if issue != "":
                 return issue
-        else if k == kindClass() || k == kindInterface() || k == kindTrait():
+        elif k == kindClass() || k == kindInterface() || k == kindTrait():
             var j: int = 0
             while j < astEdgeLen(ast,compilerPackedGet(ast.children,f)):
                 let method = astEdgeGet(ast,compilerPackedGet(ast.children,f), j)

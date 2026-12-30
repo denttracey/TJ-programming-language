@@ -23,10 +23,8 @@ fn big(data: bytes, offset: int, width: int) -> int:
         throw "invalid integer width"
     binary::requireSpan(data, offset, width)
     var value = 0
-    var i = 0
-    while i < width:
+    for i in 0..width:
         value = value * 256 + data[offset + i]
-        i += 1
     return value
 
 fn putLittle(out: bytearray, value: int, width: int):
@@ -51,10 +49,8 @@ fn putBig(out: bytearray, value: int, width: int):
 
 fn zeros(count: int) -> []int:
     let values = []int{}
-    var i = 0
-    while i < count:
+    for i in 0..count:
         push(values, 0)
-        i += 1
     return values
 
 fn xorTable() -> bytes:

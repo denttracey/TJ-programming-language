@@ -2,7 +2,7 @@
 import "lib/bt_client"
 import "lib/torrent"
 
-fn downloadTorrent(torrent: Torrent):
+fn downloadTorrent(torrent: Torrent, arguments: []string):
     fn printSummary(result: DownloadReport):
         println(f"Peers discovered: {result.discoveredPeers}")
         println(f"Peer connection attempts: {result.attemptedPeers}")
@@ -15,39 +15,38 @@ fn downloadTorrent(torrent: Torrent):
         println(f"Disk write failures: {result.diskWriteFailures}")
         println(f"Resume write failures: {result.resumeWriteFailures}")
     var destination: string = "downloads"
-    if arg(2) != "":
-        destination = arg(2)
+    if len(arguments) > 2:
+        destination = arguments[2]
     println(f"Torrent: {torrent.name}")
     println(f"Info hash: {torrent.infoHash.hex()}")
     println(f"Size: {torrent.length} bytes")
     var options: BTDownloadOptions = btDefaultDownloadOptions()
-    if arg(3) != "":
-        options.connectTimeoutMs = parseInt(arg(3))
-    if arg(4) != "":
-        options.maxPeers = parseInt(arg(4))
-    if arg(5) != "":
-        options.seedSeconds = parseInt(arg(5))
-    match btDownloadResult(torrent, destination, options):
-        Result[DownloadReport, DownloadFailure].Ok(report):
-            println(f"Download complete: {report.downloadedBytes} bytes")
-            println(f"Uploaded: {report.uploadedBytes} bytes")
-            printSummary(report)
-            exit(0)
-        Err(failure):
-            let diagnostic = describeDownloadError(failure.error)
-            println(f"Download stopped: {diagnostic.message}")
-            printSummary(failure.report)
-            println(f"Failure category: {diagnostic.category}")
-            exit(1)
+    if len(arguments) > 3:
+        options.connectTimeoutMs = parseInt(arguments[3])
+    if len(arguments) > 4:
+        options.maxPeers = parseInt(arguments[4])
+    if len(arguments) > 5:
+        options.seedSeconds = parseInt(arguments[5])
+    try:
+        let report = btDownload(torrent, destination, options)
+        println(f"Download complete: {report.downloadedBytes} bytes")
+        println(f"Uploaded: {report.uploadedBytes} bytes")
+        printSummary(report)
+    catch failure: DownloadFailure:
+        let diagnostic = describeDownloadError(failure.error)
+        println(f"Download stopped: {diagnostic.message}")
+        printSummary(failure.report)
+        println(f"Failure category: {diagnostic.category}")
+        exit(1)
 
 fn main():
-    if arg(0) != "download" || arg(1) == "":
+    let arguments = args()
+    if len(arguments) < 2 || arguments[0] != "download" || arguments[1] == "":
         println("TJ Torrent - native BitTorrent v1 downloader")
         println("Usage: tj-torrent download FILE.torrent [DESTINATION] [CONNECT_TIMEOUT_MS] [MAX_PEERS] [SEED_SECONDS]")
         exit(2)
-    match torrentRead(arg(1)):
-        Result[Torrent, TorrentError].Ok(torrent):
-            downloadTorrent(torrent)
-        Err(error):
-            println("Torrent error: " + torrentDescribeError(error))
-            exit(1)
+    try:
+        downloadTorrent(torrentLoad(arguments[1]), arguments)
+    catch error: TorrentError:
+        println("Torrent error: " + torrentDescribeError(error))
+        exit(1)

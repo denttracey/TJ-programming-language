@@ -8,7 +8,7 @@ fn main():
         throw "binary read or hash mismatch"
     if len(readFileBytesAt(path, 8, 2)) != 0 || writeFileBytesAt(path, 8, b, 9):
         throw "range validation failed"
-    let fd = tcpConnect("127.0.0.1", toInt(arg(1)))
+    let fd = tcpConnect("127.0.0.1", parseInt(arg(1)))
     if fd < 0 || !tcpSendBytes(fd, b):
         throw "send failed"
     var result: bytes = bytesFromHex("")

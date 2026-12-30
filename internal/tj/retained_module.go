@@ -261,6 +261,7 @@ func (m *retainedModule) serialize(cfg CompilerConfig, compiler bool) (string, e
 		clear(edges)
 		block := "entry"
 		count := 0
+		scalarPoll := parallel && f.body.ScalarPollLeaf
 		cleanup := ""
 		for j, r := range records {
 			if r.Kind == ir.TargetLabel {
@@ -270,7 +271,11 @@ func (m *retainedModule) serialize(cfg CompilerConfig, compiler bool) (string, e
 				cleanup = "scalar"
 			}
 			if r.Kind == ir.TargetCall && r.Target == "tj_gc_leave" {
-				cleanup = "gc"
+				if scalarPoll {
+					cleanup = "scalar"
+				} else {
+					cleanup = "gc"
+				}
 			}
 			if insert[j] {
 				count++
@@ -283,9 +288,15 @@ func (m *retainedModule) serialize(cfg CompilerConfig, compiler bool) (string, e
 		}
 		count = 0
 		for j, r := range records {
-			if r.ScalarEnter() && parallel {
+			if scalarPoll && r.ScalarFrameSetup() {
+				continue
+			}
+			if scalarPoll && r.Kind == ir.TargetCall && r.Target == "tj_gc_poll" {
+				continue
+			}
+			if (r.ScalarEnter() && parallel) || (scalarPoll && r.Kind == ir.TargetCall && r.Target == "tj_gc_enter") {
 				out.Call("", "void", "tj_scalar_enter")
-			} else if r.ScalarLeave() && parallel {
+			} else if (r.ScalarLeave() && parallel) || (scalarPoll && r.Kind == ir.TargetCall && r.Target == "tj_gc_leave") {
 				out.Call("", "void", "tj_scalar_leave")
 			} else if r.Kind == ir.TargetCall {
 				call(out, r)

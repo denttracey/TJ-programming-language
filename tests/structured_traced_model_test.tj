@@ -15,7 +15,7 @@ fn tracedCase(kind: string) -> bool:
     if kind == "clear-live":
         sirEmit(f, b, "void", "root.clear", "", [0])
         sirEmit(f, b, "void", "root.store", "", [slot, 0])
-    else if kind == "clear-slot":
+    elif kind == "clear-slot":
         sirEmit(f, b, "void", "root.clear", "", [slot])
     else:
         sirEmit(f, b, "void", "root.clear", "", [0])

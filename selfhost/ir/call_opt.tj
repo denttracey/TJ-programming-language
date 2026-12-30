@@ -53,7 +53,7 @@ fn sirFoldCallScalar(arena:SIRTypeArena,ins: int, constants: map[string]string, 
     let a: string = mapGet(constants, ak, "")
     if len(a) > 8 || !sirValidInt(a):
         return ins
-    let x = toInt(a)
+    let x = parseInt(a)
     if x < -1000000 || x > 1000000:
         return ins
     var y = 0
@@ -64,37 +64,37 @@ fn sirFoldCallScalar(arena:SIRTypeArena,ins: int, constants: map[string]string, 
         let b: string = mapGet(constants, bk, "")
         if len(b) > 8 || !sirValidInt(b):
             return ins
-        y = toInt(b)
+        y = parseInt(b)
         if y < -1000000 || y > 1000000:
             return ins
     var n = 0
     let op = sirOpcodeName(sirInstOp(arena,ins))
     if op == "add":
         n = x + y
-    else if op == "sub":
+    elif op == "sub":
         n = x - y
-    else if op == "mul":
+    elif op == "mul":
         n = x * y
-    else if op == "neg":
+    elif op == "neg":
         n = -x
-    else if op == "not":
+    elif op == "not":
         n = 1 - x
-    else if op == "eq":
+    elif op == "eq":
         if x == y:
             n = 1
-    else if op == "ne":
+    elif op == "ne":
         if x != y:
             n = 1
-    else if op == "slt":
+    elif op == "slt":
         if x < y:
             n = 1
-    else if op == "sle":
+    elif op == "sle":
         if x <= y:
             n = 1
-    else if op == "sgt":
+    elif op == "sgt":
         if x > y:
             n = 1
-    else if op == "sge":
+    elif op == "sge":
         if x >= y:
             n = 1
     else:

@@ -51,7 +51,7 @@ fn main():
         if len(session.id)!=64 || len(session.csrf)!=64 || session.id==session.csrf:
             throw "session token failed"
         match webfeatures::findSession(store,session.id):
-            Option[webfeatures::Session].Some(value):
+            Some(value):
                 if value.principal!="alice":
                     throw "session principal failed"
             None:
@@ -63,7 +63,7 @@ fn main():
             throw "CSRF incorrectly rejected"
         let cookieRequest = http::parse(("GET / HTTP/1.1\r\nHost: localhost\r\nCookie: tj_session="+session.id+"\r\n\r\n").encode())
         match webfeatures::sessionFromRequest(store,cookieRequest,"tj_session"):
-            Option[webfeatures::Session].Some(value):
+            Some(value):
                 if value.id!=session.id:
                     throw "session cookie mismatch"
             None:
@@ -72,7 +72,7 @@ fn main():
         webfeatures::clearSessionCookie(response,true)
         webfeatures::revoke(store,session.id)
         match webfeatures::findSession(store,session.id):
-            Option[webfeatures::Session].Some(value):
+            Some(value):
                 throw "revoked session returned"
             None:
                 println("sessions PASS")

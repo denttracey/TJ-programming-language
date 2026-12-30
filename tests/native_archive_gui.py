@@ -77,6 +77,11 @@ def check_actions(exe, work):
     extracted = work / "extracted"
     extracted.mkdir()
     env = dict(os.environ, TJ_GC_MODE="generational", TJ_GC_STRESS_EVERY="512")
+    invoke(exe, "--test-create", output, "empty-argument", ".zip", inputs[0], "", inputs[1],
+           reject=True, env=env)
+    require(not (output / "empty-argument.zip").exists(), "Published a partial archive")
+    print("Empty CLI path is rejected without truncating the input list PASS")
+
     for suffix, tar_mode in FORMATS.items():
         stem = "My custom archive"
         name = stem + suffix if suffix == ".zip" else stem

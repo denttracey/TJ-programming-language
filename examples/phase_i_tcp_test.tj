@@ -1,6 +1,6 @@
 import "lib/tcp"
 fn main():
-    let stream = tcp::connect("127.0.0.1",toInt(arg(0)),5000)
+    let stream = tcp::connect("127.0.0.1",parseInt(arg(0)),5000)
     try:
         let data = bytesFromHex("007f80ff544a")
         tcp::sendAll(stream,data,tcp::deadline(5000))

@@ -16,10 +16,14 @@ fn polling(job: PollJob) -> int:
             return 17
         throw err
     return 0
-fn cancelAfter(job: PollJob) -> int:
+struct PollCancellation:
+    ready: int
+    target: Task
+
+fn cancelAfter(job: PollCancellation) -> int:
     channelReceiveInt(job.ready)
     taskYield()
-    if !taskCancel(job.timeout):
+    if !taskCancel(job.target):
         throw "poll cancellation failed"
     return 1
 fn main():
@@ -29,7 +33,7 @@ fn main():
     if join(normal) != 11:
         throw "poll timeout failed"
     let waiting = spawn(polling, PollJob{ready: ready, timeout: 5000})
-    let cancelling = spawn(cancelAfter, PollJob{ready: ready, timeout: waiting})
+    let cancelling = spawn(cancelAfter, PollCancellation{ready: ready, target: waiting})
     if join(cancelling) != 1 || join(waiting) != 17:
         throw "poll cancellation result failed"
     channelClose(ready)

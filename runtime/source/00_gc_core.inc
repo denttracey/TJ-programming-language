@@ -1714,7 +1714,7 @@ void tj_gc_leave(void *storage) {
     tj_gc_frames = frame->prev;
 }
 static int tj_heap_cmp(const void *a, const void *b) {
-    uintptr_t x = (uintptr_t)*(TJHeap *const *)a, y = (uintptr_t)*(TJHeap *const *)b;
+    uintptr_t x = (uintptr_t) * (TJHeap *const *)a, y = (uintptr_t) * (TJHeap *const *)b;
     return (x > y) - (x < y);
 }
 typedef struct {
@@ -1956,10 +1956,14 @@ struct V {
         Map m;
         Obj o;
         Bytes bytes;
+        struct {
+            V *code;
+            V *message;
+        } error;
     } x;
 };
 V *tj_throw(V *value);
-enum { N, B, I, F, S, A, M, O, Y, Z };
+enum { N, B, I, F, S, A, M, O, Y, Z, TJ_TASK_HANDLE, TJ_ERROR_VALUE };
 enum { TJ_VALUE_SEALED = 1u, TJ_VALUE_SHALLOW_SEALED = 2u };
 /* Checked element capacity. Zero means the requested byte size is impossible. */
 static size_t tj_grow_cap(size_t cap, size_t need, size_t elem_size) {
@@ -2027,14 +2031,17 @@ TJ_PTR_ALIGNED(x.o.vals);
 TJ_PTR_ALIGNED(x.o.type);
 TJ_PTR_ALIGNED(x.o.scalars);
 TJ_PTR_ALIGNED(x.bytes.p);
-static const uint16_t tj_value_layouts[] = {[S] = TJ_PTR_BIT(x.s),
-                                            [A] = TJ_PTR_BIT(x.a.a),
-                                            [M] = TJ_PTR_BIT(x.m.k) | TJ_PTR_BIT(x.m.v) |
-                                                  TJ_PTR_BIT(x.m.slots),
-                                            [O] = TJ_PTR_BIT(x.o.names) | TJ_PTR_BIT(x.o.vals) |
-                                                  TJ_PTR_BIT(x.o.type) | TJ_PTR_BIT(x.o.scalars),
-                                            [Y] = TJ_PTR_BIT(x.bytes.p),
-                                            [Z] = TJ_PTR_BIT(x.bytes.p)};
+TJ_PTR_ALIGNED(x.error.code);
+TJ_PTR_ALIGNED(x.error.message);
+static const uint16_t tj_value_layouts[] = {
+    [S] = TJ_PTR_BIT(x.s),
+    [A] = TJ_PTR_BIT(x.a.a),
+    [M] = TJ_PTR_BIT(x.m.k) | TJ_PTR_BIT(x.m.v) | TJ_PTR_BIT(x.m.slots),
+    [O] = TJ_PTR_BIT(x.o.names) | TJ_PTR_BIT(x.o.vals) | TJ_PTR_BIT(x.o.type) |
+          TJ_PTR_BIT(x.o.scalars),
+    [Y] = TJ_PTR_BIT(x.bytes.p),
+    [Z] = TJ_PTR_BIT(x.bytes.p),
+    [TJ_ERROR_VALUE] = TJ_PTR_BIT(x.error.code) | TJ_PTR_BIT(x.error.message)};
 /* High bit reserved for an exact traced reference tail in compiler structs.
  * The tail belongs to the same heap object, so its write barrier uses the
  * object base. No interior pointer is passed to the allocation/barrier API. */
@@ -3356,7 +3363,7 @@ static int tj_mutable_tag(int t) {
     return t == A || t == M || t == O || t == Z;
 }
 static V *tj_make_at(int t, unsigned flags, unsigned line, const char *function) {
-    if (t == N || t == B || t == I || t == F)
+    if (t == N || t == B || t == I || t == F || t == TJ_TASK_HANDLE)
         flags |= TJ_ALLOC_ATOMIC;
     V *v = tj_heap_alloc_at(sizeof(V), flags, line, function);
     if (!v) {

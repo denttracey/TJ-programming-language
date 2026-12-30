@@ -24,9 +24,10 @@ const (
 )
 
 type TargetBody struct {
-	Retained bool
-	Records  []TargetRecord
-	text     strings.Builder
+	Retained       bool
+	ScalarPollLeaf bool
+	Records        []TargetRecord
+	text           strings.Builder
 }
 
 func (b *TargetBody) add(r TargetRecord) {
@@ -86,7 +87,14 @@ func (r TargetRecord) ScalarEnter() bool {
 func (r TargetRecord) ScalarLeave() bool {
 	return r.Kind == canonicalComment && len(r.Fields) == 1 && r.Fields[0] == "; TJ scalar region leave"
 }
+func (r TargetRecord) ScalarFrameSetup() bool {
+	return (r.Kind == canonicalAlloca && len(r.Fields) == 2 && (r.Fields[0] == "%sir.gc.frame" || r.Fields[0] == "%sir.gc.roots")) ||
+		(r.Kind == canonicalStore && len(r.Fields) == 3 && r.Fields[2] == "%sir.gc.roots")
+}
 func (f *Function) targetScalarLeaf() bool {
+	return f.targetScalarLeafAllowPoll(false)
+}
+func (f *Function) targetScalarLeafAllowPoll(allowPoll bool) bool {
 	if f.Result() != Int {
 		return false
 	}
@@ -109,6 +117,10 @@ func (f *Function) targetScalarLeaf() bool {
 	for _, b := range f.Blocks {
 		for _, in := range b.Instructions {
 			switch in.Op {
+			case Poll:
+				if !allowPoll {
+					return false
+				}
 			case Const:
 				continue
 			case Alloca:

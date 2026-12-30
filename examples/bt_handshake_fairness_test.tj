@@ -2,8 +2,8 @@ import "lib/bt_async"
 fn main():
     let hash = "0123456789012345678901234567890123456789"
     let id = "2d544a303030312d313233343536373839303132"
-    var slow = btPeerStartConnection("127.0.0.1", toInt(arg(0)), hash, id, 1500)
-    var fast = btPeerStartConnection("127.0.0.1", toInt(arg(1)), hash, id, 1500)
+    var slow = btPeerStartConnection("127.0.0.1", parseInt(arg(0)), hash, id, 1500)
+    var fast = btPeerStartConnection("127.0.0.1", parseInt(arg(1)), hash, id, 1500)
     let deadline = monotonicMillis() + 1000
     while fast.state != "ready" && monotonicMillis() < deadline:
         slow = btPeerAdvanceConnection(slow)

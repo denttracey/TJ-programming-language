@@ -136,7 +136,7 @@ func TestPhaseBManagedPublication(t *testing.T) {
 			case "return":
 				r = child
 			case "task":
-				v := f.Emit(0, BoxType(Int), TaskSpawn, "worker", child)
+				v := f.Emit(0, Task, TaskSpawn, "worker", child)
 				f.Emit(0, Void, Root, "", v)
 				r = f.Emit(0, Int, Const, "1")
 			case "heap":

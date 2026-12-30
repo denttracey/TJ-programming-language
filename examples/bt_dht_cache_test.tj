@@ -1,7 +1,7 @@
 import "lib/bt_discovery"
 fn main():
     let path = arg(0)
-    let port = toInt(arg(1))
+    let port = parseInt(arg(1))
     let record = btDhtCacheRecord("127.0.0.1:" + toString(port))
     if len(record) != 12 || btDhtCacheRecord("bad:80") != "" || btDhtCacheRecord("127.0.0.1:65536") != "" || btDhtCacheRecord("256.1.1.1:80") != "":
         exit(1)

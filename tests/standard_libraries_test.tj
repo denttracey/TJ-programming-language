@@ -199,9 +199,9 @@ fn main():
         lookaroundChecks()
         println("Native crypto and regex vectors: PASS")
     elif command == "encode":
-        expect(writeBytes(arg(3), compressed(arg(1), readBytes(arg(2)))), "write compressed fixture")
+        writeBytes(arg(3), compressed(arg(1), readBytes(arg(2))))
     elif command == "decode":
-        expect(writeBytes(arg(3), decompressed(arg(1), readBytes(arg(2)), toInt(arg(4)))), "write decompressed fixture")
+        writeBytes(arg(3), decompressed(arg(1), readBytes(arg(2)), parseInt(arg(4))))
     elif command == "hash":
         let data = readBytes(arg(1))
         println(crypto::md5(data).hex(), crypto::sha256(data).hex())
@@ -209,9 +209,9 @@ fn main():
         let longName = "long-path-" + arg(4)
         let items = []archive::Entry{archive::directory("samples"), archive::file("samples/café.bin", readBytes(arg(2))), archive::file(longName, "pax".encode())}
         if arg(1) == "zip":
-            expect(zipfile::write(arg(3), items), "write ZIP fixture")
+            zipfile::write(arg(3), items)
         else:
-            expect(tarfile::write(arg(3), items), "write TAR fixture")
+            tarfile::write(arg(3), items)
     elif command == "archive-read":
         let items = entries(arg(1), readBytes(arg(2)))
         let payload = readBytes(arg(3))

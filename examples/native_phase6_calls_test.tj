@@ -92,8 +92,8 @@ fn floatSelf(n: float) -> bool:
 fn divisionTraps(flag: bool) -> bool:
     try:
         divisionCaller(17, 0, flag)
-    catch err: string:
-        return err == "division by zero"
+    catch err: Error:
+        return errorCode(err) == "DivisionByZero"
     return false
 
 fn main():

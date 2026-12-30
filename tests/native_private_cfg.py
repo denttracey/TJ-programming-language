@@ -15,11 +15,14 @@ def check(ir,on):
     for name in ('cfgPair','cfgLoop'):
         fn=body(ir,name)
         assert ('@tj_struct_fixed(' in fn)==(not on),(name,fn)
-        if on: assert 'alloca i64' in fn and 'store i64' in fn and 'load i64' in fn and '@tj_gc_poll()' in fn,(name,fn)
+        if on:
+            assert 'alloca i64' in fn and 'store i64' in fn and 'load i64' in fn,(name,fn)
+            assert '@tj_scalar_enter()' in fn and '@tj_scalar_leave()' in fn and '@tj_gc_poll()' not in fn and '@tj_gc_enter(' not in fn,(name,fn)
+    # Typed int arrays currently lower to tj_array_int_fixed/*_raw rather than stack [4 x i64].
     a=body(ir,'cfgArray')
-    assert ('@tj_array_fixed(' in a)==(not on),a
+    assert '@tj_array_int_fixed(' in a and '@tj_array_fixed(' not in a,a
     if on:
-        assert 'alloca [4 x i64]' in a and 'icmp ult i64' in a and '@tj_gc_poll()' in a,a
+        assert '@tj_array_set_int_raw(' in a and '@tj_array_index_int_raw(' in a and '@tj_gc_poll()' in a and 'store ptr null, ptr %sir.root.' in a,a
         for name in ('cfgChild','escapedChild'):
             fn=body(ir,name)
             assert fn.count('@tj_struct_fixed(')==1,(name,fn)

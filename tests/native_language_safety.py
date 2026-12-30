@@ -99,17 +99,23 @@ FILE=r'''fn main():
         println(toString(err))
 '''
 FILE_OUT=b'4100e78cab005a\n'+b'embedded NUL in external text argument\n'*4
-samples={'int':'1','string':'"x"','bool':'true','bytes':'bytes.fromhex("00")','bytearray':'bytearray(1)','any':'1','[]int':'[]int{1}','[]string':'[]string{"x"}','map[string]any':'map[string]any{"x": 1}'}
+samples={'int':'1','float64':'1.5','[]float64':'[]float64{1.5}','string':'"x"','bool':'true','bytes':'bytes.fromhex("00")','bytearray':'bytearray(1)','any':'1','[]int':'[]int{1}','[]string':'[]string{"x"}','map[string]any':'map[string]any{"x": 1}'}
 # map type literals are inferred, not a separate syntax; declare it once.
 samples['map[string]any']='m'
+samples['Task']='task'
+samples['Error']='problem'
 for x in ['bytes|bytearray','any|bytes','any|bytearray']:samples[x]=samples[x.split('|')[-1]]
 rows=json.loads((ROOT/'runtime/builtins.json').read_text())
 fixed=[r for r in rows if not r['polymorphic'] and not r.get('receiver')]
+missing_samples=sorted({t for r in fixed for t in r['params']} - samples.keys())
+assert not missing_samples, f"Missing fixed builtin argument samples: {', '.join(missing_samples)}"
 with tempfile.TemporaryDirectory(prefix='tj-safety-') as td:
     d=Path(td);src=d/'case.tj';exe=d/'case';file=d/'text.bin'
     for c in sys.argv[1:] or ['./tjc','./tjc-stage2-rebuilt']:
         # Run all fixed arity checks in one valid program, then independently reject each bad arity.
-        prefix='fn main():\n    let m: map[string]any = {"x": 1, "y": "y"}\n'
+        prefix=('fn worker(value: int) -> int:\n    return value\nfn signatures(problem: Error):\n'
+                '    let m: map[string]any = {"x": 1, "y": "y"}\n'
+                '    let task = spawn(worker, 1)\n')
         pos=prefix+''.join('    '+r['name']+'('+', '.join(samples[t] for t in r['params'])+')\n' for r in fixed)
         src.write_text(pos);run([c,'check',src]);count=0
         for r in fixed:

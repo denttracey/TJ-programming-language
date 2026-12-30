@@ -23,34 +23,34 @@ fn rejectModel(kind: string) -> bool:
     var result = 0
     if kind == "undefined":
         result = sirEmit(f, 0, "i64", "add", "", [0, 99])
-    else if kind == "type":
+    elif kind == "type":
         result = sirEmit(f, 0, "i1", "add", "", [0, 0])
-    else if kind == "duplicate":
+    elif kind == "duplicate":
         result = sirEmit(f, 0, "i64", "add", "", [0, 0])
         sirInstSetId(f.typeArena,compilerPackedGet(f.blocks[0].instructions,0),0)
-    else if kind == "bad-target":
+    elif kind == "bad-target":
         let cond = sirEmit(f, 0, "i1", "eq", "", [0, 0])
         f.blocks[0].end = SIRTerminator{kind: "cond", value: cond, targets: [0, 99]}
         return !sirVerify(f).ok
-    else if kind == "unreachable":
+    elif kind == "unreachable":
         sirAddBlock(f)
-    else if kind == "missing-end":
+    elif kind == "missing-end":
         return !sirVerify(f).ok
-    else if kind == "literal":
+    elif kind == "literal":
         result = sirEmit(f, 0, "i64", "const", "9223372036854775808", []int{})
-    else if kind == "return":
+    elif kind == "return":
         result = 99
-    else if kind == "uninitialized":
+    elif kind == "uninitialized":
         let slot = sirEmit(f, 0, "stack.i64", "alloca", "", []int{})
         result = sirEmit(f, 0, "i64", "load", "", [slot])
-    else if kind == "call-unknown":
+    elif kind == "call-unknown":
         result = sirEmit(f, 0, "i64", "call", "unknown", [0])
-    else if kind == "call-arity":
+    elif kind == "call-arity":
         result = sirEmit(f, 0, "i64", "call", "callee", []int{})
-    else if kind == "call-type":
+    elif kind == "call-type":
         let cond = sirEmit(f, 0, "i1", "eq", "", [0, 0])
         result = sirEmit(f, 0, "i64", "call", "callee", [cond])
-    else if kind == "cross-block":
+    elif kind == "cross-block":
         let cond = sirEmit(f, 0, "i1", "eq", "", [0, 0])
         let yes = sirAddBlock(f)
         let no = sirAddBlock(f)
@@ -59,10 +59,10 @@ fn rejectModel(kind: string) -> bool:
         f.blocks[yes].end = SIRTerminator{kind: "ret", value: value, targets: []int{}}
         f.blocks[no].end = SIRTerminator{kind: "ret", value: value, targets: []int{}}
         return !sirVerify(f).ok
-    else if kind == "void-use":
+    elif kind == "void-use":
         let slot = sirEmit(f, 0, "stack.i64", "alloca", "", []int{})
         result = sirEmit(f, 0, "void", "store", "", [slot, 0])
-    else if kind == "missing-id":
+    elif kind == "missing-id":
         f.nextID += 1
     else:
         return false

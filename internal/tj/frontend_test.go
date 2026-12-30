@@ -16,6 +16,85 @@ func TestTabIndentation(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+func TestBraceLiteralLayout(t *testing.T) {
+	inline := `struct Foo:
+    n: int
+    labels: map[string]string
+
+fn main():
+    let x = 42
+    let empty = []string{}
+    for item in []Foo{Foo{n: x, labels: {"answer": f"{x}",},},}:
+        println(item.n)
+    let mapping = {"still": "in scope"}
+    if len(mapping) > 0:
+        println(len(empty))
+`
+	multiline := `struct Foo:
+    n: int
+    labels: map[string]string
+
+fn main():
+    let x = 42
+    let empty = []string{
+        # Newlines and braces in comments are ignored: { }}
+}
+    for item in []Foo{
+ Foo{
+     n: x,
+     labels: {
+         "answer": f"{x}", # }
+
+},
+    },
+            }: # Indent the suite relative to the "for" line.
+        println(item.n)
+    let mapping = {
+      "still": "in scope"
+    } # close at block indent
+    if len(mapping) > 0:
+        println(len(empty))
+`
+	want, err := Lex(inline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := Lex(multiline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(want) {
+		t.Fatalf("multiline input emitted %d tokens, want %d", len(got), len(want))
+	}
+	for i, token := range got {
+		if token.Kind != want[i].Kind || token.Text != want[i].Text {
+			t.Fatalf("token %d = %+v, want %s %q", i, token, want[i].Kind, want[i].Text)
+		}
+	}
+	program, err := Parse(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Check(program); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBraceLiteralDelimiterErrors(t *testing.T) {
+	for _, tc := range []struct {
+		source string
+		want   string
+	}{
+		{"fn main():\n    let x = []int{1}}\n", "TJ:2:21: unmatched '}'"},
+		{"fn main():\n    let x = []int{1}\n    let y = []int{\n 2,\n", "TJ:3:18: unclosed '{'"},
+	} {
+		_, err := Lex(tc.source)
+		if err == nil || err.Error() != tc.want {
+			t.Errorf("Lex(%q) error = %v, want %q", tc.source, err, tc.want)
+		}
+	}
+}
+
 func TestTypeErrorHasLocation(t *testing.T) {
 	src := "fn main():\n    let n = \"text\"\n    if n:\n        print(n)\n"
 	ts, err := Lex(src)
@@ -278,5 +357,40 @@ fn main():
 `
 	if err := check(shadow); err != nil {
 		t.Fatalf("nested lexical shadowing should be accepted: %v", err)
+	}
+}
+
+func TestElifOnly(t *testing.T) {
+	valid := "fn main():\n    if false:\n        println(0)\n    elif false:\n        println(1)\n    elif false:\n        println(2)\n    else:\n        if true:\n            println(\"else if\", `else if`) # else if\n"
+	tokens, err := Lex(valid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	program, err := Parse(tokens)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = Check(program); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		source string
+		want   string
+	}{
+		{"fn main():\n    if false:\n        println(0)\n    else if true:\n        println(1)\n", "TJ:4:1: 'else if' is unsupported; use 'elif'"},
+		{"fn main():\n    if false:\n        println(0)\n    else   if true:\n        println(1)\n", "TJ:4:1: 'else if' is unsupported; use 'elif'"},
+		{"fn main():\n    if false:\n        println(0)\n    else\tif true:\n        println(1)\n", "TJ:4:1: 'else if' is unsupported; use 'elif'"},
+		{"fn main():\n    if true:\n        if false:\n            println(0)\n        else if true:\n            println(1)\n    else:\n        println(2)\n", "TJ:5:1: 'else if' is unsupported; use 'elif'"},
+		{"fn main():\n    if false:\n        println(0)\n    elif false:\n        println(1)\n    else if true:\n        println(2)\n", "TJ:6:1: 'else if' is unsupported; use 'elif'"},
+	} {
+		tokens, err := Lex(tc.source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = Parse(tokens)
+		if err == nil || err.Error() != tc.want {
+			t.Errorf("Parse(%q) = %v, want %q", tc.source, err, tc.want)
+		}
 	}
 }

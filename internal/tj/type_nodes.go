@@ -199,7 +199,7 @@ func (p *sourceTypePool) intern(t string) sourceTypeID {
 			}
 		}
 		switch t {
-		case "int", "int64", "float64", "float", "bool", "string", "bytes", "bytearray", "any", "void":
+		case "int", "int64", "float64", "float", "bool", "string", "bytes", "bytearray", "any", "void", "Task", "Error":
 			n.Kind = sourcePrimitive
 		}
 	}

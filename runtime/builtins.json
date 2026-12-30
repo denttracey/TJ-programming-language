@@ -370,7 +370,7 @@
     "symbol": "tj_sync_task_cancel",
     "returns": "bool",
     "params": [
-      "int"
+      "Task"
     ],
     "vm_sync": true,
     "polymorphic": false,
@@ -642,7 +642,7 @@
     "symbol": "tj_task_join",
     "returns": "int",
     "params": [
-      "int"
+      "Task"
     ],
     "vm_sync": false,
     "polymorphic": false,
@@ -868,7 +868,7 @@
   },
   {
     "name": "toInt",
-    "symbol": "tj_to_int",
+    "symbol": "tj_parse_int_checked",
     "returns": "int",
     "params": [
       "string"
@@ -1226,7 +1226,7 @@
   {
     "name": "writeBytes",
     "symbol": "tj_write_bytes",
-    "returns": "bool",
+    "returns": "void",
     "params": [
       "string",
       "bytes"
@@ -2074,6 +2074,21 @@
     "throws": true
   },
   {
+    "name": "string.slice",
+    "receiver": "string",
+    "method": "slice",
+    "params": [
+      "int",
+      "int"
+    ],
+    "returns": "string",
+    "symbol": "tj_substr",
+    "vm_builtin": "substr",
+    "polymorphic": false,
+    "vm_sync": false,
+    "throws": true
+  },
+  {
     "name": "string.strip",
     "receiver": "string",
     "method": "strip",
@@ -2259,6 +2274,43 @@
     "vm_builtin": "",
     "polymorphic": false,
     "vm_sync": false,
+    "throws": true
+  },
+  {
+    "name": "raiseError",
+    "symbol": "tj_raise_library_error",
+    "returns": "void",
+    "params": [
+      "string",
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "errorCode",
+    "symbol": "tj_error_code",
+    "returns": "string",
+    "params": [
+      "Error"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "errorMessage",
+    "symbol": "tj_error_message",
+    "returns": "string",
+    "params": [
+      "Error"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
     "throws": true
   },
   {

@@ -17,7 +17,7 @@ fn normalized(directory: bool) -> archive::Metadata:
 
 fn sourceMetadata(path: string) -> archive::Metadata:
     let fields = split(archiveSourceMetadata(path), ":")
-    return archive::Metadata{modified: toInt(fields[0]), mode: toInt(fields[1]), uid: toInt(fields[2]), gid: toInt(fields[3]), dosDate: toInt(fields[4]), dosTime: toInt(fields[5])}
+    return archive::Metadata{modified: parseInt(fields[0]), mode: parseInt(fields[1]), uid: parseInt(fields[2]), gid: parseInt(fields[3]), dosDate: parseInt(fields[4]), dosTime: parseInt(fields[5])}
 
 struct Entry:
     name: string

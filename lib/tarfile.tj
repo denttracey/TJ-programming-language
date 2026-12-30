@@ -291,8 +291,8 @@ fn encode(entries: []archive::Entry) -> bytes:
 fn read(path: string) -> []archive::Entry:
     return tarfile::decode(readBytes(path), 16777216)
 
-fn write(path: string, entries: []archive::Entry) -> bool:
-    return writeBytes(path, tarfile::encode(entries))
+fn write(path: string, entries: []archive::Entry):
+    writeBytes(path, tarfile::encode(entries))
 
 # Scan metadata on a seekable input. File data is read only after the complete
 # tree has been checked, so an invalid final member cannot create output.

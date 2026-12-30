@@ -55,7 +55,7 @@ fn main():
         if join(task)!=1 || gui::tryPost(box,"overflow"):
             throw "mailbox backpressure"
         match gui::tryReceive(box):
-            Option[string].Some(value):
+            Some(value):
                 if value!="from worker":
                     throw "mailbox payload"
             None:

@@ -1,9 +1,0 @@
-# Phase 6: native scalar arrays preview
-
-The opt-in runtime adaptive array storage (`TJ_UNBOXED_ARRAYS=1`) packs homogeneous integer, float and bool arrays; mixed writes promote the existing shared array to boxed storage. The direct typed compiler path (`TJ_COMPILER_UNBOXED_ARRAYS=1`) uses scalar constructors, index, set and push helpers without boxing matching elements. Typed constructors allocate scalar storage even if adaptive storage is off. The VM continues using its existing representation. All public native accesses retain checked bounds and synchronization; the compiler must not wrap the self-synchronizing raw operations in a second global lock. Payload sizes are 8, 8 and 1 byte per element respectively. Pointer-bearing arrays remain traced.
-
-The experimental `TJ_COMPILER_PERSISTENT_ARENAS=1` option retains reusable graph arena buffers across joined fused lowering waves. It is a logical lane pool, not physical thread-local storage. A graph published to module-level optimization owns its arena and is not reset. Shared buffers retain locking; only one logical lane uses an arena per wave.
-
-All three flags are disabled by default pending broader release qualification. Full LLVM inlining of arena intrinsics, comprehensive verified interprocedural root elimination and rendering regression investigation are not complete. This revision is not a full release certificate. The previous security changes are preserved and included in the qualification harness.
-
-Run `scripts/test/test-phase6-unboxed-arrays.sh` with absolute paths to the previous arena-access qualification archive and source ZIP. It builds both compilers, checks the strict corpus, reruns prior focused qualification and adds a typed-array matrix and persistent-lane IR parity tests. The prior same-input compiler benchmark uses default settings, not experimental flags.

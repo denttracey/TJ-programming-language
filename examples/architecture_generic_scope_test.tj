@@ -33,15 +33,15 @@ fn right[T](value: T, n: int) -> T:
 
 fn unwrap[T](value: T?) -> T:
     match value:
-        Option[T].Some(x):
+        Some(x):
             return x
-        Option[T].None:
+        None:
             throw "missing"
 fn unwrapOther[T](value: Option[T]) -> T:
     match value:
-        Option[T].Some(x):
+        Some(x):
             return x
-        Option[T].None:
+        None:
             throw "missing"
 
 fn main():

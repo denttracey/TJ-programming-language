@@ -6,8 +6,7 @@ fn main():
         throw "binary slice failed"
     if bytesDecode(bytesEncode("TJ")) != "TJ":
         throw "encoding failed"
-    if !writeBytes("/tmp/tj-native-bytes-test.bin", b):
-        throw "write failed"
+    writeBytes("/tmp/tj-native-bytes-test.bin", b)
     if readBytes("/tmp/tj-native-bytes-test.bin") != b:
         throw "binary file roundtrip failed"
     if hexByteAt("00fF", 2) != 255 || hexByteAt("00", 2) != -1:

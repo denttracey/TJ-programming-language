@@ -2,8 +2,6 @@ static V *tj_box_byte(unsigned char x);
 
 V *tj_int(long long x) {
     if (!tj_compiler_cache_enabled) {
-        if ((uint64_t)x <= UINT8_MAX)
-            return tj_box_byte((unsigned char)x);
         V *v = make(I);
         v->x.i = x;
         return v;
@@ -978,6 +976,12 @@ static void sb_value(StrBuf *b, V *v, int nested, int depth) {
         snprintf(numbuf, sizeof numbuf, "%.15g", v->x.f);
         sb_add(b, numbuf);
         break;
+    case TJ_TASK_HANDLE:
+        sb_add(b, "<task>");
+        break;
+    case TJ_ERROR_VALUE:
+        sb_value(b, v->x.error.message, nested, depth + 1);
+        break;
     case S:
         if (nested) {
             sb_add(b, "\"");
@@ -1104,10 +1108,36 @@ static int eq(V *a, V *b) {
         return a == b;
     }
 }
-/* Native scalar arithmetic, with no allocation or GC interaction. */
+V *tj_raise_library_error(V *code, V *message) {
+    if (!code || code->tag != S || !message || message->tag != S)
+        return tj_throw(tj_string("raiseError expects a code and message"));
+    V *error = make(TJ_ERROR_VALUE);
+    error->x.error.code = code;
+    error->x.error.message = message;
+    return tj_throw(error);
+}
+
+static V *tj_builtin_error(const char *code, const char *message) {
+    return tj_raise_library_error(tj_string_copy(code, strlen(code)),
+                                  tj_string_copy(message, strlen(message)));
+}
+
+V *tj_error_code(V *error) {
+    if (!error || error->tag != TJ_ERROR_VALUE)
+        return tj_builtin_error("TypeMismatch", "expected Error");
+    return error->x.error.code;
+}
+
+V *tj_error_message(V *error) {
+    if (!error || error->tag != TJ_ERROR_VALUE)
+        return tj_builtin_error("TypeMismatch", "expected Error");
+    return error->x.error.message;
+}
+
+/* Native scalar arithmetic allocates only when raising a checked error. */
 int64_t tj_int_div(int64_t a, int64_t b) {
     if (!b) {
-        tj_throw(tj_string("division by zero"));
+        tj_builtin_error("DivisionByZero", "division by zero");
         return 0;
     }
     if (a == INT64_MIN && b == -1)
@@ -1116,7 +1146,7 @@ int64_t tj_int_div(int64_t a, int64_t b) {
 }
 int64_t tj_int_rem(int64_t a, int64_t b) {
     if (!b) {
-        tj_throw(tj_string("division by zero"));
+        tj_builtin_error("DivisionByZero", "division by zero");
         return 0;
     }
     if (a == INT64_MIN && b == -1)
@@ -1242,7 +1272,7 @@ V *tj_binary_opcode(int op, V *a, V *b) {
         return tj_int(tj_wrap_i64((uint64_t)x * (uint64_t)y));
     if (op == TJ_OP_DIV || op == TJ_OP_REM) {
         if (!y)
-            return tj_throw(tj_string("division by zero"));
+            return tj_builtin_error("DivisionByZero", "division by zero");
         return tj_int(op == TJ_OP_DIV ? tj_int_div(x, y) : tj_int_rem(x, y));
     }
     return tj_null();

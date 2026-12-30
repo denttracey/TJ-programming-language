@@ -84,7 +84,7 @@ fn sirConditionalConstants(f: SIRFunction) -> SIRFunction:
             var literal = sirInstLiteral(f.typeArena,ins)
             if sirInstOp(f.typeArena,ins) == sirOpConst():
                 state = sirCallConstantKind(sirInstType(f.typeArena,ins))
-            else if sirInstOp(f.typeArena,ins) == sirOpPhi():
+            elif sirInstOp(f.typeArena,ins) == sirOpPhi():
                 state = 0
                 var j = 0
                 while j < sirInstArgCount(f.typeArena,ins):
@@ -102,7 +102,7 @@ fn sirConditionalConstants(f: SIRFunction) -> SIRFunction:
                         break
                     state = s
                     literal = c
-            else if sirInstOp(f.typeArena,ins) == sirOpAdd() || sirInstOp(f.typeArena,ins) == sirOpSub() || sirInstOp(f.typeArena,ins) == sirOpMul() || sirInstOp(f.typeArena,ins) == sirOpNeg() || sirInstOp(f.typeArena,ins) == sirOpNot() || sirCompareCode(sirInstOp(f.typeArena,ins)):
+            elif sirInstOp(f.typeArena,ins) == sirOpAdd() || sirInstOp(f.typeArena,ins) == sirOpSub() || sirInstOp(f.typeArena,ins) == sirOpMul() || sirInstOp(f.typeArena,ins) == sirOpNeg() || sirInstOp(f.typeArena,ins) == sirOpNot() || sirCompareCode(sirInstOp(f.typeArena,ins)):
                 state = 1
                 var j = 0
                 while j < sirInstArgCount(f.typeArena,ins):
@@ -166,7 +166,7 @@ fn sirConditionalConstants(f: SIRFunction) -> SIRFunction:
     while bi < n:
         if sirCount(live, intToString(bi)) == 0:
             changed = true
-        else if f.blocks[bi].end.kind == "cond":
+        elif f.blocks[bi].end.kind == "cond":
             let s = sirCount(states, intToString(f.blocks[bi].end.value))
             if s == 0:
                 return f
@@ -233,7 +233,7 @@ fn sirConditionalConstants(f: SIRFunction) -> SIRFunction:
             var end = SIRTerminator{kind: b.end.kind, value: -1, targets: []int{}}
             if end.kind == "cond" && sirCount(states, intToString(b.end.value)) > 0:
                 end.kind = "br"
-            else if end.kind == "ret" || end.kind == "cond":
+            elif end.kind == "ret" || end.kind == "cond":
                 end.value = sirCount(ids, intToString(b.end.value)) - 1
             i = 0
             while i < len(b.end.targets):
@@ -309,7 +309,7 @@ fn sirInlineCandidate(f: SIRFunction) -> bool:
                 let si = sirRegistryFind(f.signatures,sirInstLiteral(f.typeArena,ins)) - 1
                 if si < 0 || !sirScalarSignature(sirRegistryEntry(f.signatures,si)):
                     return false
-            else if !(op == "const" || op == "add" || op == "sub" || op == "mul" || op == "div" || op == "rem" || op == "neg" || op == "not" || sirCompare(op) || op == "phi" || op == "poll"):
+            elif !(op == "const" || op == "add" || op == "sub" || op == "mul" || op == "div" || op == "rem" || op == "neg" || op == "not" || sirCompare(op) || op == "phi" || op == "poll"):
                 return false
             i += 1
         bi += 1
@@ -1030,7 +1030,7 @@ fn sirPathConstants(f: SIRFunction) -> SIRFunction:
                     if a == c && (t == "i64" || t == "i1"):
                         if sirInstOp(f.typeArena,ins) == sirOpSub() || sirInstOp(f.typeArena,ins) == sirOpNe() || sirInstOp(f.typeArena,ins) == sirOpSlt() || sirInstOp(f.typeArena,ins) == sirOpSgt():
                             lit = "0"
-                        else if sirInstOp(f.typeArena,ins) == sirOpEq() || sirInstOp(f.typeArena,ins) == sirOpSle() || sirInstOp(f.typeArena,ins) == sirOpSge():
+                        elif sirInstOp(f.typeArena,ins) == sirOpEq() || sirInstOp(f.typeArena,ins) == sirOpSle() || sirInstOp(f.typeArena,ins) == sirOpSge():
                             lit = "1"
                     if sirInstOp(f.typeArena,ins) == sirOpMul() && t == "i64":
                         let ak = intToString(a)
@@ -1079,7 +1079,7 @@ fn sirPathConstants(f: SIRFunction) -> SIRFunction:
                     if ak > 0 && sirCallConstantKind(sirInstType(f.typeArena,defs[sirInstArgGet(f.typeArena, d,1)])) > 0:
                         let av: string = local.values[a]
                         sirPathPut(edge, sirInstArgGet(f.typeArena,d,1), ak, av)
-                    else if ck > 0 && sirCallConstantKind(sirInstType(f.typeArena,defs[sirInstArgGet(f.typeArena, d,0)])) > 0:
+                    elif ck > 0 && sirCallConstantKind(sirInstType(f.typeArena,defs[sirInstArgGet(f.typeArena, d,0)])) > 0:
                         let cv: string = local.values[c]
                         sirPathPut(edge, sirInstArgGet(f.typeArena,d,0), ck, cv)
             let target = facts[t]
@@ -1132,15 +1132,15 @@ fn sirPathComparison(arena:SIRTypeArena,ins: int, defs: []int, local: SIRPathFac
             lit = local.values[ak]
         if op == "slt":
             op = "sgt"
-        else if op == "sle":
+        elif op == "sle":
             op = "sge"
-        else if op == "sgt":
+        elif op == "sgt":
             op = "slt"
-        else if op == "sge":
+        elif op == "sge":
             op = "sle"
     if len(lit) > 8 || !sirValidInt(lit):
         return bad
-    let n = toInt(lit)
+    let n = parseInt(lit)
     if n < -1000000 || n > 1000000:
         return bad
     return SIRPathComparison{ok: true, value: v, op: op, bound: n}
@@ -1151,15 +1151,15 @@ fn sirPathImplication(original: string, k: int, truth: bool, want: string, w: in
     if !truth:
         if known == "eq":
             known = "ne"
-        else if known == "ne":
+        elif known == "ne":
             known = "eq"
-        else if known == "slt":
+        elif known == "slt":
             known = "sge"
-        else if known == "sle":
+        elif known == "sle":
             known = "sgt"
-        else if known == "sgt":
+        elif known == "sgt":
             known = "sle"
-        else if known == "sge":
+        elif known == "sge":
             known = "slt"
     var lo = 0
     var hi = 0
@@ -1170,19 +1170,19 @@ fn sirPathImplication(original: string, k: int, truth: bool, want: string, w: in
         hi = k
         hasLo = true
         hasHi = true
-    else if known == "ne":
+    elif known == "ne":
         if w == k:
             if want == "eq":
                 return 0
             if want == "ne":
                 return 1
         return -1
-    else if known == "slt" || known == "sle":
+    elif known == "slt" || known == "sle":
         hi = k
         if known == "slt":
             hi -= 1
         hasHi = true
-    else if known == "sgt" || known == "sge":
+    elif known == "sgt" || known == "sge":
         lo = k
         if known == "sgt":
             lo += 1
@@ -1196,22 +1196,22 @@ fn sirPathImplication(original: string, k: int, truth: bool, want: string, w: in
             if want == "eq":
                 return 1
             return 0
-    else if want == "slt":
+    elif want == "slt":
         if hasHi && hi < w:
             return 1
         if hasLo && lo >= w:
             return 0
-    else if want == "sle":
+    elif want == "sle":
         if hasHi && hi <= w:
             return 1
         if hasLo && lo > w:
             return 0
-    else if want == "sgt":
+    elif want == "sgt":
         if hasLo && lo > w:
             return 1
         if hasHi && hi <= w:
             return 0
-    else if want == "sge":
+    elif want == "sge":
         if hasLo && lo >= w:
             return 1
         if hasHi && hi < w:

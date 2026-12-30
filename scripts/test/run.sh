@@ -24,6 +24,7 @@ clang -fsyntax-only -pthread -Werror=logical-op-parentheses -Werror=misleading-i
 go test ./...
 python3 tests/test_run_bounded.py
 python3 tests/native_numeric_map_keys.py "$@"
+python3 tests/native_api_contracts.py "$@"
 python3 tests/native_yaml.py "$@"
 python3 tests/native_abi_audit.py "$@"
 python3 tests/native_web_authority.py --strict "$@"

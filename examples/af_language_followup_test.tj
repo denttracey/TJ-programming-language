@@ -25,22 +25,22 @@ fn main():
     let f = lambda[int,int](x: x+1)
     println(f(41),invoke(f,41))
     match text(true):
-        Result[string,string].Ok(v):
+        Ok(v):
             println(v)
         Err(e):
             throw e
     match text(false):
-        Result[string,string].Ok(v):
+        Ok(v):
             throw v
         Err(e):
             println(e)
     match optionalText(true):
-        Option[string].Some(v):
+        Some(v):
             println(v)
         None:
             throw "missing"
     match optionalText(false):
-        Option[string].Some(v):
+        Some(v):
             throw v
         None:
             println("none")

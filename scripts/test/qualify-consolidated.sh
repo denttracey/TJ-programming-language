@@ -51,7 +51,7 @@ for gc in full generational; do
     run "r25-graph-$gc" env ASAN_OPTIONS=detect_leaks=0 TJ_GC_MODE="$gc" TJ_GC_STRESS_EVERY=1 TJ_COMPILER_WORKERS=4 "$OUT/r25-graph"
 done
 # Keep the expected count explicit; a corpus change must be reviewed.
-STRICT_CORPUS_COUNT=310
+STRICT_CORPUS_COUNT=311
 if [ "$MODE" = nightly ]; then
     run strict-corpus-preflight python3 tests/native_strict_coverage.py --corpus-only --expected-count "$STRICT_CORPUS_COUNT"
 fi

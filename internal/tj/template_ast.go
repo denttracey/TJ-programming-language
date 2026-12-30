@@ -371,6 +371,12 @@ func cloneTemplateStmt(s Stmt, b map[string]string) Stmt {
 		x.Body = cloneTemplateStmts(x.Body, b)
 		x.Handler = cloneTemplateStmts(x.Handler, b)
 		return x
+	case StructDecl, ClassDecl:
+		if b == nil {
+			// Trait composition leaves nested declarations opaque, as the
+			// statement checker does. Only executable bodies need cloning.
+			return s
+		}
 	}
 	panic("unsupported template AST statement")
 }

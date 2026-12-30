@@ -10,7 +10,7 @@ fn main():
         println("INFO_HASH_HEX and PEER_ID_HEX must each be 40 hex characters.")
         exit(2)
     let host = arg(0)
-    let port = toInt(arg(1))
+    let port = parseInt(arg(1))
     let infoHash = toLower(arg(2))
     let peerId = toLower(arg(3))
     if port < 1 || port > 65535:

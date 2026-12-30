@@ -4,9 +4,9 @@ fn main():
     let infoHash = "37a6be7cc60aae45e6fc7e669b32663a296e4efd"
     if !bencodeIsValid(dhtPingQuery(nodeId, "5449")):
         exit(5)
-    if !dhtPing("127.0.0.1", toInt(arg(0)), nodeId, "5449", 1500):
+    if !dhtPing("127.0.0.1", parseInt(arg(0)), nodeId, "5449", 1500):
         exit(6)
-    let peers = dhtGetPeers("127.0.0.1", toInt(arg(0)), nodeId, infoHash, "544a", 1500)
+    let peers = dhtGetPeers("127.0.0.1", parseInt(arg(0)), nodeId, infoHash, "544a", 1500)
     if peers.ok != true:
         println(peers.error)
         exit(1)
@@ -14,6 +14,6 @@ fn main():
         exit(2)
     if !bencodeIsValid(dhtAnnouncePeerQuery(nodeId, infoHash, "746f6b6e", 6881, "544b")):
         exit(3)
-    if !dhtAnnouncePeer("127.0.0.1", toInt(arg(0)), nodeId, infoHash, "746f6b6e", 6881, "544b", 1500):
+    if !dhtAnnouncePeer("127.0.0.1", parseInt(arg(0)), nodeId, infoHash, "746f6b6e", 6881, "544b", 1500):
         exit(4)
     println("DHT get_peers and announce_peer: PASS")

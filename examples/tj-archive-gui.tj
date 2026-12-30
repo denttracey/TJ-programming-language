@@ -2,6 +2,7 @@
 import "lib/archive"
 import "lib/archive_io"
 import "lib/archive_manager"
+import "lib/concurrency"
 import "lib/gui"
 import "lib/zipfile"
 
@@ -9,8 +10,12 @@ struct BrowseResult:
     path: string
     members: []archive::Member
 
+struct ArchiveReply:
+    message: string
+    browse: Option[BrowseResult]
+
 struct ArchiveJob:
-    mailbox: gui::Mailbox
+    mailbox: concurrency::Mailbox[ArchiveReply]
     paths: []string
     selection: []string
     folder: string
@@ -19,7 +24,6 @@ struct ArchiveJob:
     action: string
     options: archivemanager::Options
     progress: archivemanager::Progress
-    result: BrowseResult
 
 struct ArchiveUI:
     paths: []string
@@ -49,10 +53,9 @@ struct ArchiveUI:
     cancel: gui::Widget
     status: gui::Widget
     bar: gui::Progress
-    mailbox: gui::Mailbox
+    mailbox: concurrency::Mailbox[ArchiveReply]
     progress: archivemanager::Progress
-    result: BrowseResult
-    task: int
+    task: Option[Task]
     started: int
     updated: int
 
@@ -61,28 +64,48 @@ fn emptyBrowser() -> BrowseResult:
 
 fn displayText(text: string) -> string:
     if len(text.encode()) > 3900:
-        return substr(text, 0, 970) + "..."
+        return text.slice(0, 970) + "..."
     return text
 
 fn archiveWorker(job: ArchiveJob) -> int:
     var message = ""
+    var browse = Option[BrowseResult].None
     try:
         if job.action == "extract":
             message = "Extracted to\n" + archivemanager::extract(job.paths[0], job.folder, job.selection, job.progress)
         elif job.action == "browse":
             let opened = archivemanager::open(job.paths[0], job.folder, job.progress)
-            try:
-                job.result.members = archive::withParents(opened.members)
-            finally:
-                archivemanager::close(opened)
-            job.result.path = job.paths[0]
+            var members = []archive::Member{}
+            with archivemanager::close(opened):
+                members = archive::withParents(opened.members)
+            browse = Option[BrowseResult].Some(BrowseResult{path: job.paths[0], members: members})
             message = "Select a row and choose Toggle selection. Use Filter to find a filename or path."
         else:
             message = "Created\n" + archivemanager::create(job.paths, job.folder, job.name, job.format, job.options, job.progress)
     catch error:
         message = toString(error)
-    gui::tryPost(job.mailbox, displayText(message))
+    concurrency::send[ArchiveReply](job.mailbox, ArchiveReply{message: displayText(message), browse: browse})
     return 0
+
+fn archiveTaskRunning(ui: ArchiveUI) -> bool:
+    match ui.task:
+        Some(task):
+            return true
+        None:
+            return false
+
+fn joinArchiveTask(ui: ArchiveUI):
+    match ui.task:
+        Some(task):
+            ui.task = Option[Task].None
+            join(task)
+        None:
+            return
+
+fn stopArchiveTask(ui: ArchiveUI):
+    if archiveTaskRunning(ui):
+        atomicStore(ui.progress.cancel, 1)
+        joinArchiveTask(ui)
 
 # Keep each page within the native list's row and text limits.
 fn browserPageSize() -> int:
@@ -106,9 +129,21 @@ fn lastRow(members: []archive::Member, page: int) -> int:
 
 fn controls(ui: ArchiveUI, busy: bool):
     let browsing = ui.browser.path != ""
-    for widget in []gui::Widget{ui.formats.widget, ui.name, ui.levels.widget, ui.hidden.widget, ui.metadata.widget, ui.versionControl.widget, ui.reproducible.widget}:
+    for widget in []gui::Widget{
+        ui.formats.widget,
+        ui.name,
+        ui.levels.widget,
+        ui.hidden.widget,
+        ui.metadata.widget,
+        ui.versionControl.widget,
+        ui.reproducible.widget,
+    }:
         gui::enable(widget, !busy && !browsing)
-    for widget in []gui::Widget{ui.filterLabel, ui.filterText, ui.filterButton}:
+    for widget in []gui::Widget{
+        ui.filterLabel,
+        ui.filterText,
+        ui.filterButton,
+    }:
         gui::show(widget, browsing)
     gui::enable(ui.filterText, !busy && browsing)
     gui::enable(ui.filterButton, !busy && browsing)
@@ -139,7 +174,7 @@ fn controls(ui: ArchiveUI, busy: bool):
 fn rowText(value: string) -> string:
     var text = value
     if len(text.encode()) > 86:
-        text = substr(text, 0, 20) + "..."
+        text = text.slice(0, 20) + "..."
     var row = ""
     for ch in text:
         if ch == "\n" || ch == "\r":
@@ -221,11 +256,16 @@ fn start(ui: ArchiveUI, formats: []string, action: string):
         if folder == "":
             return
 
-    let options = archivemanager::Options{level: gui::selection(ui.levels), hidden: gui::checked(ui.hidden), metadata: gui::checked(ui.metadata), versionControl: gui::checked(ui.versionControl), reproducible: gui::checked(ui.reproducible)}
+    let options = archivemanager::Options{
+        level: gui::selection(ui.levels),
+        hidden: gui::checked(ui.hidden),
+        metadata: gui::checked(ui.metadata),
+        versionControl: gui::checked(ui.versionControl),
+        reproducible: gui::checked(ui.reproducible),
+    }
     atomicStore(ui.progress.cancel, 0)
     atomicStore(ui.progress.done, 0)
     atomicStore(ui.progress.total, -1)
-    ui.result = emptyBrowser()
     ui.started = monotonicMillis()
     ui.updated = ui.started
     gui::setProgress(ui.bar, 0)
@@ -235,7 +275,17 @@ fn start(ui: ArchiveUI, formats: []string, action: string):
         if fileFormat != ".tar" && fileFormat != ".zip":
             message = "Decompressing TAR to read its file list..."
     gui::set(ui.status, message)
-    ui.task = spawn(archiveWorker, ArchiveJob{mailbox: ui.mailbox, paths: paths, selection: selected, folder: folder, name: gui::get(ui.name), format: formats[gui::selection(ui.formats)], action: action, options: options, progress: ui.progress, result: ui.result})
+    ui.task = Option[Task].Some(spawn(archiveWorker, ArchiveJob{
+        mailbox: ui.mailbox,
+        paths: paths,
+        selection: selected,
+        folder: folder,
+        name: gui::get(ui.name),
+        format: formats[gui::selection(ui.formats)],
+        action: action,
+        options: options,
+        progress: ui.progress,
+    }))
     controls(ui, true)
 
 fn updateProgress(ui: ArchiveUI):
@@ -311,6 +361,18 @@ fn click(ui: ArchiveUI, formats: []string, widget: int):
         ui.paths = []string{}
         refresh(ui)
 
+fn presentBrowseResult(ui: ArchiveUI, result: Option[BrowseResult]):
+    match result:
+        Some(browse):
+            ui.browser = browse
+            ui.page = 0
+            ui.matches = browse.members
+            gui::set(ui.filterText, "")
+            ui.selected = {}
+            refresh(ui)
+        None:
+            return
+
 fn archiveWindow():
     let formats = []string{".zip", ".tar", ".tar.gz", ".tar.bz2", ".tar.xz"}
     let window = gui::openWindow("TJ Archive Manager", 720, 720)
@@ -349,12 +411,48 @@ fn archiveWindow():
     layout.y += 42
     let bar = gui::progress(layout, 0)
     let status = gui::logView(layout, "Add files or a folder, or open an archive.", 54)
-    for widget in []gui::Widget{files.widget, status}:
+    for widget in []gui::Widget{
+        files.widget,
+        status,
+    }:
         gui::anchorWidth(widget, 16)
     gui::select(types, 0)
 
     let counters = archivemanager::Progress{cancel: atomicInt(0), done: atomicInt(0), total: atomicInt(-1)}
-    let ui = ArchiveUI{paths: []string{}, browser: emptyBrowser(), page: 0, matches: []archive::Member{}, selected: {}, files: files, listTitle: listTitle, filterLabel: filterLabel, filterText: filterText, filterButton: filterButton, formats: types, levels: levels, name: name, hidden: hidden, metadata: metadata, versionControl: versionControl, reproducible: reproducible, add: add, addFolder: folder, remove: remove, clear: clear, create: create, extract: extract, browse: browse, cancel: cancel, status: status, bar: bar, mailbox: gui::mailbox(1), progress: counters, result: emptyBrowser(), task: -1, started: 0, updated: 0}
+    let ui = ArchiveUI{
+        paths: []string{},
+        browser: emptyBrowser(),
+        page: 0,
+        matches: []archive::Member{},
+        selected: {},
+        files: files,
+        listTitle: listTitle,
+        filterLabel: filterLabel,
+        filterText: filterText,
+        filterButton: filterButton,
+        formats: types,
+        levels: levels,
+        name: name,
+        hidden: hidden,
+        metadata: metadata,
+        versionControl: versionControl,
+        reproducible: reproducible,
+        add: add,
+        addFolder: folder,
+        remove: remove,
+        clear: clear,
+        create: create,
+        extract: extract,
+        browse: browse,
+        cancel: cancel,
+        status: status,
+        bar: bar,
+        mailbox: concurrency::mailbox[ArchiveReply](1),
+        progress: counters,
+        task: Option[Task].None,
+        started: 0,
+        updated: 0,
+    }
     try:
         gui::droppedFiles(window)
         controls(ui, false)
@@ -362,14 +460,14 @@ fn archiveWindow():
         while running:
             let event = gui::poll()
             match event.kind:
-                gui::EventKind.Idle:
+                Idle:
                     taskYield()
                 Closed:
                     running = false
                 Failed:
                     throw "GUI event failure"
                 Click:
-                    if ui.task < 0:
+                    if !archiveTaskRunning(ui):
                         try:
                             click(ui, formats, event.widget)
                         catch error:
@@ -377,48 +475,39 @@ fn archiveWindow():
                     elif event.widget == ui.cancel.id:
                         atomicStore(counters.cancel, 1)
                         gui::set(status, "Cancelling...")
-            if running && ui.task < 0 && ui.browser.path == "":
+            if running && !archiveTaskRunning(ui) && ui.browser.path == "":
                 try:
                     let dropped = gui::droppedFiles(window)
                     if len(dropped) > 0:
                         queuePaths(ui, dropped)
                 catch error:
                     gui::set(status, displayText(toString(error)))
-            if running && ui.task >= 0:
-                match gui::tryReceive(ui.mailbox):
-                    Option[string].Some(message):
-                        join(ui.task)
-                        ui.task = -1
+            if running && archiveTaskRunning(ui):
+                match concurrency::tryReceive[ArchiveReply](ui.mailbox):
+                    Some(reply):
+                        joinArchiveTask(ui)
                         gui::setProgress(bar, 0)
-                        if ui.result.path != "":
-                            ui.browser = ui.result
-                            ui.page = 0
-                            ui.matches = ui.browser.members
-                            gui::set(ui.filterText, "")
-                            ui.selected = {}
-                            refresh(ui)
+                        presentBrowseResult(ui, reply.browse)
                         controls(ui, false)
-                        gui::set(status, message)
+                        gui::set(status, reply.message)
                     None:
                         updateProgress(ui)
                         taskYield()
     finally:
-        gui::close()
-        if ui.task >= 0:
-            atomicStore(counters.cancel, 1)
-            join(ui.task)
-        gui::destroyMailbox(ui.mailbox)
-        atomicDestroy(counters.cancel)
-        atomicDestroy(counters.done)
-        atomicDestroy(counters.total)
+        with atomicDestroy(counters.total), atomicDestroy(counters.done), atomicDestroy(counters.cancel):
+            with concurrency::destroyMailbox[ArchiveReply](ui.mailbox), stopArchiveTask(ui):
+                gui::close()
 
-fn arguments(start: int) -> []string:
-    let paths = []string{}
-    var i = start
-    while arg(i) != "":
-        push(paths, arg(i))
-        i += 1
-    return paths
+fn requiredArgument(arguments: []string, index: int) -> string:
+    if index >= len(arguments):
+        raiseError("InvalidArgument", "Missing archive command argument " + toString(index) + ".")
+    return arguments[index]
+
+fn remainingArguments(arguments: []string, start: int) -> []string:
+    let selected = []string{}
+    for i in start..len(arguments):
+        push(selected, arguments[i])
+    return selected
 
 # The qualification fixture seeks past the 32-bit boundary on a sparse file.
 fn zip64Fixture(path: string, source: string):
@@ -450,88 +539,103 @@ fn replacementFixture(path: string, ready: string, proceed: string, target: stri
         stamp = archiveInputStamp(original)
     finally:
         dbFileClose(original)
-    if !writeBytes(ready, "ready".encode()):
-        throw "Could not signal input inspection."
+    writeBytes(ready, "ready".encode())
     let deadline = monotonicMillis() + 10000
     while !fileExists(proceed):
         if monotonicMillis() >= deadline:
             throw "Input replacement fixture timed out."
         taskYield()
     let output = archiveio::startOutput(target)
-    try:
+    with dbFileClose(output), dbFileUnlink(output, target):
         let zip = zipfile::stream(archiveio::writer(output, -1, -1))
         zipfile::addFile(zip, path, "sample.txt", false, size, stamp, 0, -1, archive::normalized(false))
-    finally:
-        try:
-            dbFileUnlink(output, target)
-        finally:
-            dbFileClose(output)
 
-fn cancelFixture(folder: string, path: string, action: string):
-    let mailbox = gui::mailbox(1)
-    let counters = archivemanager::Progress{cancel: atomicInt(0), done: atomicInt(0), total: atomicInt(-1)}
-    let settings = archivemanager::defaults()
-    settings.level = 0
-    let job = ArchiveJob{mailbox: mailbox, paths: []string{path}, selection: []string{}, folder: folder, name: "cancelled", format: ".zip", action: action, options: settings, progress: counters, result: emptyBrowser()}
+fn verifyArchiveCancellation(job: ArchiveJob):
     let task = spawn(archiveWorker, job)
     let started = monotonicMillis()
-    while atomicLoad(counters.done) == 0 && monotonicMillis() - started < 10000:
+    while atomicLoad(job.progress.done) == 0 && monotonicMillis() - started < 10000:
         taskYield()
-    atomicStore(counters.cancel, 1)
+    atomicStore(job.progress.cancel, 1)
     join(task)
-    let result = gui::tryReceive(mailbox)
-    gui::destroyMailbox(mailbox)
-    atomicDestroy(counters.cancel)
-    atomicDestroy(counters.done)
-    atomicDestroy(counters.total)
-    match result:
-        Option[string].Some(message):
-            if message == "Archive operation cancelled.":
+    match concurrency::tryReceive[ArchiveReply](job.mailbox):
+        Some(reply):
+            if reply.message == "Archive operation cancelled.":
                 println("cancelled")
                 return
         None:
-            taskYield()
+            throw "Cancelled worker sent no result."
     throw "Cancellation did not interrupt the archive worker."
 
+fn cancelFixture(folder: string, path: string, action: string):
+    let mailbox = concurrency::mailbox[ArchiveReply](1)
+    with concurrency::destroyMailbox[ArchiveReply](mailbox):
+        let cancel = atomicInt(0)
+        with atomicDestroy(cancel):
+            let done = atomicInt(0)
+            with atomicDestroy(done):
+                let total = atomicInt(-1)
+                with atomicDestroy(total):
+                    let progress = archivemanager::Progress{cancel: cancel, done: done, total: total}
+                    let settings = archivemanager::defaults()
+                    settings.level = 0
+                    verifyArchiveCancellation(ArchiveJob{
+                        mailbox: mailbox,
+                        paths: []string{path},
+                        selection: []string{},
+                        folder: folder,
+                        name: "cancelled",
+                        format: ".zip",
+                        action: action,
+                        options: settings,
+                        progress: progress,
+                    })
+
 fn main():
-    let mode = arg(0)
+    let arguments = args()
+    if len(arguments) == 0:
+        archiveWindow()
+        return
+    let mode = arguments[0]
     if mode == "--test-create":
-        println(archivemanager::create(arguments(4), arg(1), arg(2), arg(3), archivemanager::defaults(), archivemanager::quiet()))
+        println(archivemanager::create(remainingArguments(arguments, 4), requiredArgument(arguments, 1), requiredArgument(arguments, 2), requiredArgument(arguments, 3), archivemanager::defaults(), archivemanager::quiet()))
     elif mode == "--test-create-options":
-        let options = archivemanager::Options{hidden: arg(4) == "1", metadata: arg(5) == "1", versionControl: arg(6) == "1", level: toInt(arg(7)), reproducible: arg(8) == "1"}
-        println(archivemanager::create(arguments(9), arg(1), arg(2), arg(3), options, archivemanager::quiet()))
+        let options = archivemanager::Options{
+            hidden: requiredArgument(arguments, 4) == "1",
+            metadata: requiredArgument(arguments, 5) == "1",
+            versionControl: requiredArgument(arguments, 6) == "1",
+            level: parseInt(requiredArgument(arguments, 7)),
+            reproducible: requiredArgument(arguments, 8) == "1",
+        }
+        println(archivemanager::create(remainingArguments(arguments, 9), requiredArgument(arguments, 1), requiredArgument(arguments, 2), requiredArgument(arguments, 3), options, archivemanager::quiet()))
     elif mode == "--test-extract":
-        println(archivemanager::extract(arg(1), arg(2), arguments(3), archivemanager::quiet()))
+        println(archivemanager::extract(requiredArgument(arguments, 1), requiredArgument(arguments, 2), remainingArguments(arguments, 3), archivemanager::quiet()))
     elif mode == "--test-browse":
-        let opened = archivemanager::open(arg(1), arg(2), archivemanager::quiet())
-        try:
+        let opened = archivemanager::open(requiredArgument(arguments, 1), requiredArgument(arguments, 2), archivemanager::quiet())
+        with archivemanager::close(opened):
             for item in archive::withParents(opened.members):
                 println(item.name)
-        finally:
-            archivemanager::close(opened)
     elif mode == "--test-browser-page":
-        let page = toInt(arg(3))
+        let page = parseInt(requiredArgument(arguments, 3))
+        var filter = ""
+        if len(arguments) > 4:
+            filter = arguments[4]
         if page < 0:
             throw "Invalid archive page."
-        let opened = archivemanager::open(arg(1), arg(2), archivemanager::quiet())
-        try:
-            let matches = matchingMembers(archive::withParents(opened.members), arg(4))
+        let opened = archivemanager::open(requiredArgument(arguments, 1), requiredArgument(arguments, 2), archivemanager::quiet())
+        with archivemanager::close(opened):
+            let matches = matchingMembers(archive::withParents(opened.members), filter)
             var index = page * browserPageSize()
             let end = lastRow(matches, page)
             while index < end:
                 println(matches[index].name)
                 index += 1
-        finally:
-            archivemanager::close(opened)
     elif mode == "--test-zip64":
-        zip64Fixture(arg(1), arg(2))
+        zip64Fixture(requiredArgument(arguments, 1), requiredArgument(arguments, 2))
     elif mode == "--test-replace":
-        replacementFixture(arg(1), arg(2), arg(3), arg(4))
+        replacementFixture(requiredArgument(arguments, 1), requiredArgument(arguments, 2), requiredArgument(arguments, 3), requiredArgument(arguments, 4))
     elif mode == "--test-cancel":
-        cancelFixture(arg(1), arg(2), "create")
+        cancelFixture(requiredArgument(arguments, 1), requiredArgument(arguments, 2), "create")
     elif mode == "--test-cancel-browse":
-        cancelFixture(arg(1), arg(2), "browse")
-    elif mode == "":
-        archiveWindow()
+        cancelFixture(requiredArgument(arguments, 1), requiredArgument(arguments, 2), "browse")
     else:
         throw "Launch TJ Archive Manager without arguments."

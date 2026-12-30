@@ -85,17 +85,30 @@ int main(void) {
     error();
     memset(roots, 0, sizeof roots);
     tj_heap_publish();
+    /* Snapshot the initialized permanent scalar roots before collection.
+     * Boolean and octet boxes are lazy, even with the compiler cache disabled. */
+    V *cached[2 + 256];
+    for (int i = 0; i < 2 + 256; i++)
+        cached[i] = i < 2 ? atomic_load(&tj_bool_boxes[i])
+                          : atomic_load(&tj_byte_boxes[i - 2]);
     tj_gc_minor_streak = tj_gc_major_interval;
     tj_collect_heap();
-    /* The two immutable boolean slots are permanent GC roots, even when
-     * the compiler-specific value cache is disabled. Every other object and
-     * all scratch slabs must be reclaimed. */
+    /* Every initialized slot must retain its unique, immutable box. Every
+     * other object and all scratch slabs must be reclaimed. */
     size_t cached_count = 0, cached_bytes = 0;
-    for (int value = 0; value < 2; value++) {
-        V *box = atomic_load(&tj_bool_boxes[value]);
-        if (!box)
+    for (int i = 0; i < 2 + 256; i++) {
+        V *box = i < 2 ? atomic_load(&tj_bool_boxes[i])
+                       : atomic_load(&tj_byte_boxes[i - 2]);
+        require(box == cached[i], "permanent scalar cache slot changed");
+        if (!cached[i])
             continue;
-        require(box->tag == B && box->x.b == value, "damaged cached boolean");
+        require(box != NULL, "missing permanent scalar root");
+        if (i < 2)
+            require(box->tag == B && box->x.b == i, "damaged cached boolean");
+        else
+            require(box->tag == I && box->x.i == i - 2, "damaged cached byte");
+        for (int j = 0; j < i; j++)
+            require(box != cached[j], "duplicate permanent scalar root");
         cached_count++;
         cached_bytes += ((TJHeap *)box - 1)->h.size;
     }

@@ -1060,7 +1060,7 @@ fn sirStackArrayCount(typ: string) -> int:
     let count = substr(rest, 0, dot)
     if !sirValidInt(count):
         return 0
-    let n = toInt(count)
+    let n = parseInt(count)
     let elem = substr(rest, dot + 1, len(rest) - dot - 1)
     if n < 1 || n > 32 || !sirScalarType(elem):
         return 0
@@ -1178,10 +1178,10 @@ fn sirValidValueType(registry: SIRRegistry, typ: string) -> bool:
     return sirValueType(typ)
 
 fn sirValueType(typ: string) -> bool:
-    return sirScalarType(typ) || typ == "string" || typ == "any" || typ == "bytes" || typ == "bytearray" || typ == "unit" || sirArrayElem(typ) != "" || sirMapElem(typ) != "" || sirObjectName(typ) != ""
+    return sirScalarType(typ) || typ == "string" || typ == "any" || typ == "bytes" || typ == "bytearray" || typ == "unit" || typ == "task" || typ == "error" || sirArrayElem(typ) != "" || sirMapElem(typ) != "" || sirObjectName(typ) != ""
 
 fn sirManagedType(typ: string) -> bool:
-    if typ == "string" || typ == "any" || typ == "bytes" || typ == "bytearray" || typ == "unit" || typ == "box.null" || typ == "box.i64" || typ == "box.i1" || typ == "box.double":
+    if typ == "string" || typ == "any" || typ == "bytes" || typ == "bytearray" || typ == "unit" || typ == "task" || typ == "error" || typ == "box.null" || typ == "box.i64" || typ == "box.i1" || typ == "box.double":
         return true
     if sirScalarType(typ) || typ == "" || typ == "void":
         return false
@@ -1203,7 +1203,7 @@ fn sirRuntimeSpec(name:string)->[]string:
             return ["tj_ord", "int", "string"]
     if size==4:
         if name=="join":
-            return ["tj_task_join", "int", "int"]
+            return ["tj_task_join", "int", "Task"]
         if name=="args":
             return ["tj_args", "[]string"]
         if name=="exit":
@@ -1214,7 +1214,7 @@ fn sirRuntimeSpec(name:string)->[]string:
         if name=="input":
             return ["tj_input", "string", "string"]
         if name=="toInt":
-            return ["tj_to_int", "int", "string"]
+            return ["tj_parse_int_checked", "int", "string"]
         if name=="split":
             return ["tj_split", "[]string", "string", "string"]
         if name=="bytes":
@@ -1307,13 +1307,15 @@ fn sirRuntimeSpec(name:string)->[]string:
             return ["tj_hex_to_text", "string", "string"]
         if name=="bytes.hex":
             return ["tj_bytes_hex", "string", "bytes"]
+        if name=="errorCode":
+            return ["tj_error_code", "string", "Error"]
         if name=="dbWalLock":
             return ["tj_db_wal_lock", "bool", "int", "int"]
         if name=="bytearray":
             return ["tj_bytearray", "bytearray", "int?"]
     if size==10:
         if name=="taskCancel":
-            return ["tj_sync_task_cancel", "bool", "int"]
+            return ["tj_sync_task_cancel", "bool", "Task"]
         if name=="atomicLoad":
             return ["tj_sync_atomic_load", "int", "int"]
         if name=="tcpConnect":
@@ -1329,13 +1331,15 @@ fn sirRuntimeSpec(name:string)->[]string:
         if name=="bytesSlice":
             return ["tj_bytes_slice", "bytes", "bytes", "int", "int"]
         if name=="writeBytes":
-            return ["tj_write_bytes", "bool", "string", "bytes"]
+            return ["tj_write_bytes", "void", "string", "bytes"]
         if name=="netJobPoll":
             return ["tj_net_job_poll", "string", "int"]
         if name=="runProcess":
             return ["tj_run_process", "int", "string", "[]string"]
         if name=="bytes.find":
             return ["tj_bytes_find", "int", "bytes", "bytes"]
+        if name=="raiseError":
+            return ["tj_raise_library_error", "void", "string", "string"]
         if name=="dbFileOpen":
             return ["tj_db_file_open", "int", "string", "bool", "bool", "bool"]
         if name=="dbFileRead":
@@ -1420,6 +1424,8 @@ fn sirRuntimeSpec(name:string)->[]string:
             return ["tj_bytes_decode", "string", "bytes"]
         if name=="bytes.concat":
             return ["tj_bytes_concat", "bytes", "bytes", "bytes"]
+        if name=="string.slice":
+            return ["tj_substr", "string", "string", "int", "int"]
         if name=="string.strip":
             return ["tj_str_strip", "string", "string"]
         if name=="string.lower":
@@ -1428,6 +1434,8 @@ fn sirRuntimeSpec(name:string)->[]string:
             return ["tj_str_upper", "string", "string"]
         if name=="string.count":
             return ["tj_str_count", "int", "string", "string"]
+        if name=="errorMessage":
+            return ["tj_error_message", "string", "Error"]
         if name=="tcpLocalPort":
             return ["tj_tcp_local_port", "int", "int"]
         if name=="secureRandom":
@@ -1837,7 +1845,7 @@ fn sirBuildRuntimeCatalog()->map[string][]string:
     catalog["compilerArrayTruncate"]=["tj_compiler_array_truncate", "bool", "any", "int"]
     catalog["compilerArenaPhase"]=["tj_compiler_arena_phase", "bool", "int"]
     catalog["compilerFunctionProfile"]=["tj_compiler_function_profile", "bool", "string", "string", "bool"]
-    catalog["taskCancel"]=["tj_sync_task_cancel", "bool", "int"]
+    catalog["taskCancel"]=["tj_sync_task_cancel", "bool", "Task"]
     catalog["taskCancelled"]=["tj_sync_task_cancelled", "bool"]
     catalog["mutexCreate"]=["tj_sync_mutex_create", "int"]
     catalog["mutexLock"]=["tj_sync_mutex_lock", "bool", "int"]
@@ -1861,7 +1869,7 @@ fn sirBuildRuntimeCatalog()->map[string][]string:
     catalog["tcpConnectStart"]=["tj_tcp_connect_start", "int", "string", "int"]
     catalog["tcpConnectStatus"]=["tj_tcp_connect_status", "int", "int"]
     catalog["udpExchangeHex"]=["tj_udp_exchange_hex", "string", "string", "int", "string", "int"]
-    catalog["join"]=["tj_task_join", "int", "int"]
+    catalog["join"]=["tj_task_join", "int", "Task"]
     catalog["taskYield"]=["tj_task_yield", "bool"]
     catalog["fileExists"]=["tj_file_exists", "bool", "string"]
     catalog["getEnv"]=["tj_get_env", "string", "string"]
@@ -1881,7 +1889,7 @@ fn sirBuildRuntimeCatalog()->map[string][]string:
     catalog["arg"]=["tj_arg", "string", "int"]
     catalog["joinStrings"]=["tj_join_strings", "string", "[]string", "string"]
     catalog["exit"]=["tj_exit", "void", "int"]
-    catalog["toInt"]=["tj_to_int", "int", "string"]
+    catalog["toInt"]=["tj_parse_int_checked", "int", "string"]
     catalog["httpSeedPiece"]=["tj_http_seed_piece", "bool", "string", "string", "int", "int", "int", "string"]
     catalog["httpSeedBatchStart"]=["tj_http_seed_batch_start", "int", "string", "string", "int", "int", "int", "string"]
     catalog["httpSeedBatchPoll"]=["tj_http_seed_batch_poll", "int", "int"]
@@ -1908,7 +1916,7 @@ fn sirBuildRuntimeCatalog()->map[string][]string:
     catalog["htmlEscapeAppend"]=["tj_html_escape_append", "bool", "bytearray", "string", "int"]
     catalog["bytesSlice"]=["tj_bytes_slice", "bytes", "bytes", "int", "int"]
     catalog["readBytes"]=["tj_read_bytes", "bytes", "string"]
-    catalog["writeBytes"]=["tj_write_bytes", "bool", "string", "bytes"]
+    catalog["writeBytes"]=["tj_write_bytes", "void", "string", "bytes"]
     catalog["hexByteAt"]=["tj_hex_byte", "int", "string", "int"]
     catalog["hexToText"]=["tj_hex_to_text", "string", "string"]
     catalog["readFileHex"]=["tj_read_file_hex", "string", "string"]
@@ -1966,6 +1974,7 @@ fn sirBuildRuntimeCatalog()->map[string][]string:
     catalog["bytes.endswith"]=["tj_bytes_endswith", "bool", "bytes", "bytes"]
     catalog["bytes.count"]=["tj_bytes_count", "int", "bytes", "bytes"]
     catalog["bytes.concat"]=["tj_bytes_concat", "bytes", "bytes", "bytes"]
+    catalog["string.slice"]=["tj_substr", "string", "string", "int", "int"]
     catalog["string.strip"]=["tj_str_strip", "string", "string"]
     catalog["string.lstrip"]=["tj_str_lstrip", "string", "string"]
     catalog["string.rstrip"]=["tj_str_rstrip", "string", "string"]
@@ -1981,6 +1990,9 @@ fn sirBuildRuntimeCatalog()->map[string][]string:
     catalog["string.isalpha"]=["tj_str_isalpha", "bool", "string"]
     catalog["string.isalnum"]=["tj_str_isalnum", "bool", "string"]
     catalog["string.isspace"]=["tj_str_isspace", "bool", "string"]
+    catalog["raiseError"]=["tj_raise_library_error", "void", "string", "string"]
+    catalog["errorCode"]=["tj_error_code", "string", "Error"]
+    catalog["errorMessage"]=["tj_error_message", "string", "Error"]
     catalog["parseInt"]=["tj_parse_int_checked", "int", "string"]
     catalog["mathNativeUnary"]=["tj_math_unary", "float64", "int", "float64"]
     catalog["mathNativeBinary"]=["tj_math_binary", "float64", "int", "float64", "float64"]
@@ -2120,6 +2132,10 @@ fn sirRuntimeType(typ:string)->string:
         return "i1"
     if typ=="void":
         return "unit"
+    if typ=="Task":
+        return "task"
+    if typ=="Error":
+        return "error"
     if typ=="string" || typ=="any" || typ=="bytes" || typ=="bytearray":
         return typ
     if typ.startswith("[]"):
@@ -2302,7 +2318,7 @@ fn sirVerifyRawPackedSpec(name:string,typ:string,args:[]string,spec:[]string)->b
         if spec[i+2]=="any":
             if !sirManagedType(args[i]):
                 return false
-        else if args[i]!="i64":
+        elif args[i]!="i64":
             return false
         i+=1
     return true
@@ -2467,7 +2483,7 @@ fn sirValidInt(literal: string) -> bool:
         if digits == 19 && relation == 0:
             if c < compilerStringByteAt(limit,i):
                 relation = -1
-            else if c > compilerStringByteAt(limit,i):
+            elif c > compilerStringByteAt(limit,i):
                 relation = 1
         i += 1
     return relation <= 0
@@ -2681,9 +2697,9 @@ fn sirControlFlowBuild(f: SIRFunction) -> SIRCFG:
         var count=0
         if end.kind=="cond":
             count=2
-        else if end.kind=="br":
+        elif end.kind=="br":
             count=1
-        else if end.kind!="ret" && end.kind!="raise":
+        elif end.kind!="ret" && end.kind!="raise":
             return sirBadCFG("missing terminator")
         if len(end.targets)!=count:
             return sirBadCFG("invalid branch arity")
@@ -2747,9 +2763,9 @@ fn sirControlFlowReference(f: SIRFunction) -> SIRCFG:
         var count=0
         if end.kind=="cond":
             count=2
-        else if end.kind=="br":
+        elif end.kind=="br":
             count=1
-        else if end.kind!="ret" && end.kind!="raise":
+        elif end.kind!="ret" && end.kind!="raise":
             return sirBadCFG("missing terminator")
         if len(end.targets)!=count:
             return sirBadCFG("invalid branch arity")
@@ -3380,15 +3396,15 @@ fn sirVerifyInternal(f: SIRFunction, countUses: bool) -> SIRVerification:
                 if resultCode == 1:
                     if !sirValidInt(sirInstLiteral(f.typeArena,ins)):
                         return sirBad("invalid integer constant")
-                else if resultCode == 3:
+                elif resultCode == 3:
                     if !sirValidFloat(sirInstLiteral(f.typeArena,ins)):
                         return sirBad("invalid float constant")
-                else if resultCode != 2 || (sirInstLiteral(f.typeArena,ins) != "0" && sirInstLiteral(f.typeArena,ins) != "1"):
+                elif resultCode != 2 || (sirInstLiteral(f.typeArena,ins) != "0" && sirInstLiteral(f.typeArena,ins) != "1"):
                     return sirBad("invalid boolean constant")
-            else if op == sirOpAlloca():
+            elif op == sirOpAlloca():
                 if bi != 0 || sirSlotType(resultType) == "" || n != 0 || sirInstLiteral(f.typeArena,ins) != "":
                     return sirBad("invalid scalar stack allocation")
-            else if op == sirOpRootClear():
+            elif op == sirOpRootClear():
                 if n != 1 || !sirManagedType(args[0]) || resultCode != 4 || sirInstLiteral(f.typeArena,ins) != "":
                     return sirBad("invalid or live root clear")
                 if !(nativeIndexed && compilerPackedGet(nativeClear,compilerPackedRowField(records,ins,0))==1):
@@ -3396,16 +3412,16 @@ fn sirVerifyInternal(f: SIRFunction, countUses: bool) -> SIRVerification:
                         push(rootScratch,sirNewRootScratch())
                     if !sirRootCanClearScratch(f,compilerPackedOperand(records,operandWords,ins,0,3),bi,i,rootScratch[0]):
                         return sirBad("invalid or live root clear")
-            else if op == sirOpRootSlot():
+            elif op == sirOpRootSlot():
                 if bi != 0 || !sirValidValueType(f.signatures, sirRootSlotElem(resultType)) || n != 0 || sirInstLiteral(f.typeArena,ins) != "":
                     return sirBad("invalid traced stack slot")
-            else if op == sirOpRootStore():
+            elif op == sirOpRootStore():
                 if n != 2 || sirRootSlotElem(args[0]) == "" || sirRootSlotElem(args[0]) != args[1] || resultCode != 4 || sirInstLiteral(f.typeArena,ins) != "":
                     return sirBad("invalid traced stack store")
-            else if op == sirOpRootLoad():
+            elif op == sirOpRootLoad():
                 if n != 1 || sirRootSlotElem(args[0]) == "" || sirRootSlotElem(args[0]) != resultType || sirInstLiteral(f.typeArena,ins) != "" || !sirInitialized(state, compilerPackedOperand(records,operandWords,ins,0,3), bi, i):
                     return sirBad("invalid or uninitialized traced stack load")
-            else if op == sirOpStackArrayNew():
+            elif op == sirOpStackArrayNew():
                 let elem = sirStackArrayElem(resultType)
                 if bi != 0 || elem == "" || n != sirStackArrayCount(resultType) || sirInstLiteral(f.typeArena,ins) != "":
                     return sirBad("invalid private stack array allocation")
@@ -3414,34 +3430,34 @@ fn sirVerifyInternal(f: SIRFunction, countUses: bool) -> SIRVerification:
                     if args[j] != elem:
                         return sirBad("invalid private stack array element")
                     j += 1
-            else if op == sirOpStackArrayRead():
+            elif op == sirOpStackArrayRead():
                 if n != 2 || args[1] != "i64" || sirInstLiteral(f.typeArena,ins) != "" || sirStackArrayElem(args[0]) == "" || resultType != sirStackArrayElem(args[0]):
                     return sirBad("invalid private stack array read")
-            else if op == sirOpStackArrayWrite():
+            elif op == sirOpStackArrayWrite():
                 if n != 3 || args[1] != "i64" || resultCode != 4 || sirInstLiteral(f.typeArena,ins) != "" || sirStackArrayElem(args[0]) == "" || args[2] != sirStackArrayElem(args[0]):
                     return sirBad("invalid private stack array write")
-            else if op == sirOpLoad():
+            elif op == sirOpLoad():
                 if n != 1 || !sirScalarType(resultType) || sirSlotType(args[0]) != resultType || sirInstLiteral(f.typeArena,ins) != "":
                     return sirBad("invalid scalar load")
                 if !sirInitialized(state, compilerPackedOperand(records,operandWords,ins,0,3), bi, i):
                     return sirBad("uninitialized scalar load")
-            else if op == sirOpStore():
+            elif op == sirOpStore():
                 if n != 2 || resultCode != 4 || sirInstLiteral(f.typeArena,ins) != "" || !sirScalarType(args[1]) || sirSlotType(args[0]) != args[1]:
                     return sirBad("invalid scalar store")
-            else if op == sirOpPoll():
+            elif op == sirOpPoll():
                 hasPoll=true
                 if n != 0 || resultCode != 4 || (sirInstLiteral(f.typeArena,ins) != "" && sirInstLiteral(f.typeArena,ins)!="loop"):
                     return sirBad("invalid safepoint")
-            else if op == sirOpRoot():
+            elif op == sirOpRoot():
                 if n != 1 || !sirManagedType(args[0]) || resultCode != 4 || sirInstLiteral(f.typeArena,ins) != "":
                     return sirBad("invalid managed root")
-            else if op == sirOpBox():
+            elif op == sirOpBox():
                 if n != 1 || !sirScalarType(args[0]) || sirBoxElem(resultType) != args[0] || sirInstLiteral(f.typeArena,ins) != "":
                     return sirBad("invalid scalar box")
-            else if op == sirOpStringNew():
+            elif op == sirOpStringNew():
                 if resultCode != 5 || n != 0 || compilerStringByteLen(sirInstLiteral(f.typeArena,ins)) > 65536:
                     return sirBad("invalid string literal")
-            else if op == sirOpArrayNew():
+            elif op == sirOpArrayNew():
                 let elem = sirArrayElem(resultType)
                 let raw=sirInstLiteral(f.typeArena,ins)=="raw"
                 if !sirValidValueType(f.signatures, resultType) || elem == "" || (sirInstLiteral(f.typeArena,ins) != "" && (!raw || !sirScalarType(elem))) || n > 256:
@@ -3454,10 +3470,10 @@ fn sirVerifyInternal(f: SIRFunction, countUses: bool) -> SIRVerification:
                     if args[j] != want:
                         return sirBad("invalid array element")
                     j += 1
-            else if op == sirOpNull():
+            elif op == sirOpNull():
                 if (resultCode != 9 && !(sirManagedType(resultType) && sirValidValueType(f.signatures,resultType))) || n != 0 || sirInstLiteral(f.typeArena,ins) != "":
                     return sirBad("invalid null box")
-            else if op == sirOpClassInit() || op == sirOpMethodCall():
+            elif op == sirOpClassInit() || op == sirOpMethodCall():
                 if n < 1:
                     return sirBad("invalid method receiver")
                 let oi = sirObjectIndex(f.signatures, args[0])
@@ -3479,7 +3495,7 @@ fn sirVerifyInternal(f: SIRFunction, countUses: bool) -> SIRVerification:
                     if !sirValidValueType(f.signatures, sirSignatureParam(method.signature,j)) || args[j + 1] != sirSignatureParam(method.signature,j):
                         return sirBad("invalid method argument type")
                     j += 1
-            else if op == sirOpObjectNew() || op == sirOpScalarObjectNew() || op == sirOpClassNew():
+            elif op == sirOpObjectNew() || op == sirOpScalarObjectNew() || op == sirOpClassNew():
                 let oi = sirObjectIndex(f.signatures, resultType)
                 if oi < 0 || sirInstLiteral(f.typeArena,ins) != "" || n > 256:
                     return sirBad("invalid object allocation")
@@ -3503,19 +3519,19 @@ fn sirVerifyInternal(f: SIRFunction, countUses: bool) -> SIRVerification:
                     j += 1
                 if op==sirOpScalarObjectNew() && !hasScalar:
                     return sirBad("scalar constructor requires a scalar field")
-            else if op == sirOpFieldRead():
+            elif op == sirOpFieldRead():
                 if n != 1 || !sirValidSymbol(sirInstLiteral(f.typeArena,ins)) || !sirValidValueType(f.signatures, resultType) || sirFieldType(f.signatures, args[0], sirInstLiteral(f.typeArena,ins)) != resultType:
                     return sirBad("invalid typed field read")
-            else if op == sirOpScalarFieldWrite():
+            elif op == sirOpScalarFieldWrite():
                 if n != 2 || !sirValidSymbol(sirInstLiteral(f.typeArena,ins)) || resultCode != 4 || !sirScalarType(args[1]) || sirFieldType(f.signatures,args[0],sirInstLiteral(f.typeArena,ins)) != args[1]:
                     return sirBad("invalid scalar field write")
-            else if op == sirOpFieldWrite():
+            elif op == sirOpFieldWrite():
                 if n != 2 || !sirValidSymbol(sirInstLiteral(f.typeArena,ins)) || resultCode != 4:
                     return sirBad("invalid typed field write")
                 let fieldType=sirFieldType(f.signatures,args[0],sirInstLiteral(f.typeArena,ins))
                 if !sirValidValueType(f.signatures,fieldType) || sirStorageType(fieldType)!=args[1]:
                     return sirBad("invalid typed field write")
-            else if op == sirOpMapWrite() || op == sirOpArrayWrite():
+            elif op == sirOpMapWrite() || op == sirOpArrayWrite():
                 let raw=sirInstLiteral(f.typeArena,ins)=="raw"
                 if n != 3 || resultCode != 4 || (sirInstLiteral(f.typeArena,ins) != "" && (!raw || op!=sirOpArrayWrite())):
                     return sirBad("invalid indexed write")
@@ -3533,7 +3549,7 @@ fn sirVerifyInternal(f: SIRFunction, countUses: bool) -> SIRVerification:
                     wantElem=elem
                 if !sirValidValueType(f.signatures, elem) || args[1] != wantKey || args[2] != wantElem:
                     return sirBad("invalid typed indexed write")
-            else if op == sirOpMapNew():
+            elif op == sirOpMapNew():
                 let elem = sirMapElem(resultType)
                 let key = sirMapKey(resultType)
                 if !sirValidValueType(f.signatures, resultType) || elem == "" || sirInstLiteral(f.typeArena,ins) != "" || n > 256 || n % 2 != 0:
@@ -3543,7 +3559,7 @@ fn sirVerifyInternal(f: SIRFunction, countUses: bool) -> SIRVerification:
                     if args[j] != sirStorageType(key) || args[j + 1] != sirStorageType(elem):
                         return sirBad("invalid map pair")
                     j += 2
-            else if op == sirOpMapRead() || op == sirOpArrayRead():
+            elif op == sirOpMapRead() || op == sirOpArrayRead():
                 let raw=sirInstLiteral(f.typeArena,ins)=="raw"
                 if n != 2 || (sirInstLiteral(f.typeArena,ins) != "" && (!raw || op!=sirOpArrayRead())) || !sirValidValueType(f.signatures, resultType):
                     return sirBad("invalid typed index read")
@@ -3559,7 +3575,7 @@ fn sirVerifyInternal(f: SIRFunction, countUses: bool) -> SIRVerification:
                     wantKey=key
                 if elem != resultType || args[1] != wantKey:
                     return sirBad("invalid typed index read")
-            else if op == sirOpCall():
+            elif op == sirOpCall():
                 let si = sirRegistryFind(f.signatures,sirInstLiteral(f.typeArena,ins)) - 1
                 if si < 0 || si >= sirRegistryCount(f.signatures) || !sirValidSymbol(sirInstLiteral(f.typeArena,ins)) || !sirValidValueType(f.signatures, resultType):
                     return sirBad("unknown or mismatched direct call")
@@ -3586,7 +3602,7 @@ fn sirVerifyInternal(f: SIRFunction, countUses: bool) -> SIRVerification:
                                 return sirBad("aliased native output slot")
                             k+=1
                     j += 1
-            else if op==sirOpTypeCast():
+            elif op==sirOpTypeCast():
                 if n!=2 || !sirManagedType(args[0]) || args[1]!="string":
                     return sirBad("invalid dynamic cast operands")
                 let id=compilerPackedOperand(records,operandWords,ins,1,3)
@@ -3602,44 +3618,44 @@ fn sirVerifyInternal(f: SIRFunction, countUses: bool) -> SIRVerification:
                     typ="object."+sirInstLiteral(f.typeArena,literal)
                 if !sirValidValueType(f.signatures,typ) || typ=="any" || typ=="unit" || sirArrayElem(typ)!="" || sirMapElem(typ)!="" || sirStorageType(typ)!=resultType:
                     return sirBad("invalid dynamic cast target")
-            else if op==sirOpErrorPending():
+            elif op==sirOpErrorPending():
                 if n!=0 || resultType!="i1" || sirInstLiteral(f.typeArena,ins)!="":
                     return sirBad("invalid pending error check")
-            else if op==sirOpErrorTake():
+            elif op==sirOpErrorTake():
                 if n!=0 || resultType!="any" || sirInstLiteral(f.typeArena,ins)!="":
                     return sirBad("invalid take error")
-            else if op==sirOpErrorRaise():
+            elif op==sirOpErrorRaise():
                 if n!=1 || !sirManagedType(args[0]) || resultType!="unit" || sirInstLiteral(f.typeArena,ins)!="":
                     return sirBad("invalid raise error")
-            else if op==sirOpPackedRaw():
+            elif op==sirOpPackedRaw():
                 if !sirVerifyRawPackedSpec(sirInstLiteral(f.typeArena,ins),resultType,args,sirRegistryRuntimeSpec(f.signatures,sirInstLiteral(f.typeArena,ins))):
                     return sirBad("invalid packed ABI operation")
-            else if op==sirOpTaskSpawn():
+            elif op==sirOpTaskSpawn():
                 let si=sirRegistryFind(f.signatures,sirInstLiteral(f.typeArena,ins))-1
                 if si<0 || si>=sirRegistryCount(f.signatures) || !sirValidSymbol(sirInstLiteral(f.typeArena,ins)):
                     return sirBad("invalid task worker")
                 let sig=sirRegistryEntry(f.signatures,si)
-                if n!=1 || sirVectorLen(sig.paramIDs)!=1 || sirSignatureResult(sig)!="i64" || sirStorageType(sirSignatureParam(sig,0))!=args[0] || resultType!="box.i64":
+                if n!=1 || sirVectorLen(sig.paramIDs)!=1 || sirSignatureResult(sig)!="i64" || sirStorageType(sirSignatureParam(sig,0))!=args[0] || resultType!="task":
                     return sirBad("invalid task arguments")
-            else if op==sirOpDynamicEq():
+            elif op==sirOpDynamicEq():
                 if n!=2 || !sirManagedType(args[0]) || !sirManagedType(args[1]) || resultType!="box.i1" || (sirInstLiteral(f.typeArena,ins)!="==" && sirInstLiteral(f.typeArena,ins)!="!="):
                     return sirBad("invalid dynamic equality")
-            else if op==sirOpStringBinary():
+            elif op==sirOpStringBinary():
                 if n!=2 || args[0]!="string" || args[1]!="string" || resultType=="" || resultType!=sirStringBinaryType(sirInstLiteral(f.typeArena,ins)):
                     return sirBad("invalid string operator")
-            else if op == sirOpRuntimeCall():
+            elif op == sirOpRuntimeCall():
                 if !sirVerifyRuntimeCallSpec(sirInstLiteral(f.typeArena,ins),resultType,args,sirRegistryRuntimeSpec(f.signatures,sirInstLiteral(f.typeArena,ins))):
                     return sirBad("invalid runtime ABI call")
-            else if op == sirOpUnbox():
+            elif op == sirOpUnbox():
                 if n!=1 || !sirScalarType(resultType) || (args[0]!="box."+resultType && args[0]!="any") || sirInstLiteral(f.typeArena,ins)!="":
                     return sirBad("invalid unbox")
-            else if op == sirOpWiden():
+            elif op == sirOpWiden():
                 if n!=1 || !sirManagedType(args[0]) || (resultType!="any" && !sirCanUpcast(f.signatures,args[0],resultType)) || sirInstLiteral(f.typeArena,ins)!="":
                     return sirBad("invalid managed widening")
-            else if op == sirOpSitofp():
+            elif op == sirOpSitofp():
                 if n!=1 || args[0]!="i64" || resultCode!=3 || sirInstLiteral(f.typeArena,ins)!="":
                     return sirBad("invalid integer-to-float conversion")
-            else if op == sirOpNeg() || op == sirOpNot():
+            elif op == sirOpNeg() || op == sirOpNot():
                 if n != 1 || sirInstLiteral(f.typeArena,ins) != "" || args[0] != resultType:
                     return sirBad("invalid unary operand")
                 if op == sirOpNeg() && resultCode != 1 && resultCode != 3:
@@ -3653,7 +3669,7 @@ fn sirVerifyInternal(f: SIRFunction, countUses: bool) -> SIRVerification:
                 if sirCompareCode(op):
                     if resultCode != 2 || (typ == "i1" && op != sirOpEq() && op != sirOpNe()):
                         return sirBad("comparison result type")
-                else if (op != sirOpAdd() && op != sirOpSub() && op != sirOpMul() && op != sirOpDiv() && op != sirOpRem()) || (typ != "i64" && typ != "double") || (op == sirOpRem() && typ != "i64") || resultType != typ:
+                elif (op != sirOpAdd() && op != sirOpSub() && op != sirOpMul() && op != sirOpDiv() && op != sirOpRem()) || (typ != "i64" && typ != "double") || (op == sirOpRem() && typ != "i64") || resultType != typ:
                     return sirBad("unsupported opcode or result type")
             i += 1
         let end = block.end
@@ -3662,7 +3678,7 @@ fn sirVerifyInternal(f: SIRFunction, countUses: bool) -> SIRVerification:
             if end.kind == "cond":
                 if sirTypeAt(state, end.value, bi, compilerPackedLen(block.instructions)) != "i1":
                     return sirBad("invalid condition")
-            else if end.kind=="raise":
+            elif end.kind=="raise":
                 if nativeOutputs:
                     return sirBad("native output clone cannot raise")
                 # The exception placeholder is never a normal result. Only
@@ -3897,10 +3913,10 @@ fn sirRootSlotLayoutShared(f:SIRFunction,roots:int,directory:SIRNativeGraphView)
                 push(physical, slot)
                 if balanced:
                     active[v] = slot + 1
-            else if sirInstOp(f.typeArena,ins) == sirOpRootSlot():
+            elif sirInstOp(f.typeArena,ins) == sirOpRootSlot():
                 push(physical, next)
                 next += 1
-            else if sirInstOp(f.typeArena,ins) == sirOpRootClear():
+            elif sirInstOp(f.typeArena,ins) == sirOpRootClear():
                 let v = sirInstArgGet(f.typeArena,ins,0)
                 let stored = active[v]
                 if stored > 0:
@@ -4239,7 +4255,7 @@ fn sirBorrowUse(f:SIRFunction,types:[]string,fact:SIRBorrowFact,ins:int,a:int):
         var ignored=0
     elif sirInstOp(f.typeArena,ins)==sirOpStringBinary() || sirInstOp(f.typeArena,ins)==sirOpDynamicEq():
         var ignored=0
-    elif sirInstOp(f.typeArena,ins)==sirOpRuntimeCall() && a==0 && (sirInstLiteral(f.typeArena,ins)=="len" || sirInstLiteral(f.typeArena,ins)=="toInt"):
+    elif sirInstOp(f.typeArena,ins)==sirOpRuntimeCall() && a==0 && (sirInstLiteral(f.typeArena,ins)=="len" || sirInstLiteral(f.typeArena,ins)=="toInt" || sirInstLiteral(f.typeArena,ins)=="parseInt"):
         var ignored=0
     elif (sirInstOp(f.typeArena,ins)==sirOpArrayRead() || sirInstOp(f.typeArena,ins)==sirOpMapRead() || sirInstOp(f.typeArena,ins)==sirOpFieldRead()) && (sirScalarType(sirInstType(f.typeArena,ins)) || (a==0 && sirManagedType(sirInstType(f.typeArena,ins)))):
         var ignored=0
@@ -4249,6 +4265,9 @@ fn sirBorrowUse(f:SIRFunction,types:[]string,fact:SIRBorrowFact,ins:int,a:int):
 # Exact typed equivalent of the old closed scalar leaf whitelist.
 # Reject all runtime calls, phi nodes, floating instructions and safepoints.
 fn sirScalarLeafGraph(f:SIRFunction)->bool:
+    return sirScalarLeafGraphAllowPoll(f,false)
+
+fn sirScalarLeafGraphAllowPoll(f:SIRFunction,allowPoll:bool)->bool:
     if sirSignatureResult(f.signature)!="i64":
         return false
     let types:[]string=[]string{}
@@ -4279,7 +4298,7 @@ fn sirScalarLeafGraph(f:SIRFunction)->bool:
             sirRowIter2+=1
             let op=sirInstOp(f.typeArena,ins)
             let typ=sirInstType(f.typeArena,ins)
-            if op==sirOpConst():
+            if op==sirOpConst() || (allowPoll && op==sirOpPoll()):
                 continue
             if op==sirOpAlloca():
                 if typ!="stack.i64" && typ!="stack.i1":
@@ -4555,6 +4574,7 @@ struct SIRPreparedEmission:
     borrow: []SIRBorrowFact
     boxes: []SIRBorrowBox
     scalarLeaf: bool
+    scalarPollLeaf: bool
     coalesceLoopPolls: bool
     packed: bool
     nextID: int
@@ -4588,7 +4608,7 @@ fn sirPrepareEmission(f: SIRFunction, packed: bool) -> SIRPreparedEmission:
 # The caller must not use any row or operand handle after this call.
 fn sirPrepareEmissionOwned(f: SIRFunction, packed: bool, consume:bool) -> SIRPreparedEmission:
     let empty = compilerPackedSeal(bytearray())
-    let view = SIRPreparedEmission{directFields:empty,integerForwards:empty,omittedRoots:empty,error: "",borrow:[]SIRBorrowFact{},boxes:[]SIRBorrowBox{},scalarLeaf:false, coalesceLoopPolls:false, packed: packed, nextID: f.nextID, signature: f.signature, signatures: f.signatures, roots: 0, layout: SIRRootLayout{slots: []int{}, count: 0}, rootIndices: empty, privateEdges: empty, blockCount: len(f.blocks), refBlocks: [sirEmptyBlock()], refArena:f.typeArena, refRecords:empty, refWords:empty, blockStarts: empty, ids: empty, opcodes: empty, typeIDs: empty, typeNames: []string{}, literals: []string{}, argStarts: empty, incomingStarts: empty, operands: empty, incoming: empty, ends: []SIRTerminator{}}
+    let view = SIRPreparedEmission{directFields:empty,integerForwards:empty,omittedRoots:empty,error: "",borrow:[]SIRBorrowFact{},boxes:[]SIRBorrowBox{},scalarLeaf:false, scalarPollLeaf:false, coalesceLoopPolls:false, packed: packed, nextID: f.nextID, signature: f.signature, signatures: f.signatures, roots: 0, layout: SIRRootLayout{slots: []int{}, count: 0}, rootIndices: empty, privateEdges: empty, blockCount: len(f.blocks), refBlocks: [sirEmptyBlock()], refArena:f.typeArena, refRecords:empty, refWords:empty, blockStarts: empty, ids: empty, opcodes: empty, typeIDs: empty, typeNames: []string{}, literals: []string{}, argStarts: empty, incomingStarts: empty, operands: empty, incoming: empty, ends: []SIRTerminator{}}
     let verified = sirVerifyFast(f)
     if !verified.ok:
         view.error = verified.message
@@ -4600,6 +4620,8 @@ fn sirPrepareEmissionOwned(f: SIRFunction, packed: bool, consume:bool) -> SIRPre
     # observation so the leaf check never allocates scratch for that graph.
     if view.roots==0 && !verified.hasPoll:
         view.scalarLeaf=sirScalarLeafGraph(f)
+    elif view.roots==0 && verified.hasPoll:
+        view.scalarPollLeaf=sirScalarLeafGraphAllowPoll(f,true)
     if view.roots>0 && true:
         view.borrow=sirBorrowFacts(f)
         view.boxes=sirBorrowBoxes(f)
@@ -4627,7 +4649,7 @@ fn sirPrepareEmissionOwned(f: SIRFunction, packed: bool, consume:bool) -> SIRPre
                 if op == sirOpRoot():
                     compilerPackedSet(rootIndices, sirInstArgGet(f.typeArena,ins,0), rootIndex)
                     rootIndex += 1
-                else if op == sirOpRootSlot():
+                elif op == sirOpRootSlot():
                     rootIndex += 1
                 ri += 1
             rb += 1
@@ -4647,7 +4669,7 @@ fn sirPrepareEmissionOwned(f: SIRFunction, packed: bool, consume:bool) -> SIRPre
             view.signature=SIRSignature{name:f.signature.name,names:f.signature.names,paramIDs:span,resultID:f.signature.resultID}
             view.refRecords=compilerPackedTake(arena.records)
             view.refWords=compilerPackedTake(arena.words)
-        else if getEnv("TJ_COMPILER_R20_FROZEN_RENDER")=="1":
+        elif getEnv("TJ_COMPILER_R20_FROZEN_RENDER")=="1":
             view.refRecords=compilerPackedSeal(arena.records)
             view.refWords=compilerPackedSeal(arena.words)
         else:
@@ -5212,6 +5234,7 @@ struct SIRDirectPlan:
     parallel: bool
     scalar: bool
     leaf: bool
+    scalarPollLeaf: bool
     block: int
     blockCount: int
     blockNames: []string
@@ -5229,7 +5252,7 @@ struct SIRDirectPlan:
     boxes: []SIRBorrowBox
 
 fn sirDirectPlan(enabled: bool) -> SIRDirectPlan:
-    return SIRDirectPlan{retain:false,targetKinds:bytearray(),targetStarts:bytearray(4),targetFields:[]string{},compactTarget:getEnv("TJ_COMPILER_NATIVE_COMPACT_TARGET")=="1",targetIDs:bytearray(),targetPool:[]string{""},targetIntern:{},enabled:enabled,parallel:false,scalar:false,leaf:false,block:0,blockCount:0,blockNames:[]string{},headerSymbol:"",headerLinkage:"",headerTypes:[]string{},headerNames:[]string{},resultLLVM:"",chunk:-1,calls:sirNewCallSites(),phis:[]SIRPhiSite{},cleanup:"",cleanupKind:0,borrow:[]SIRBorrowFact{},boxes:[]SIRBorrowBox{}}
+    return SIRDirectPlan{retain:false,targetKinds:bytearray(),targetStarts:bytearray(4),targetFields:[]string{},compactTarget:getEnv("TJ_COMPILER_NATIVE_COMPACT_TARGET")=="1",targetIDs:bytearray(),targetPool:[]string{""},targetIntern:{},enabled:enabled,parallel:false,scalar:false,leaf:false,scalarPollLeaf:false,block:0,blockCount:0,blockNames:[]string{},headerSymbol:"",headerLinkage:"",headerTypes:[]string{},headerNames:[]string{},resultLLVM:"",chunk:-1,calls:sirNewCallSites(),phis:[]SIRPhiSite{},cleanup:"",cleanupKind:0,borrow:[]SIRBorrowFact{},boxes:[]SIRBorrowBox{}}
 
 fn sirTargetCall(plan: SIRDirectPlan,target: string,result:string,ret:string,args:[]string):
     if target.startswith("tj_sync_") || target=="tj_task_spawn":
@@ -5304,6 +5327,7 @@ fn sirLowerDirect(view:SIRPreparedEmission,plan:SIRDirectPlan)->string:
     let managed = view.roots > 0
     plan.scalar=plan.enabled && !managed
     plan.leaf=plan.scalar && view.scalarLeaf
+    plan.scalarPollLeaf=plan.scalar && !plan.leaf && view.scalarPollLeaf
     plan.blockCount=view.blockCount
     plan.resultLLVM=sirLLVMType(sirSignatureResult(view.signature))
     if plan.enabled:
@@ -5490,7 +5514,7 @@ fn sirLowerDirect(view:SIRPreparedEmission,plan:SIRDirectPlan)->string:
                 if instOp == sirOpAlloca():
                     if !managed:
                         sirTargetEmit2(plan,3,name,sirSlotType(instType))
-                else if instOp == sirOpStackArrayNew():
+                elif instOp == sirOpStackArrayNew():
                     let elem = sirStackArrayElem(instType)
                     let count = sirStackArrayCount(instType)
                     let layout = "[" + intToString(count + 1) + " x " + elem + "]"
@@ -5504,7 +5528,7 @@ fn sirLowerDirect(view:SIRPreparedEmission,plan:SIRDirectPlan)->string:
                         sirTargetEmit8(plan,6,slot,"inbounds ",layout,name,"i64","0","i64",intToString(ai))
                         sirTargetEmit3(plan,5,elem,value,slot)
                         ai += 1
-                else if instOp == sirOpStackArrayRead() || instOp == sirOpStackArrayWrite():
+                elif instOp == sirOpStackArrayRead() || instOp == sirOpStackArrayWrite():
                     let handle = compilerPackedGet(instArgs, instArgStart + 0)
                     let handleType: string = types[handle]
                     let elem = sirStackArrayElem(handleType)
@@ -5520,22 +5544,22 @@ fn sirLowerDirect(view:SIRPreparedEmission,plan:SIRDirectPlan)->string:
                     else:
                         sirTargetEmit5(plan,8,prefix+".val",prefix+".ok",elem,values[compilerPackedGet(instArgs, instArgStart + 2)],"zeroinitializer")
                         sirTargetEmit3(plan,5,elem,prefix+".val",prefix+".ptr")
-                else if instOp == sirOpRootClear():
+                elif instOp == sirOpRootClear():
                     let value=compilerPackedGet(instArgs,instArgStart)
                     if !omitRootsEnabled || compilerPackedGet(omittedRoots,value)==0:
                         sirTargetEmit3(plan,5,"ptr","null","%sir.root."+intToString(compilerPackedGet(rootIndices,value)))
-                else if instOp == sirOpRootSlot():
+                elif instOp == sirOpRootSlot():
                     sirTargetEmit6(plan,6,name,"","ptr","%sir.gc.roots","i64",intToString(layout.slots[rootIndex]))
                     rootIndex += 1
-                else if instOp == sirOpRootLoad():
+                elif instOp == sirOpRootLoad():
                     sirTargetEmit3(plan,4,name,"ptr",values[compilerPackedGet(instArgs, instArgStart + 0)])
-                else if instOp == sirOpRootStore():
+                elif instOp == sirOpRootStore():
                     sirTargetEmit3(plan,5,"ptr",values[compilerPackedGet(instArgs, instArgStart + 1)],values[compilerPackedGet(instArgs, instArgStart + 0)])
-                else if instOp == sirOpLoad():
+                elif instOp == sirOpLoad():
                     sirTargetEmit3(plan,4,name,instType,values[compilerPackedGet(instArgs, instArgStart + 0)])
-                else if instOp == sirOpStore():
+                elif instOp == sirOpStore():
                     sirTargetEmit3(plan,5,types[compilerPackedGet(instArgs,instArgStart+1)],values[compilerPackedGet(instArgs, instArgStart + 1)],values[compilerPackedGet(instArgs, instArgStart + 0)])
-                else if instOp == sirOpPhi():
+                elif instOp == sirOpPhi():
                     var phiFields: []string = [name,instType]
                     var ai = 0
                     while ai < instArgCount:
@@ -5552,10 +5576,10 @@ fn sirLowerDirect(view:SIRPreparedEmission,plan:SIRDirectPlan)->string:
                             pi+=1
                         push(plan.phis,SIRPhiSite{position:compilerPackedLen(plan.targetKinds),result:name,llvmType:instType,values:incomingValues,predecessors:predecessors})
                     sirTargetEmit(plan,11,phiFields)
-                else if instOp == sirOpPoll():
+                elif instOp == sirOpPoll():
                     if instLiteral!="loop" || !view.coalesceLoopPolls:
                         sirTargetCall(plan,"tj_gc_poll","","void",[]string{})
-                else if instOp == sirOpRoot():
+                elif instOp == sirOpRoot():
                     let r = intToString(rootIndex)
                     let rootValue=compilerPackedGet(instArgs,instArgStart)
                     if !omitRootsEnabled || compilerPackedGet(omittedRoots,rootValue)==0:
@@ -5567,11 +5591,11 @@ fn sirLowerDirect(view:SIRPreparedEmission,plan:SIRDirectPlan)->string:
                     rootIndex += 1
                     if compilerPackedGet(instArgs, instArgStart + 0) >= sirVectorLen(view.signature.paramIDs):
                         sirTargetCall(plan,"tj_gc_poll","","void",[]string{})
-                else if instOp == sirOpBox() && intForwardEnabled && compilerPackedGet(intForwards,instID)!=0:
+                elif instOp == sirOpBox() && intForwardEnabled && compilerPackedGet(intForwards,instID)!=0:
                     sirTargetEmit1(plan,1,"; TJ integer box forwarded")
-                else if instOp == sirOpBox() && directEnabled && compilerPackedGet(direct,instID)!=0:
+                elif instOp == sirOpBox() && directEnabled && compilerPackedGet(direct,instID)!=0:
                     sirTargetEmit1(plan,1,"; TJ direct field scalar box omitted")
-                else if instOp == sirOpBox():
+                elif instOp == sirOpBox():
                     let typ = sirBoxElem(instType)
                     var abi = typ
                     var value: string = values[compilerPackedGet(instArgs, instArgStart + 0)]
@@ -5581,14 +5605,14 @@ fn sirLowerDirect(view:SIRPreparedEmission,plan:SIRDirectPlan)->string:
                         value = extended
                         abi = "i32"
                     sirTargetCall(plan,"tj_"+sirAccessor(typ),name,"ptr",[abi,value])
-                else if instOp == sirOpStringNew():
+                elif instOp == sirOpStringNew():
                     if instLiteral.find("\0")>=0:
                         sirTargetCall(plan,"tj_string_n",name,"ptr",["ptr","%sir.text."+key,"i64",intToString(compilerStringByteLen(instLiteral))])
                     else:
                         sirTargetCall(plan,"tj_string",name,"ptr",["ptr","%sir.text."+key])
-                else if instOp == sirOpNull():
+                elif instOp == sirOpNull():
                     sirTargetCall(plan,"tj_null",name,"ptr",[]string{})
-                else if instOp == sirOpClassInit() || instOp == sirOpMethodCall():
+                elif instOp == sirOpClassInit() || instOp == sirOpMethodCall():
                     var methodName = instLiteral
                     if instOp == sirOpClassInit():
                         methodName = "init"
@@ -5607,7 +5631,7 @@ fn sirLowerDirect(view:SIRPreparedEmission,plan:SIRDirectPlan)->string:
                         sirTargetCall(plan,"tj_method_"+method.symbol,name,sirLLVMType(instType),args)
                         if !sirManagedType(instType):
                             sirTargetCall(plan,"tj_gc_poll","","void",[]string{})
-                else if instOp==sirOpScalarObjectNew() || (instOp==sirOpObjectNew() && directEnabled && sirHasDirectField(direct,instArgs,instArgStart,instArgCount)):
+                elif instOp==sirOpScalarObjectNew() || (instOp==sirOpObjectNew() && directEnabled && sirHasDirectField(direct,instArgs,instArgStart,instArgCount)):
                     let pack="%sir.pack."+key
                     let count=intToString(4*instArgCount)
                     var ai=0
@@ -5644,7 +5668,7 @@ fn sirLowerDirect(view:SIRPreparedEmission,plan:SIRDirectPlan)->string:
                             pi+=1
                         ai+=1
                     sirTargetCall(plan,"tj_struct_direct",name,"ptr",["ptr","%sir.type."+key,"i32",intToString(instArgCount),"ptr",pack])
-                else if instOp == sirOpObjectNew() || instOp == sirOpClassNew():
+                elif instOp == sirOpObjectNew() || instOp == sirOpClassNew():
                     var pack = "null"
                     if instArgCount > 0:
                         pack = "%sir.pack." + key
@@ -5663,17 +5687,17 @@ fn sirLowerDirect(view:SIRPreparedEmission,plan:SIRDirectPlan)->string:
                                 pi += 1
                             ai += 1
                     sirTargetCall(plan,"tj_struct_fixed",name,"ptr",["ptr","%sir.type."+key,"i32",intToString(instArgCount),"ptr",pack])
-                else if instOp == sirOpFieldRead():
+                elif instOp == sirOpFieldRead():
                     if sirManagedType(instType):
                         sirTargetCall(plan,"tj_field",name,"ptr",["ptr",values[compilerPackedGet(instArgs, instArgStart + 0)],"ptr","%sir.field."+key])
                     else:
                         sirTargetCall(plan,"tj_field_"+sirAccessor(instType),name,instType,["ptr",values[compilerPackedGet(instArgs, instArgStart + 0)],"ptr","%sir.field."+key])
                         sirTargetCall(plan,"tj_gc_poll","","void",[]string{})
-                else if instOp == sirOpScalarFieldWrite():
+                elif instOp == sirOpScalarFieldWrite():
                     let src=compilerPackedGet(instArgs,instArgStart+1)
                     sirTargetCall(plan,"tj_field_set_"+sirAccessor(types[src])+"_raw","","void",["ptr",values[compilerPackedGet(instArgs,instArgStart)],"ptr","%sir.field."+key,types[src],values[src]])
                     sirTargetCall(plan,"tj_gc_poll","","void",[]string{})
-                else if instOp == sirOpFieldWrite():
+                elif instOp == sirOpFieldWrite():
                     if redundantField || compilerPackedGet(privateEdges, instID) != 0:
                         sirTargetEmit1(plan,1,"; TJ static identical private edge")
                     elif directEnabled && compilerPackedGet(direct,compilerPackedGet(instArgs,instArgStart+1))!=0:
@@ -5682,7 +5706,7 @@ fn sirLowerDirect(view:SIRPreparedEmission,plan:SIRDirectPlan)->string:
                     else:
                         sirTargetCall(plan,"tj_setfield","","ptr",["ptr",values[compilerPackedGet(instArgs, instArgStart + 0)],"ptr","%sir.field."+key,"ptr",values[compilerPackedGet(instArgs, instArgStart + 1)]])
                     sirTargetCall(plan,"tj_gc_poll","","void",[]string{})
-                else if instOp == sirOpMapWrite() || instOp == sirOpArrayWrite():
+                elif instOp == sirOpMapWrite() || instOp == sirOpArrayWrite():
                     if instLiteral=="raw":
                         let valueID=compilerPackedGet(instArgs,instArgStart+2)
                         let valueType=types[valueID]
@@ -5690,12 +5714,12 @@ fn sirLowerDirect(view:SIRPreparedEmission,plan:SIRDirectPlan)->string:
                         if sirManagedType(valueType):
                             accessor="ref"
                         sirTargetCall(plan,"tj_array_set_"+accessor+"_raw","","void",["ptr",values[compilerPackedGet(instArgs,instArgStart)],"i64",values[compilerPackedGet(instArgs,instArgStart+1)],sirLLVMType(valueType),values[valueID]])
-                    else if instOp == sirOpArrayWrite() && compilerPackedGet(privateEdges, instID) != 0:
+                    elif instOp == sirOpArrayWrite() && compilerPackedGet(privateEdges, instID) != 0:
                         sirTargetEmit1(plan,1,"; TJ static identical private array edge")
                     else:
                         sirTargetCall(plan,"tj_setindex","","ptr",["ptr",values[compilerPackedGet(instArgs, instArgStart + 0)],"ptr",values[compilerPackedGet(instArgs, instArgStart + 1)],"ptr",values[compilerPackedGet(instArgs, instArgStart + 2)]])
                     sirTargetCall(plan,"tj_gc_poll","","void",[]string{})
-                else if instOp == sirOpArrayNew() || instOp == sirOpMapNew():
+                elif instOp == sirOpArrayNew() || instOp == sirOpMapNew():
                     var pack = "null"
                     var packType="ptr"
                     if instLiteral=="raw":
@@ -5717,7 +5741,7 @@ fn sirLowerDirect(view:SIRPreparedEmission,plan:SIRDirectPlan)->string:
                         runtime = "tj_map_fixed_fresh"
                         count = count / 2
                     sirTargetCall(plan,runtime,name,"ptr",["i32",intToString(count),"ptr",pack])
-                else if instOp == sirOpArrayRead() || instOp == sirOpMapRead():
+                elif instOp == sirOpArrayRead() || instOp == sirOpMapRead():
                     if instLiteral=="raw":
                         var accessor=sirAccessor(instType)
                         if sirManagedType(instType):
@@ -5725,12 +5749,12 @@ fn sirLowerDirect(view:SIRPreparedEmission,plan:SIRDirectPlan)->string:
                         sirTargetCall(plan,"tj_array_index_"+accessor+"_raw",name,sirLLVMType(instType),["ptr",values[compilerPackedGet(instArgs,instArgStart)],"i64",values[compilerPackedGet(instArgs,instArgStart+1)]])
                         if !sirManagedType(instType):
                             sirTargetCall(plan,"tj_gc_poll","","void",[]string{})
-                    else if sirManagedType(instType):
+                    elif sirManagedType(instType):
                         sirTargetCall(plan,"tj_index",name,"ptr",["ptr",values[compilerPackedGet(instArgs, instArgStart + 0)],"ptr",values[compilerPackedGet(instArgs, instArgStart + 1)]])
                     else:
                         sirTargetCall(plan,"tj_index_"+sirAccessor(instType),name,instType,["ptr",values[compilerPackedGet(instArgs, instArgStart + 0)],"ptr",values[compilerPackedGet(instArgs, instArgStart + 1)]])
                         sirTargetCall(plan,"tj_gc_poll","","void",[]string{})
-                else if instOp == sirOpCall():
+                elif instOp == sirOpCall():
                     let signature = sirRegistryEntry(view.signatures,sirRegistryFind(view.signatures,instLiteral) - 1)
                     let args=callArgs
                     compilerArrayTruncate(args,0)
@@ -5742,7 +5766,7 @@ fn sirLowerDirect(view:SIRPreparedEmission,plan:SIRDirectPlan)->string:
                     sirTargetCall(plan,sirDirectCallSymbol(instLiteral),name,sirLLVMType(instType),args)
                     if managed && !sirManagedType(instType):
                         sirTargetCall(plan,"tj_gc_poll","","void",[]string{})
-                else if instOp==sirOpTaskSpawn():
+                elif instOp==sirOpTaskSpawn():
                     let sig=sirRegistryEntry(view.signatures,sirRegistryFind(view.signatures,instLiteral)-1)
                     var abi="2"
                     if sirSignatureParam(sig,0)=="i64":
@@ -5752,15 +5776,15 @@ fn sirLowerDirect(view:SIRPreparedEmission,plan:SIRDirectPlan)->string:
                     elif sirSignatureParam(sig,0)=="i1":
                         abi="4"
                     sirTargetCall(plan,"tj_task_spawn",name,"ptr",["ptr","@tj_fn_"+instLiteral,"ptr",values[compilerPackedGet(instArgs,instArgStart)],"i32",abi])
-                else if instOp==sirOpTypeCast():
+                elif instOp==sirOpTypeCast():
                     sirTargetCall(plan,"tj_as_type",name,"ptr",["ptr",values[compilerPackedGet(instArgs,instArgStart)],"ptr",values[compilerPackedGet(instArgs,instArgStart+1)]])
-                else if instOp==sirOpErrorPending():
+                elif instOp==sirOpErrorPending():
                     sirTargetCall(plan,"tj_has_error",name,"i1",[]string{})
-                else if instOp==sirOpErrorTake():
+                elif instOp==sirOpErrorTake():
                     sirTargetCall(plan,"tj_take_error",name,"ptr",[]string{})
-                else if instOp==sirOpErrorRaise():
+                elif instOp==sirOpErrorRaise():
                     sirTargetCall(plan,"tj_throw",name,"ptr",["ptr",values[compilerPackedGet(instArgs,instArgStart)]])
-                else if instOp==sirOpPackedRaw():
+                elif instOp==sirOpPackedRaw():
                     let raw=sirRawPackedSpec(instLiteral)
                     let rawSpec=sirRegistryRuntimeSpec(view.signatures,instLiteral)
                     let args:[]string=[]string{}
@@ -5772,7 +5796,7 @@ fn sirLowerDirect(view:SIRPreparedEmission,plan:SIRDirectPlan)->string:
                         var abi="i64"
                         if instLiteral.startswith("arrayPushRaw_"):
                             abi=types[compilerPackedGet(instArgs,instArgStart+ai)]
-                        else if rawSpec[ai+2]=="any" || ((instLiteral=="compilerFormatSpan" || instLiteral=="compilerIRFormat") && rawSpec[ai+2]=="string"):
+                        elif rawSpec[ai+2]=="any" || ((instLiteral=="compilerFormatSpan" || instLiteral=="compilerIRFormat") && rawSpec[ai+2]=="string"):
                             abi="ptr"
                         push(args,abi)
                         push(args,values[compilerPackedGet(instArgs,instArgStart+ai)])
@@ -5780,12 +5804,12 @@ fn sirLowerDirect(view:SIRPreparedEmission,plan:SIRDirectPlan)->string:
                     sirTargetCall(plan,raw[0],name,sirLLVMType(instType),args)
                     if sirScalarType(instType) && instLiteral!="monotonicMillis":
                         sirTargetCall(plan,"tj_gc_poll","","void",[]string{})
-                else if instOp==sirOpStringBinary() || instOp==sirOpDynamicEq():
+                elif instOp==sirOpStringBinary() || instOp==sirOpDynamicEq():
                     sirTargetCall(plan,"tj_binary_opcode",name,"ptr",["i32",intToString(sirBinaryOpcode(instLiteral)),"ptr",values[compilerPackedGet(instArgs,instArgStart)],"ptr",values[compilerPackedGet(instArgs,instArgStart+1)]])
-                else if instOp==sirOpRuntimeCall() && instLiteral=="bytearray" && instArgCount==1 && intForwardEnabled && compilerPackedGet(intForwards,compilerPackedGet(instArgs,instArgStart))!=0:
+                elif instOp==sirOpRuntimeCall() && instLiteral=="bytearray" && instArgCount==1 && intForwardEnabled && compilerPackedGet(intForwards,compilerPackedGet(instArgs,instArgStart))!=0:
                     let src=compilerPackedGet(intForwards,compilerPackedGet(instArgs,instArgStart))-1
                     sirTargetCall(plan,"tj_bytearray_i64",name,"ptr",["i64",values[src]])
-                else if instOp == sirOpRuntimeCall():
+                elif instOp == sirOpRuntimeCall():
                     let spec=sirRegistryRuntimeSpec(view.signatures,instLiteral)
                     let args:[]string=[]string{}
                     if sirRuntimeVariadic(instLiteral):
@@ -5810,7 +5834,7 @@ fn sirLowerDirect(view:SIRPreparedEmission,plan:SIRDirectPlan)->string:
                             push(args,values[compilerPackedGet(instArgs,instArgStart+ai)])
                             ai+=1
                     sirTargetCall(plan,spec[0],name,"ptr",args)
-                else if instOp == sirOpUnbox():
+                elif instOp == sirOpUnbox():
                     let boxed=compilerPackedGet(instArgs,instArgStart)
                     if intForwardEnabled && compilerPackedGet(intForwards,boxed)!=0:
                         let src=compilerPackedGet(intForwards,boxed)-1
@@ -5819,19 +5843,19 @@ fn sirLowerDirect(view:SIRPreparedEmission,plan:SIRDirectPlan)->string:
                         let target="tj_unbox_"+sirAccessor(instType)
                         sirTargetCall(plan,target,name,instType,["ptr",values[compilerPackedGet(instArgs,instArgStart)]])
                     sirTargetCall(plan,"tj_gc_poll","","void",[]string{})
-                else if instOp == sirOpWiden() && intForwardEnabled && compilerPackedGet(intForwards,instID)!=0:
+                elif instOp == sirOpWiden() && intForwardEnabled && compilerPackedGet(intForwards,instID)!=0:
                     sirTargetEmit1(plan,1,"; TJ integer widening forwarded")
-                else if instOp == sirOpWiden():
+                elif instOp == sirOpWiden():
                     sirTargetEmit5(plan,8,name,"true","ptr",values[compilerPackedGet(instArgs,instArgStart)],"null")
-                else if instOp == sirOpSitofp():
+                elif instOp == sirOpSitofp():
                     sirTargetEmit5(plan,9,name,"sitofp","i64",values[compilerPackedGet(instArgs,instArgStart)],"double")
-                else if instOp == sirOpNeg():
+                elif instOp == sirOpNeg():
                     let operand: string = values[compilerPackedGet(instArgs, instArgStart + 0)]
                     if instType == "double":
                         sirTargetEmit4(plan,10,name,"fneg","double",operand)
                     else:
                         sirTargetEmit5(plan,7,name,"sub","i64","0",operand)
-                else if instOp == sirOpNot():
+                elif instOp == sirOpNot():
                     sirTargetEmit5(plan,7,name,"xor","i1",values[compilerPackedGet(instArgs, instArgStart + 0)],"true")
                 else:
                     var op = sirOpcodeName(instOp)
@@ -5840,20 +5864,20 @@ fn sirLowerDirect(view:SIRPreparedEmission,plan:SIRDirectPlan)->string:
                         if typ == "double":
                             if op == "eq":
                                 op = "oeq"
-                            else if op == "ne":
+                            elif op == "ne":
                                 op = "une"
-                            else if op == "slt":
+                            elif op == "slt":
                                 op = "olt"
-                            else if op == "sle":
+                            elif op == "sle":
                                 op = "ole"
-                            else if op == "sgt":
+                            elif op == "sgt":
                                 op = "ogt"
-                            else if op == "sge":
+                            elif op == "sge":
                                 op = "oge"
                             op = "fcmp " + op
                         else:
                             op = "icmp " + op
-                    else if typ == "double":
+                    elif typ == "double":
                         op = "f" + op
                     if typ == "i64" && (op == "div" || op == "rem"):
                         let rhs = values[compilerPackedGet(instArgs, instArgStart + 1)]
@@ -5888,7 +5912,7 @@ fn sirLowerDirect(view:SIRPreparedEmission,plan:SIRDirectPlan)->string:
                     plan.cleanupKind=3
                     sirTargetCall(plan,"tj_gc_leave","","void",["ptr","%tj.gc.frame"])
             sirTargetEmit2(plan,15,sirLLVMType(sirSignatureResult(view.signature)),value)
-        else if end.kind == "br":
+        elif end.kind == "br":
             sirTargetEmit1(plan,13,sirBlockLabel(end.targets[0]))
         else:
             sirTargetEmit3(plan,14,value,"sir.b"+intToString(end.targets[0]),"sir.b"+intToString(end.targets[1]))
@@ -5934,12 +5958,12 @@ fn sirFoldPrivateArrays(f: SIRFunction) -> SIRFunction:
             let k = intToString(sirInstArgGet(f.typeArena,ins,0))
             if sirCount(boxes, k) == 0 && sirCount(arrays, k) == 0:
                 return f
-        else if sirInstOp(f.typeArena,ins) == sirOpBox():
+        elif sirInstOp(f.typeArena,ins) == sirOpBox():
             let v = sirCount(values, intToString(sirInstArgGet(f.typeArena,ins,0)))
             if v == 0:
                 return f
             boxes[key] = v
-        else if sirInstOp(f.typeArena,ins) == sirOpArrayNew():
+        elif sirInstOp(f.typeArena,ins) == sirOpArrayNew():
             var items: []int = []int{}
             var j = 0
             while j < sirInstArgCount(f.typeArena,ins):
@@ -5950,7 +5974,7 @@ fn sirFoldPrivateArrays(f: SIRFunction) -> SIRFunction:
                 j += 1
             push(contents, SIRIntRow{values: items})
             arrays[key] = len(contents)
-        else if sirInstOp(f.typeArena,ins) == sirOpArrayRead():
+        elif sirInstOp(f.typeArena,ins) == sirOpArrayRead():
             let a = sirCount(arrays, intToString(sirInstArgGet(f.typeArena,ins,0))) - 1
             let ix = sirCount(boxes, intToString(sirInstArgGet(f.typeArena,ins,1))) - 1
             if a < 0 || ix < 0:
@@ -5958,7 +5982,7 @@ fn sirFoldPrivateArrays(f: SIRFunction) -> SIRFunction:
             let literal: string = mapGet(constants, intToString(ix), "")
             if !sirValidInt(literal):
                 return f
-            let index = toInt(literal)
+            let index = parseInt(literal)
             if index < 0 || index >= len(contents[a].values):
                 return f
             values[key] = contents[a].values[index]
@@ -6350,7 +6374,7 @@ fn sirTracedArrayIndex(arena:SIRTypeArena,defs: []int, v: int, count: int) -> in
     let c = defs[sirInstArgGet(arena,box,0)]
     if sirInstOp(arena,c) != sirOpConst() || sirInstTypeCode(arena,c) != 1:
         return -1
-    let n = toInt(sirInstLiteral(arena,c))
+    let n = parseInt(sirInstLiteral(arena,c))
     if n < 0 || n >= count || intToString(n) != sirInstLiteral(arena,c):
         return -1
     return n

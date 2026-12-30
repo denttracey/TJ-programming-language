@@ -32,7 +32,7 @@ fn main():
     let a:Chain[int]=Chain[int]{value:42,next:[]Chain[int]{}}
     let choice:Choice[int]=Choice[int].Value(42)
     match choice:
-        Choice[int].Value(v):
+        Value(v):
             println(v)
         Empty:
             println(0)

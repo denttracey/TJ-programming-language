@@ -446,6 +446,8 @@ V *tj_split(V *v, V *sep) {
 }
 
 V *tj_to_string(V *v) {
+    if (v && v->tag == TJ_ERROR_VALUE)
+        return v->x.error.message;
     if (v && v->tag == S)
         return v;
     char *tmp = str(v);

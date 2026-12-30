@@ -26,7 +26,7 @@ fn main():
     let dynamic:[]any=[]any{}
     push(dynamic,42)
     push(dynamic,"text")
-    if toInt(toString(readDynamic(dynamic,0)))!=42 || toString(readDynamic(dynamic,1))!="text":
+    if parseInt(toString(readDynamic(dynamic,0)))!=42 || toString(readDynamic(dynamic,1))!="text":
         throw "dynamic array representation changed"
     try:
         readRef(a,-1)

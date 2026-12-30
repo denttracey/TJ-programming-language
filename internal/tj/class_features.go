@@ -56,6 +56,12 @@ func prepareClassFeatures(p *Program) error {
 				contributed[method] = name
 				m.Fn.Params = append([]Param(nil), m.Fn.Params...)
 				m.Fn.Params[0].Type = cl.Name
+				// Checking rewrites match nodes for this concrete receiver.
+				// Each trait use needs its own body and symbol annotations.
+				for i := range m.Fn.Params {
+					m.Fn.Params[i].Binding = new(int)
+				}
+				m.Fn.Body = cloneTemplateStmts(m.Fn.Body, nil)
 				cl.Methods = append(cl.Methods, m)
 			}
 		}

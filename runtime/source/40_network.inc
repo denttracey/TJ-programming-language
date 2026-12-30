@@ -448,8 +448,8 @@ V *tj_parse_int_checked(V *x) {
     int64_t n = 0;
     int status = tj_decimal_i64(x, &n);
     if (status != 1)
-        return tj_throw(
-            tj_string(status < 0 ? "decimal integer out of range" : "invalid decimal integer"));
+        return status < 0 ? tj_builtin_error("IntegerRange", "decimal integer out of range")
+                          : tj_builtin_error("InvalidInteger", "invalid decimal integer");
     return tj_int(n);
 }
 V *tj_to_int(V *x) {
@@ -459,7 +459,7 @@ V *tj_to_int(V *x) {
  * under the map's read guard, then release it before allocating an error. */
 long long tj_map_int_i64(V *map, V *key) {
     if (!map || map->tag != M || !key || key->tag != S) {
-        tj_throw(tj_string("mapInt requires a string-keyed map"));
+        tj_builtin_error("TypeMismatch", "mapInt requires a string-keyed map");
         return 0;
     }
     int guard = tj_parallel_mode && !tj_compiler_sealed(map);
@@ -476,10 +476,12 @@ long long tj_map_int_i64(V *map, V *key) {
         status = tj_decimal_i64(v, &n);
     if (guard)
         tj_object_read_leave(map);
-    if (status != 1)
-        tj_throw(tj_string(at < 0       ? "mapInt key does not exist"
-                           : status < 0 ? "mapInt decimal out of range"
-                                        : "mapInt value is not an integer"));
+    if (at < 0)
+        tj_builtin_error("MissingKey", "mapInt key does not exist");
+    else if (status < 0)
+        tj_builtin_error("IntegerRange", "mapInt decimal out of range");
+    else if (status == 0)
+        tj_builtin_error("InvalidInteger", "mapInt value is not an integer");
     return n;
 }
 V *tj_map_int(V *map, V *key) {
@@ -2950,8 +2952,10 @@ static void tj_process_free_vector(char **v, size_t n) {
 /* Explicit NAME=value entries; no implicit inheritance. The two-argument
  * compatibility API supplies only PATH for ordinary tool discovery. */
 static V *tj_run_process_impl(V *program, V *arguments, V *environment) {
-    if (!program || program->tag != S || !program->text_len || tj_text_has_nul(program) ||
-        !arguments || arguments->tag != A || (environment && environment->tag != A))
+    if (program && program->tag == S && tj_text_has_nul(program))
+        return tj_throw(tj_string("embedded NUL in external text argument"));
+    if (!program || program->tag != S || !program->text_len || !arguments || arguments->tag != A ||
+        (environment && environment->tag != A))
         return tj_throw(tj_string("invalid runProcess arguments"));
     size_t n = (size_t)arguments->x.a.n, m = environment ? (size_t)environment->x.a.n : 1;
     if (n > 65536 || m > 4096)
@@ -2960,11 +2964,17 @@ static V *tj_run_process_impl(V *program, V *arguments, V *environment) {
     j.argv = tj_libc_calloc(n + 2, sizeof(char *));
     j.envp = tj_libc_calloc(m + 1, sizeof(char *));
     int ok = j.argv && j.envp;
+    int embedded_nul = 0;
     if (ok)
         ok = (j.argv[0] = tj_libc_strdup(program->x.s)) != NULL;
     for (size_t i = 0; ok && i < n; ++i) {
         V *v = tj_array_box(&arguments->x.a, (int)(i));
-        ok = v && v->tag == S && !tj_text_has_nul(v) && (j.argv[i + 1] = tj_libc_strdup(v->x.s));
+        if (v && v->tag == S && tj_text_has_nul(v)) {
+            embedded_nul = 1;
+            ok = 0;
+            break;
+        }
+        ok = v && v->tag == S && (j.argv[i + 1] = tj_libc_strdup(v->x.s));
     }
     if (!environment && ok) {
         const char *path = tj_privileged_process() ? NULL : getenv("PATH");
@@ -2980,7 +2990,12 @@ static V *tj_run_process_impl(V *program, V *arguments, V *environment) {
     }
     for (size_t i = 0; environment && ok && i < m; ++i) {
         V *v = tj_array_box(&environment->x.a, (int)(i));
-        if (!v || v->tag != S || tj_text_has_nul(v)) {
+        if (!v || v->tag != S) {
+            ok = 0;
+            break;
+        }
+        if (tj_text_has_nul(v)) {
+            embedded_nul = 1;
             ok = 0;
             break;
         }
@@ -3009,7 +3024,8 @@ static V *tj_run_process_impl(V *program, V *arguments, V *environment) {
     tj_process_free_vector(j.argv, n + 1);
     tj_process_free_vector(j.envp, m);
     if (!ok)
-        return tj_throw(tj_string("invalid process arguments or environment"));
+        return tj_throw(tj_string(embedded_nul ? "embedded NUL in external text argument"
+                                               : "invalid process arguments or environment"));
     if (j.spawn_error)
         return tj_throw(tj_string(strerror(j.spawn_error)));
     if (j.wait_failed)
@@ -3044,8 +3060,11 @@ V *tj_take_error(void) {
 }
 void tj_report_error(void) {
     if (tj_pending_error) {
-        char *message = str(tj_pending_error);
-        size_t length = tj_pending_error->tag == S ? tj_pending_error->text_len : strlen(message);
+        V *value = tj_pending_error;
+        if (value->tag == TJ_ERROR_VALUE)
+            value = value->x.error.message;
+        char *message = value->tag == S ? value->x.s : str(value);
+        size_t length = value->tag == S ? value->text_len : strlen(message);
         fputs("TJ uncaught error: ", stderr);
         fwrite(message, 1, length, stderr);
         fputc('\n', stderr);

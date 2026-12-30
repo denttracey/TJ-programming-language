@@ -272,7 +272,7 @@ fn btHttpSplitUrl(url: string) -> TrackerUrl:
         scheme = "http"
         rest = substr(url, 7, len(url) - 7)
         defaultPort = 80
-    else if url.startswith("https://"):
+    elif url.startswith("https://"):
         scheme = "https"
         rest = substr(url, 8, len(url) - 8)
         defaultPort = 443

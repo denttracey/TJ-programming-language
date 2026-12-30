@@ -21,7 +21,7 @@ fn doWork(n: int) -> int:
         taskYield()
     return sum
 fn main():
-    let fd = toInt(arg(0))
+    let fd = parseInt(arg(0))
     let waiter = spawn(waitData, fd)
     let worker = spawn(doWork, 100)
     if join(worker) != 4950 || join(waiter) != 17:

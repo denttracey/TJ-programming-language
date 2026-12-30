@@ -32,7 +32,7 @@ fn main():
             throw "GUI thread affinity not enforced"
         let event=gui::poll()
         match event.kind:
-            gui::EventKind.Idle:
+            Idle:
                 println("idle")
             Click:
                 throw "unexpected click"

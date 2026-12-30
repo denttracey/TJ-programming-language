@@ -11,7 +11,7 @@ fn immutableWorker(n: int) -> int:
     return n
 
 fn main():
-    let jobs: []int = []int{}
+    let jobs: []Task = []Task{}
     var i = 0
     while i < 16:
         push(jobs, spawn(immutableWorker, i))

@@ -28,11 +28,11 @@ fn addOne(value: int) -> int:
     return value+1
 
 fn checked(value: string) -> int:
-    return toInt(value)
+    return parseInt(value)
 
 fn checkedPair(value: string) -> (int,string):
     try:
-        return toInt(value), "success"
+        return parseInt(value), "success"
     finally:
         println("pair cleanup")
 
@@ -45,13 +45,13 @@ fn main():
     println(identity[int](b.value))
     let x: Choice[Box[string],int] = Choice[Box[string],int].Good(makeBox[string]("hello"))
     match x:
-        Choice[Box[string],int].Good(box):
+        Good(box):
             println(box.value)
         Bad(err):
             println(err)
     let nested: Box[int?] = makeBox[Option[int]](Option[int].Some(3))
     match nested.value:
-        Option[int].Some(n):
+        Some(n):
             println(n)
         None:
             println(0)
@@ -74,13 +74,13 @@ fn main():
     println(callbacks[0].call(42), callbacks[1].call(7), counter[0])
     let mapped = optionMap[int,string](Option[int].Some(5), closure)
     match mapped:
-        Option[string].Some(s):
+        Some(s):
             println(s)
         None:
             println("missing")
     let result = resultMap[int,string,string](Result[int,string].Err("original"), closure)
     match result:
-        Result[string,string].Ok(s):
+        Ok(s):
             println("unreachable", s)
         Err(err):
             println(err)

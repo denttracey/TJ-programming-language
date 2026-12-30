@@ -33,12 +33,12 @@ fn managedCompute(encoded: int) -> int:
 fn main():
     var n: int = 20000
     if len(args()) > 0:
-        n = toInt(arg(0))
+        n = parseInt(arg(0))
     if n < 32 || n > 1000000:
         throw "invalid benchmark count"
     var workers = 4
     if len(args()) > 1:
-        workers = toInt(arg(1))
+        workers = parseInt(arg(1))
     if workers < 1 || workers > 32:
         throw "invalid worker count"
     let base = n * 1024 + (workers - 1) * 32
@@ -50,7 +50,7 @@ fn main():
         i += 1
     let serial = monotonicMillis() - start
     let begin = monotonicMillis()
-    let tasks: []int = []int{}
+    let tasks: []Task = []Task{}
     i = 0
     while i < workers:
         push(tasks, spawn(managedCompute, base + i))

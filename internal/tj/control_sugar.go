@@ -2,6 +2,30 @@ package tj
 
 import "fmt"
 
+const rangeDelimiterError = "'..' is only valid between two bounds in a for-in header"
+
+// Evaluate both bounds in source order before introducing the immutable item.
+// A signed index is incremented only when it is strictly below the saved end,
+// so even an end of INT64_MAX cannot overflow the counter.
+func lowerRangeLoop(pos Pos, item string, start, end Expr, body []Stmt) Stmt {
+	b := base{pos}
+	suffix := fmt.Sprintf("%d_%d", pos.Line, pos.Col)
+	first := Name{b, "__tj_local_range_start_" + suffix, new(int)}
+	last := Name{b, "__tj_local_range_end_" + suffix, new(int)}
+	idx := Name{b, "__tj_local_range_index_" + suffix, new(int)}
+	loop := For{b,
+		VarDecl{b, idx.S, "int", first, true, new(int)},
+		Binary{b, "<", idx, last},
+		Assign{b, idx, "+=", Lit{b, int64(1)}},
+		append([]Stmt{VarDecl{b, item, "int", idx, false, new(int)}}, body...),
+	}
+	return If{b, Lit{b, true}, []Stmt{
+		VarDecl{base{start.At()}, first.S, "int", start, false, new(int)},
+		VarDecl{base{end.At()}, last.S, "int", end, false, new(int)},
+		loop,
+	}, nil}
+}
+
 func concreteTypeLiteral(e Expr) (string, bool) {
 	l, ok := e.(Lit)
 	if !ok {
@@ -66,6 +90,39 @@ func (p *Parser) tryStatement(pos Pos) (Stmt, error) {
 		return lowerFinally(b, prefix, p.returnType, protected, cleanup)
 	}
 	return protected[0], nil
+}
+
+// A with header lists cleanup calls in acquisition order. Nest the existing
+// unwind so each cleanup runs even if an inner one throws.
+func (p *Parser) withStatement(pos Pos) (Stmt, error) {
+	b := base{pos}
+	var cleanups []Stmt
+	for {
+		expr, err := p.expression(0)
+		if err != nil {
+			return nil, err
+		}
+		if _, ok := expr.(Call); !ok {
+			return nil, diag(expr.At(), "with requires a cleanup call")
+		}
+		cleanups = append(cleanups, ExprStmt{base{expr.At()}, expr})
+		if !p.match(",") {
+			break
+		}
+	}
+	body, err := p.block()
+	if err != nil {
+		return nil, err
+	}
+	for i := len(cleanups) - 1; i >= 0; i-- {
+		prefix := fmt.Sprintf("__tj_local_finally_with_%d_%d_%d", pos.Line, pos.Col, i)
+		unwind, err := lowerFinally(b, prefix, p.returnType, body, []Stmt{cleanups[i]})
+		if err != nil {
+			return nil, err
+		}
+		body = []Stmt{unwind}
+	}
+	return body[0], nil
 }
 
 // A one-shot loop turns abrupt exits into explicit control states. Return

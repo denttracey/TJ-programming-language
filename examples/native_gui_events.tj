@@ -18,7 +18,7 @@ fn main():
         while running && monotonicMillis()<until:
             let event=gui::poll()
             match event.kind:
-                gui::EventKind.Idle:
+                Idle:
                     taskYield()
                 Click:
                     if gui::dispatch(callbacks,event):

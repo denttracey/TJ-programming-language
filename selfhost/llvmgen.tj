@@ -133,10 +133,10 @@ fn irScalarRoundTrip(g: IRGen, cache: IRUseCache):
                         if rhs.startswith(intPrefix) && consumer == "call i64 @tj_unbox_int(ptr " + name + ")":
                             let arg: string = substr(rhs, len(intPrefix), len(rhs) - len(intPrefix) - 1)
                             value = "select i1 true, i64 " + arg + ", i64 " + arg
-                        else if rhs.startswith(floatPrefix) && consumer == "call double @tj_unbox_float(ptr " + name + ")":
+                        elif rhs.startswith(floatPrefix) && consumer == "call double @tj_unbox_float(ptr " + name + ")":
                             let arg: string = substr(rhs, len(floatPrefix), len(rhs) - len(floatPrefix) - 1)
                             value = "select i1 true, double " + arg + ", double " + arg
-                        else if rhs.startswith(boolPrefix) && (consumer == "call i1 @tj_unbox_bool(ptr " + name + ")" || consumer == "call i1 @tj_truth(ptr " + name + ")"):
+                        elif rhs.startswith(boolPrefix) && (consumer == "call i1 @tj_unbox_bool(ptr " + name + ")" || consumer == "call i1 @tj_truth(ptr " + name + ")"):
                             let arg: string = substr(rhs, len(boolPrefix), len(rhs) - len(boolPrefix) - 1)
                             value = "icmp ne i32 " + arg + ", 0"
                         if value != "":
@@ -162,19 +162,19 @@ fn irStackBoxConsumer(line: string, name: string) -> bool:
     if rhs.startswith("call ptr @tj_binary("):
         prefix = "call ptr @tj_binary("
         arity = 3
-    else if rhs.startswith("call ptr @tj_unary("):
+    elif rhs.startswith("call ptr @tj_unary("):
         prefix = "call ptr @tj_unary("
         arity = 2
-    else if rhs.startswith("call ptr @tj_index("):
+    elif rhs.startswith("call ptr @tj_index("):
         prefix = "call ptr @tj_index("
         arity = 2
-    else if rhs.startswith("call i64 @tj_index_int("):
+    elif rhs.startswith("call i64 @tj_index_int("):
         prefix = "call i64 @tj_index_int("
         arity = 2
-    else if rhs.startswith("call double @tj_index_float("):
+    elif rhs.startswith("call double @tj_index_float("):
         prefix = "call double @tj_index_float("
         arity = 2
-    else if rhs.startswith("call i1 @tj_index_bool("):
+    elif rhs.startswith("call i1 @tj_index_bool("):
         prefix = "call i1 @tj_index_bool("
         arity = 2
     if arity == 0:
@@ -215,11 +215,11 @@ fn irStackBoxes(g: IRGen, cache: IRUseCache):
                         prefix = "call ptr @tj_int(i64 "
                         kind = "int"
                         typ = "i64"
-                    else if rhs.startswith("call ptr @tj_float(double "):
+                    elif rhs.startswith("call ptr @tj_float(double "):
                         prefix = "call ptr @tj_float(double "
                         kind = "float"
                         typ = "double"
-                    else if rhs.startswith("call ptr @tj_bool(i32 "):
+                    elif rhs.startswith("call ptr @tj_bool(i32 "):
                         prefix = "call ptr @tj_bool(i32 "
                         kind = "bool"
                         typ = "i32"
@@ -252,7 +252,7 @@ fn irSmallArrayNumber(s: string) -> int:
         if !isDigit(charAt(s, i)):
             return -1
         i += 1
-    let n: int = toInt(s)
+    let n: int = parseInt(s)
     if n < 0 || n > 32 || intToString(n) != s:
         return -1
     return n
@@ -375,10 +375,10 @@ fn irFreshArrayReplacement(g: IRGen, consumerPos: int, arr: string, key: string,
     if call == "call i64 @tj_index_int" + tail:
         kind = "int"
         typ = "i64"
-    else if call == "call double @tj_index_float" + tail:
+    elif call == "call double @tj_index_float" + tail:
         kind = "float"
         typ = "double"
-    else if call == "call i1 @tj_index_bool" + tail:
+    elif call == "call i1 @tj_index_bool" + tail:
         kind = "bool"
         typ = "i1"
     if kind == "":
@@ -469,7 +469,7 @@ fn irReplaceRepeatedArrayReads(g: IRGen, cache: IRUseCache, occurrence: map[stri
                 if literal.startswith("%v"):
                     digit = 2
                     valid = len(literal) > 2
-                else if literal.startswith("-"):
+                elif literal.startswith("-"):
                     digit = 1
                     valid = len(literal) > 1
                 while digit < len(literal):
@@ -683,7 +683,7 @@ fn irCompactLocalRoots(g: IRGen, cache: IRUseCache):
             if line.startswith("store ptr "):
                 uses[d] = mapGet(uses, d, 0) + 1
                 stores[d] = mapGet(stores, d, 0) + 1
-            else if line.find(" = load ptr, ptr ") >= 0:
+            elif line.find(" = load ptr, ptr ") >= 0:
                 uses[d] = mapGet(uses, d, 0) + 1
         i += 1
     let occurrence: map[string]int = cache.exact
@@ -774,16 +774,16 @@ fn irLocalRootLiveness(g: IRGen, cache: IRUseCache):
                 if s.startswith("br label %"):
                     blocks[bi].targetA = substr(s, len("br label %"), len(s) - len("br label %"))
                     blocks[bi].end = i
-                else if s.startswith("br i1 "):
+                elif s.startswith("br i1 "):
                     let p: []string = split(s, ", label %")
                     if len(p) != 3:
                         return
                     blocks[bi].targetA = p[1]
                     blocks[bi].targetB = p[2]
                     blocks[bi].end = i
-                else if s.startswith("ret ") || s == "unreachable":
+                elif s.startswith("ret ") || s == "unreachable":
                     blocks[bi].end = i
-                else if s.find(" = phi ") >= 0 || s.find("invoke ") >= 0 || s.find("callbr ") >= 0 || s.startswith("switch ") || s.startswith("indirectbr ") || s.startswith("resume ") || s.startswith("catchswitch ") || s.startswith("catchret ") || s.startswith("cleanupret "):
+                elif s.find(" = phi ") >= 0 || s.find("invoke ") >= 0 || s.find("callbr ") >= 0 || s.startswith("switch ") || s.startswith("indirectbr ") || s.startswith("resume ") || s.startswith("catchswitch ") || s.startswith("catchret ") || s.startswith("cleanupret "):
                     return
         i += 1
     bi = 0
@@ -900,7 +900,7 @@ fn irLocalRootLiveness(g: IRGen, cache: IRUseCache):
                             valid = false
                         else:
                             let key: string = substr(r, at + len(gep), len(r) - at - len(gep))
-                            let n: int = toInt(key)
+                            let n: int = parseInt(key)
                             let value: string = substr(s, len("store ptr "), len(s) - len("store ptr ") - len(destination))
                             if n < 0 || intToString(n) != key || clean[i + 2] != "store ptr " + value + ", ptr " + substr(r, 0, at) || (slot >= 0 && slot != n):
                                 valid = false
@@ -1017,7 +1017,7 @@ fn irGCFinish(g: IRGen):
         while i < len(g.out):
             if g.out[i] == "  call void @tj_gc_leave(ptr %tj.gc.frame)\n":
                 g.out[i] = "  ; TJ scalar region leave\n"
-            else if g.out[i] == "  ; TJ task loop poll\n":
+            elif g.out[i] == "  ; TJ task loop poll\n":
                 g.out[i] = ""
             i += 1
         return
@@ -1240,6 +1240,8 @@ fn irParallelGuardName(name: string) -> string:
     if name == "tj_struct_direct" || name == "tj_field_set_int_raw" || name == "tj_field_set_float_raw" || name == "tj_field_set_bool_raw":
         return ""
     if name == "tj_array_index_ref_raw" || name == "tj_array_set_ref_raw":
+        return ""
+    if name == "tj_parse_int_checked":
         return ""
     if name == "tj_array_int_fixed" || name == "tj_array_float_fixed" || name == "tj_array_bool_fixed" || name == "tj_array_index_int_raw" || name == "tj_array_index_float_raw" || name == "tj_array_index_bool_raw" || name == "tj_array_set_int_raw" || name == "tj_array_set_float_raw" || name == "tj_array_set_bool_raw" || name == "tj_array_push_int_raw" || name == "tj_array_push_float_raw" || name == "tj_array_push_bool_raw" || name == "tj_check_array_bounds" || name == "tj_map_get" || name == "tj_map_has" || name == "tj_map_keys" || name == "tj_iteration_sequence" || name == "tj_sequence_len" || name == "tj_map_int" || name == "tj_map_int_i64" || name == "tj_compiler_epoch" || name == "tj_compiler_start_workers" || name == "tj_sync_atomic_create" || name == "tj_sync_atomic_load" || name == "tj_sync_atomic_add" || name == "tj_sync_atomic_store" || name == "tj_sync_atomic_destroy" || name == "tj_set_args" || name == "tj_int" || name == "tj_float" || name == "tj_bool" || name == "tj_null" || name == "tj_string" || name == "tj_array_fixed" || name == "tj_struct_fixed" || name == "tj_unbox_int" || name == "tj_unbox_float" || name == "tj_has_error" || name == "tj_drop" || name == "tj_map_fixed" || name == "tj_map_fixed_fresh" || name == "tj_object_is" || name == "tj_int_string" || name == "tj_monotonic_millis" || name == "tj_unix_seconds" || name == "tj_to_int" || name == "tj_throw" || name == "tj_take_error" || name == "tj_substr" || name == "tj_ord" || name == "tj_is_digit" || name == "tj_is_letter" || name == "tj_is_space" || name == "tj_bytes_fromhex" || name == "tj_bytes_encode" || name == "tj_bytes_decode" || name == "tj_bytes_slice" || name == "tj_bytes_concat" || name == "tj_bytes_find" || name == "tj_bytes_startswith" || name == "tj_bytes_endswith" || name == "tj_bytes_count" || name == "tj_hex_to_text" || name == "tj_sha1_hex":
         return ""
@@ -1608,7 +1610,7 @@ fn irPlanWave(ast: ASTStore, g: IRGen, context: IRRenderContext, jobs: []IRRende
                 compilerArenaPhase(4)
             i += 1
     else:
-        var handles: []int = []int{}
+        var handles: []Task = []Task{}
         var batches: []IRPlanBatch = []IRPlanBatch{}
         let lanes = irScheduleWave(ast, jobs, workers,false)
         let parallelClones = context.options.callSpecialize && getEnv("TJ_COMPILER_PARALLEL_CLONES") == "1"
@@ -1678,7 +1680,7 @@ fn irRenderWave(ast: ASTStore, g: IRGen, context: IRRenderContext, jobs: []IRRen
         if trace:
             printError("TJ compiler IR wave serial render ms=" + intToString(monotonicMillis() - started))
         return
-    var handles: []int = []int{}
+    var handles: []Task = []Task{}
     var batches: []IRRenderBatch = []IRRenderBatch{}
     var i = 0
     # Indexed lanes may finish in any order. Merge only in source order.
@@ -1777,7 +1779,7 @@ fn irCollectScalarCandidates(ast: ASTStore, nodes: []int, registry: SIRRegistry,
                 remainingWeight-=compilerPackedGet(weights,start)
             start += 1
         else:
-            var handles: []int = []int{}
+            var handles: []Task = []Task{}
             var batches: []IRCandidateBatch = []IRCandidateBatch{}
             # A bounded weighted wave: short functions share a batch; expensive
             # functions get a lane of their own. The coordinator commits in source order.
@@ -1894,7 +1896,7 @@ fn irFuseFreshWave(ast:ASTStore,g:IRGen,context:IRRenderContext,jobs:[]IRRenderJ
             push(nodes,job.node)
     let lanes=irScheduleWave(ast,fresh,workers,false)
     let batches:[]IRFreshBatch=[]IRFreshBatch{}
-    let handles:[]int=[]int{}
+    let handles:[]Task=[]Task{}
     let reuse=getEnv("TJ_COMPILER_PERSISTENT_ARENAS")=="1"
     var reused=0
     if reuse:
@@ -2254,7 +2256,7 @@ fn irPrepareConfiguredLLVM(ast: ASTStore, program: int, requested: CompilerOptio
                     candidate = SIRCandidate{ok: true, function: callCandidates.entries[cached]}
                     callCandidates.entries[cached] = emptyCandidate.function
                     callCandidates.byName[ast.texts[fnNode]] = 0
-                else if sirCount(callAttempted, ast.texts[fnNode]) == 0:
+                elif sirCount(callAttempted, ast.texts[fnNode]) == 0:
                     if renderWorkers>1 && parallelLower:
                         needsCandidate=true
                     else:
@@ -2816,6 +2818,7 @@ fn irFinalTargetBody(plan:SIRDirectPlan,header:string,index:IRFinalIndex,f:IRFin
     if plan.compactTarget:
         fields=decode
     let count=compilerPackedLen(kinds)
+    let scalarPoll=parallel && plan.scalarPollLeaf
     var offset=0
     var i=0
     while i<count:
@@ -2831,6 +2834,20 @@ fn irFinalTargetBody(plan:SIRDirectPlan,header:string,index:IRFinalIndex,f:IRFin
             let original=fields[first+2]
             if c>=f.callStop || compilerPackedGet(positions,c)!=f.start+2+i || names[compilerPackedGet(targets,c)]!=original:
                 throw "retained call metadata mismatch"
+            if scalarPoll && original=="tj_gc_poll":
+                c+=1
+                offset=next
+                i+=1
+                continue
+            if scalarPoll && (original=="tj_gc_enter" || original=="tj_gc_leave"):
+                if original=="tj_gc_enter":
+                    push(out,"  call void @tj_scalar_enter()")
+                else:
+                    push(out,"  call void @tj_scalar_leave()")
+                c+=1
+                offset=next
+                i+=1
+                continue
             var target=original
             var policy=0
             if parallel:
@@ -2863,6 +2880,15 @@ fn irFinalTargetBody(plan:SIRDirectPlan,header:string,index:IRFinalIndex,f:IRFin
             c+=1
         elif kind==2:
             push(out,fields[first]+":")
+        elif kind==1 && parallel && (fields[first]=="; TJ scalar region enter" || fields[first]=="; TJ scalar region leave"):
+            if fields[first]=="; TJ scalar region enter":
+                push(out,"  call void @tj_scalar_enter()")
+            else:
+                push(out,"  call void @tj_scalar_leave()")
+        elif scalarPoll && ((kind==3 && (fields[first]=="%tj.gc.frame" || fields[first]=="%tj.gc.roots")) || (kind==5 && fields[first+2]=="%tj.gc.roots")):
+            offset=next
+            i+=1
+            continue
         else:
             if format:
                 if direct && len(out)>0:
@@ -2888,7 +2914,9 @@ fn irFinalTargetBody(plan:SIRDirectPlan,header:string,index:IRFinalIndex,f:IRFin
             push(out,"  call void @tj_report_error()")
             if parallel:
                 push(out,"  call void @tj_rt_unlock()")
-        if plan.cleanupKind!=0:
+        if parallel && (plan.cleanupKind==2 || (scalarPoll && plan.cleanupKind==3)):
+            push(out,"  call void @tj_scalar_leave()")
+        elif plan.cleanupKind!=0:
             push(out,"  "+sirTargetCleanup(plan.cleanupKind))
         var value="0"
         if ret=="ptr":

@@ -179,7 +179,7 @@ private fn authorization(router: web::Router, request: http::Request) -> int:
     request.principal=""
     for policy in router.authorizers:
         match policy(request):
-            web::Decision.Allow:
+            Allow:
                 continue
             Unauthenticated:
                 request.principal=""
@@ -387,11 +387,26 @@ private fn serveJob(job: web::Job) -> int:
     channelSend(job.done,job.slot)
     return 1
 
+private fn slotBusy(slot: Option[Task]) -> bool:
+    match slot:
+        Some(task):
+            return true
+        None:
+            return false
+
+private fn joinSlot(tasks: []Option[Task], slot: int):
+    match tasks[slot]:
+        Some(task):
+            join(task)
+            tasks[slot] = Option[Task].None
+        None:
+            throw "inactive web worker slot"
+
 # Count is accepted connections (0 = unlimited). Routes must be immutable while serving.
 # When every slot is occupied, stop accepting: kernel backlog supplies backpressure.
 # Sticky cancellation does not let join block on an unfinished child. Retry
 # cooperatively until it has exited; joining a completed child always reaps it.
-private fn reapCancelled(task: int):
+private fn reapCancelled(task: Task):
     while true:
         try:
             join(task)
@@ -406,10 +421,10 @@ private fn runServer(listener: tcp::Listener, router: web::Router, count: int, c
         throw "invalid web server limits"
     tcp::deadline(timeoutMs)
     let done = channelCreate(concurrency)
-    let tasks: []int = []int{}
+    let tasks = []Option[Task]{}
     var i = 0
     while i<concurrency:
-        push(tasks,-1)
+        push(tasks, Option[Task].None)
         i+=1
     var total = 0
     var active = 0
@@ -418,8 +433,7 @@ private fn runServer(listener: tcp::Listener, router: web::Router, count: int, c
         while (count==0 || total<count) && (stop<0 || atomicLoad(stop)==0):
             if active==concurrency:
                 let slot = channelReceiveInt(done)
-                join(tasks[slot])
-                tasks[slot]=-1
+                web::joinSlot(tasks, slot)
                 active-=1
             let stream = tcp::acceptMaybe(listener,250)
             if stream.fd>=0:
@@ -427,10 +441,10 @@ private fn runServer(listener: tcp::Listener, router: web::Router, count: int, c
                     tcp::close(stream)
                     break
                 var slot = 0
-                while tasks[slot]>=0:
+                while web::slotBusy(tasks[slot]):
                     slot+=1
                 try:
-                    tasks[slot]=spawn(web::serveJob,web::Job{stream:stream,router:router,timeoutMs:timeoutMs,maxRequests:maxRequests,done:done,slot:slot,context:context,port:listener.port})
+                    tasks[slot] = Option[Task].Some(spawn(web::serveJob,web::Job{stream:stream,router:router,timeoutMs:timeoutMs,maxRequests:maxRequests,done:done,slot:slot,context:context,port:listener.port}))
                 catch err:
                     tcp::close(stream)
                     throw err
@@ -438,18 +452,23 @@ private fn runServer(listener: tcp::Listener, router: web::Router, count: int, c
                 total+=1
         while active>0:
             let slot = channelReceiveInt(done)
-            join(tasks[slot])
-            tasks[slot]=-1
+            web::joinSlot(tasks, slot)
             active-=1
         finished=true
     finally:
         if !finished:
-            for t in tasks:
-                if t>=0:
-                    taskCancel(t)
-            for t in tasks:
-                if t>=0:
-                    web::reapCancelled(t)
+            for slot in tasks:
+                match slot:
+                    Some(task):
+                        taskCancel(task)
+                    None:
+                        continue
+            for slot in tasks:
+                match slot:
+                    Some(task):
+                        web::reapCancelled(task)
+                    None:
+                        continue
         channelClose(done)
         if !finished:
             try:

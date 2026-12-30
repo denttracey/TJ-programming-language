@@ -60,10 +60,8 @@ fn packTokenArena(tokens: []Token) -> PackedTokenArena:
 
 fn unpackTokenArena(a: PackedTokenArena) -> []Token:
     let out=[]Token{}
-    var i=0
-    while i<a.count:
+    for i in 0..a.count:
         push(out,packedTokenAt(a,i))
-        i+=1
     return out
 
 fn packedTokenKind(a: PackedTokenArena,i: int) -> string:
@@ -86,11 +84,37 @@ fn keyword(word: string) -> string:
         return word
     return "IDENT"
 
+struct LexBracePosition:
+    line: int
+    col: int
+
+struct LexBraceStack:
+    openers: []LexBracePosition
+    depth: int
+
+# Reuse opener slots between literals. Only punctuation outside quoted
+# strings and comments reaches this helper.
+fn lexTrackBrace(braces: LexBraceStack, opening: bool, line: int, col: int) -> bool:
+    if opening:
+        if braces.depth == len(braces.openers):
+            push(braces.openers, LexBracePosition{line: line, col: col})
+        else:
+            let position = braces.openers[braces.depth]
+            position.line = line
+            position.col = col
+        braces.depth += 1
+    else:
+        if braces.depth == 0:
+            return false
+        braces.depth -= 1
+    return true
+
 fn lexReference(source: string) -> []Token:
     var out: []Token = []Token{}
     if source.find("\0") >= 0:
         return []Token{makeToken("ERROR", "TJ source cannot contain NUL", 1, 1), makeToken("EOF", "", 1, 1)}
     var indent = 0
+    let braces = LexBraceStack{openers: []LexBracePosition{}, depth: 0}
     let lines = split(source, "\n")
     var li = 0
     while li < len(lines):
@@ -105,24 +129,26 @@ fn lexReference(source: string) -> []Token:
             i += 1
         let trimmed = substr(line, i, len(line) - i)
         if len(trimmed) > 0 && charAt(trimmed, 0) != "#":
-            if visual > indent:
-                if visual - indent != 4:
-                    push(out, makeToken("ERROR", "indentation must increase by four columns", li + 1, 1))
-                push(out, makeToken("INDENT", "", li + 1, 1))
-                indent = visual
-            else:
-                while visual < indent:
-                    push(out, makeToken("DEDENT", "", li + 1, 1))
-                    indent -= 4
-                if visual != indent:
-                    push(out, makeToken("ERROR", "indentation does not match an earlier block", li + 1, 1))
+            # Continuation lines keep the indent of the opening statement.
+            if braces.depth == 0:
+                if visual > indent:
+                    if visual - indent != 4:
+                        push(out, makeToken("ERROR", "indentation must increase by four columns", li + 1, 1))
+                    push(out, makeToken("INDENT", "", li + 1, 1))
+                    indent = visual
+                else:
+                    while visual < indent:
+                        push(out, makeToken("DEDENT", "", li + 1, 1))
+                        indent -= 4
+                    if visual != indent:
+                        push(out, makeToken("ERROR", "indentation does not match an earlier block", li + 1, 1))
             while i < len(line):
                 let c = charAt(line, i)
                 if isSpace(c):
                     i += 1
-                else if c == "#":
+                elif c == "#":
                     i = len(line)
-                else if c == "\"" || c == "'" || c == "`" || (c == "f" && i + 1 < len(line) && charAt(line, i + 1) == "\""):
+                elif c == "\"" || c == "'" || c == "`" || (c == "f" && i + 1 < len(line) && charAt(line, i + 1) == "\""):
                     let interp = c == "f"
                     if interp:
                         i += 1
@@ -148,7 +174,7 @@ fn lexReference(source: string) -> []Token:
                             push(out, makeToken("STRING", substr(line, start, i - start), li + 1, start - visual + 1))
                     else:
                         push(out, makeToken("ERROR", "unterminated string literal", li + 1, start - visual + 1))
-                else if isIdentStart(c):
+                elif isIdentStart(c):
                     let start = i
                     i += 1
                     while i < len(line) && isIdentPart(charAt(line, i)):
@@ -158,10 +184,10 @@ fn lexReference(source: string) -> []Token:
                         push(out, makeToken("ERROR", "reserved compiler identifier", li + 1, start - visual + 1))
                     else:
                         push(out, makeToken(keyword(word), word, li + 1, start - visual + 1))
-                else if asciiDigit(c):
+                elif asciiDigit(c):
                     let start = i
                     i += 1
-                    while i < len(line) && (asciiDigit(charAt(line, i)) || charAt(line, i) == "."):
+                    while i < len(line) && (asciiDigit(charAt(line, i)) || (charAt(line, i) == "." && !(i + 1 < len(line) && charAt(line, i + 1) == "."))):
                         i += 1
                     if i < len(line) && (charAt(line, i) == "e" || charAt(line, i) == "E"):
                         i += 1
@@ -172,14 +198,24 @@ fn lexReference(source: string) -> []Token:
                     push(out, makeToken("NUMBER", substr(line, start, i - start), li + 1, start - visual + 1))
                 else:
                     let pair = substr(line, i, 2)
-                    if pair == "->" || pair == "==" || pair == "!=" || pair == "<=" || pair == ">=" || pair == "+=" || pair == "-=" || pair == "*=" || pair == "/=" || pair == "%=" || pair == "++" || pair == "--" || pair == ":=" || pair == "&&" || pair == "||":
+                    if pair == ".." || pair == "->" || pair == "==" || pair == "!=" || pair == "<=" || pair == ">=" || pair == "+=" || pair == "-=" || pair == "*=" || pair == "/=" || pair == "%=" || pair == "++" || pair == "--" || pair == ":=" || pair == "&&" || pair == "||":
                         push(out, makeToken(pair, pair, li + 1, i - visual + 1))
                         i += 2
                     else:
+                        if (c == "{" || c == "}") && !lexTrackBrace(braces, c == "{", li + 1, i + 1):
+                            push(out, makeToken("ERROR", "unmatched '}'", li + 1, i + 1))
+                            push(out, makeToken("EOF", "", li + 1, i + 1))
+                            return out
                         push(out, makeToken(c, c, li + 1, i - visual + 1))
                         i += 1
-            push(out, makeToken("NEWLINE", "", li + 1, len(line) - visual + 1))
+            if braces.depth == 0:
+                push(out, makeToken("NEWLINE", "", li + 1, len(line) - visual + 1))
         li += 1
+    if braces.depth > 0:
+        let opening = braces.openers[braces.depth - 1]
+        push(out, makeToken("ERROR", "unclosed '{'", opening.line, opening.col))
+        push(out, makeToken("EOF", "", len(lines), 1))
+        return out
     while indent > 0:
         push(out, makeToken("DEDENT", "", len(lines), 1))
         indent -= 4
@@ -219,6 +255,7 @@ fn lexAsciiInto(source: string,out: LexOutput):
     let words = {"enum":"enum", "match":"match", "fn":"fn", "struct":"struct", "class":"class", "extends":"extends", "interface":"interface", "trait":"trait", "implements":"implements", "with":"with", "static":"static", "public":"public", "private":"private", "protected":"protected", "self":"self", "import":"import", "let":"let", "var":"var", "if":"if", "else":"else", "elif":"elif", "while":"while", "for":"for", "return":"return", "break":"break", "continue":"continue", "try":"try", "catch":"catch", "throw":"throw", "true":"true", "false":"false"}
     let names: map[string]string = {}
     var indent = 0
+    let braces = LexBraceStack{openers: []LexBracePosition{}, depth: 0}
     let lines = split(source, "\n")
     var li = 0
     while li < len(lines):
@@ -233,24 +270,26 @@ fn lexAsciiInto(source: string,out: LexOutput):
                 visual += 1
             i += 1
         if i < size && compilerStringByteAt(line, i) != 35:
-            if visual > indent:
-                if visual - indent != 4:
-                    lexEmit(out, "ERROR", "indentation must increase by four columns", li + 1, 1)
-                lexEmit(out, "INDENT", "", li + 1, 1)
-                indent = visual
-            else:
-                while visual < indent:
-                    lexEmit(out, "DEDENT", "", li + 1, 1)
-                    indent -= 4
-                if visual != indent:
-                    lexEmit(out, "ERROR", "indentation does not match an earlier block", li + 1, 1)
+            # Continuation lines keep the indent of the opening statement.
+            if braces.depth == 0:
+                if visual > indent:
+                    if visual - indent != 4:
+                        lexEmit(out, "ERROR", "indentation must increase by four columns", li + 1, 1)
+                    lexEmit(out, "INDENT", "", li + 1, 1)
+                    indent = visual
+                else:
+                    while visual < indent:
+                        lexEmit(out, "DEDENT", "", li + 1, 1)
+                        indent -= 4
+                    if visual != indent:
+                        lexEmit(out, "ERROR", "indentation does not match an earlier block", li + 1, 1)
             while i < size:
                 let c = compilerStringByteAt(line, i)
                 if c == 32 || (c >= 9 && c <= 13):
                     i += 1
-                else if c == 35:
+                elif c == 35:
                     i = size
-                else if c == 34 || c == 39 || c == 96 || (c == 102 && i + 1 < size && compilerStringByteAt(line, i + 1) == 34):
+                elif c == 34 || c == 39 || c == 96 || (c == 102 && i + 1 < size && compilerStringByteAt(line, i + 1) == 34):
                     let interp = c == 102
                     if interp:
                         i += 1
@@ -276,7 +315,7 @@ fn lexAsciiInto(source: string,out: LexOutput):
                             lexEmit(out, "STRING", substr(line, start, i - start), li + 1, start - visual + 1)
                     else:
                         lexEmit(out, "ERROR", "unterminated string literal", li + 1, start - visual + 1)
-                else if lexIdentStart(c):
+                elif lexIdentStart(c):
                     let start = i
                     i += 1
                     while i < size && lexIdentPart(compilerStringByteAt(line, i)):
@@ -291,10 +330,10 @@ fn lexAsciiInto(source: string,out: LexOutput):
                         else:
                             names[word] = word
                         lexEmit(out, mapGet(words, word, "IDENT"), canonical, li + 1, start - visual + 1)
-                else if lexDigit(c):
+                elif lexDigit(c):
                     let start = i
                     i += 1
-                    while i < size && (lexDigit(compilerStringByteAt(line, i)) || compilerStringByteAt(line, i) == 46):
+                    while i < size && (lexDigit(compilerStringByteAt(line, i)) || (compilerStringByteAt(line, i) == 46 && !(i + 1 < size && compilerStringByteAt(line, i + 1) == 46))):
                         i += 1
                     if i < size && (compilerStringByteAt(line, i) == 101 || compilerStringByteAt(line, i) == 69):
                         i += 1
@@ -305,15 +344,25 @@ fn lexAsciiInto(source: string,out: LexOutput):
                     lexEmit(out, "NUMBER", substr(line, start, i - start), li + 1, start - visual + 1)
                 else:
                     let pair = substr(line, i, 2)
-                    if pair == "->" || pair == "==" || pair == "!=" || pair == "<=" || pair == ">=" || pair == "+=" || pair == "-=" || pair == "*=" || pair == "/=" || pair == "%=" || pair == "++" || pair == "--" || pair == ":=" || pair == "&&" || pair == "||":
+                    if pair == ".." || pair == "->" || pair == "==" || pair == "!=" || pair == "<=" || pair == ">=" || pair == "+=" || pair == "-=" || pair == "*=" || pair == "/=" || pair == "%=" || pair == "++" || pair == "--" || pair == ":=" || pair == "&&" || pair == "||":
                         lexEmit(out, pair, pair, li + 1, i - visual + 1)
                         i += 2
                     else:
+                        if (c == 123 || c == 125) && !lexTrackBrace(braces, c == 123, li + 1, i + 1):
+                            lexEmit(out, "ERROR", "unmatched '}'", li + 1, i + 1)
+                            lexEmit(out, "EOF", "", li + 1, i + 1)
+                            return
                         let ch = charAt(line, i)
                         lexEmit(out, ch, ch, li + 1, i - visual + 1)
                         i += 1
-            lexEmit(out, "NEWLINE", "", li + 1, size - visual + 1)
+            if braces.depth == 0:
+                lexEmit(out, "NEWLINE", "", li + 1, size - visual + 1)
         li += 1
+    if braces.depth > 0:
+        let opening = braces.openers[braces.depth - 1]
+        lexEmit(out, "ERROR", "unclosed '{'", opening.line, opening.col)
+        lexEmit(out, "EOF", "", len(lines), 1)
+        return
     while indent > 0:
         lexEmit(out, "DEDENT", "", len(lines), 1)
         indent -= 4

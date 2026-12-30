@@ -23,7 +23,7 @@ fn main():
         while !firstClosed && monotonicMillis()<until:
             let e=gui::poll()
             match e.kind:
-                gui::EventKind.Idle:
+                Idle:
                     taskYield()
                 Click:
                     if e.widget==button.id:

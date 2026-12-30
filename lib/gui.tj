@@ -91,7 +91,7 @@ fn onClick(dispatcher: gui::Dispatcher, widget: gui::Widget, action: Callable[gu
 
 fn dispatch(dispatcher: gui::Dispatcher, event: gui::Event) -> bool:
     match event.kind:
-        gui::EventKind.Click:
+        Click:
             for binding in dispatcher.bindings:
                 if binding.widget == event.widget:
                     binding.action(event)
@@ -136,7 +136,7 @@ fn setProgress(control: gui::Progress, value: int):
         throw "invalid GUI progress"
 
 fn getProgress(control: gui::Progress) -> int:
-    return toInt(gui::get(control.widget))
+    return parseInt(gui::get(control.widget))
 
 # Windows share a single main-task event pump. A Closed event identifies the
 # destroyed window in event.widget; zero means no windows remain.
@@ -150,7 +150,7 @@ fn openWindow(title: string, width: int, height: int) -> gui::Window:
     return gui::Window{id: id}
 
 fn activeWindow() -> gui::Window:
-    return gui::Window{id: toInt(guiNativeQuery(7, 0, ""))}
+    return gui::Window{id: parseInt(guiNativeQuery(7, 0, ""))}
 
 fn useWindow(window: gui::Window) -> bool:
     return guiNativeCommand(2, window.id, "", 0, 0, 0, 0, 0) > 0
@@ -160,7 +160,7 @@ fn closeWindow(window: gui::Window) -> bool:
 
 fn windowSize(window: gui::Window) -> (int, int):
     let parts = split(guiNativeQuery(5, window.id, ""), " ")
-    return toInt(parts[0]), toInt(parts[1])
+    return parseInt(parts[0]), parseInt(parts[1])
 
 fn backend() -> string:
     return guiNativeQuery(8, 0, "")
@@ -191,7 +191,7 @@ fn fontSize(widget: gui::Widget, size: int) -> bool:
     return guiNativeCommand(14, widget.id, "", size, 0, 0, 0, 0) > 0
 
 fn measureText(text: string) -> int:
-    return toInt(guiNativeQuery(6, 0, text))
+    return parseInt(guiNativeQuery(6, 0, text))
 
 fn setClipboard(text: string) -> bool:
     return guiNativeCommand(9, 0, text, 0, 0, 0, 0, 0) > 0
@@ -269,11 +269,11 @@ fn shortcut(widget: gui::Widget, key: string) -> bool:
 fn measureTextSize(text: string, size: int) -> int:
     if size < 8 || size > 72:
         throw "invalid GUI font size"
-    return toInt(guiNativeQuery(6, size, text))
+    return parseInt(guiNativeQuery(6, size, text))
 
 # macOS backing scale in thousandths. X11 uses pixel coordinates (1000).
 fn scale(window: gui::Window) -> int:
-    return toInt(guiNativeQuery(9, window.id, ""))
+    return parseInt(guiNativeQuery(9, window.id, ""))
 
 fn show(widget: gui::Widget, visible: bool) -> bool:
     var v = 0
@@ -317,7 +317,7 @@ fn replaceItems(control: gui::List, values: []string) -> bool:
     return true
 
 fn selection(control: gui::List) -> int:
-    return toInt(gui::get(control.widget))
+    return parseInt(gui::get(control.widget))
 
 fn select(control: gui::List, index: int) -> bool:
     if index < 0 || index >= control.count:
@@ -445,7 +445,7 @@ fn table(layout: gui::Layout, columns: []string, rows: [][]string, height: int) 
     return gui::Table{widget: gui::add(layout, 9, text, height), count: len(rows)}
 
 fn selectedRow(table: gui::Table) -> int:
-    return toInt(gui::get(table.widget))
+    return parseInt(gui::get(table.widget))
 
 fn selectRow(table: gui::Table, index: int) -> bool:
     if index < 0 || index >= table.count:
@@ -482,7 +482,7 @@ fn selectTab(tabs: gui::Tabs, index: int):
 
 fn tabEvent(tabs: gui::Tabs, event: gui::Event) -> bool:
     match event.kind:
-        gui::EventKind.Click:
+        Click:
             var i = 0
             while i < len(tabs.buttons):
                 if tabs.buttons[i].id == event.widget:

@@ -131,6 +131,8 @@ fn sirSourceTypeID(ast: ASTStore, id: int, registry: SIRRegistry) -> string:
         return ""
     # Nominal object ABI names remain a serialization bridge.
     let typ=astTypeName(ast,id)
+    if typ=="Task" || typ=="Error":
+        return sirRuntimeType(typ)
     if len(typ)>4096:
         return ""
     if sirCount(registry.objectByType,"object."+typ)>0:
@@ -507,25 +509,25 @@ fn sirExpr(ast: ASTStore, f: SIRFunction, bindings: SIRBindings, e: int, cursor:
         var op = 0
         if ast.texts[e] == "+":
             op = sirOpAdd()
-        else if ast.texts[e] == "-":
+        elif ast.texts[e] == "-":
             op = sirOpSub()
-        else if ast.texts[e] == "*":
+        elif ast.texts[e] == "*":
             op = sirOpMul()
-        else if ast.texts[e] == "/":
+        elif ast.texts[e] == "/":
             op = sirOpDiv()
-        else if ast.texts[e] == "%":
+        elif ast.texts[e] == "%":
             op = sirOpRem()
-        else if ast.texts[e] == "==":
+        elif ast.texts[e] == "==":
             op = sirOpEq()
-        else if ast.texts[e] == "!=":
+        elif ast.texts[e] == "!=":
             op = sirOpNe()
-        else if ast.texts[e] == "<":
+        elif ast.texts[e] == "<":
             op = sirOpSlt()
-        else if ast.texts[e] == "<=":
+        elif ast.texts[e] == "<=":
             op = sirOpSle()
-        else if ast.texts[e] == ">":
+        elif ast.texts[e] == ">":
             op = sirOpSgt()
-        else if ast.texts[e] == ">=":
+        elif ast.texts[e] == ">=":
             op = sirOpSge()
         if op == 0:
             return sirUnsupported()
@@ -567,7 +569,7 @@ fn sirExpr(ast: ASTStore, f: SIRFunction, bindings: SIRBindings, e: int, cursor:
             if typ == "i1" && op != sirOpEq() && op != sirOpNe():
                 return sirUnsupported()
             typ = "i1"
-        else if typ == "i1" || (op == sirOpRem() && typ != "i64"):
+        elif typ == "i1" || (op == sirOpRem() && typ != "i64"):
             return sirUnsupported()
         let id = sirEmit2(f, cursor.block, typ, op, "", sirExprID(left), sirExprID(right))
         return sirExprResult(f,id,typ)
@@ -773,8 +775,8 @@ fn sirExpr(ast: ASTStore, f: SIRFunction, bindings: SIRBindings, e: int, cursor:
             let arg=sirExprAs(ast,f,bindings,astEdgeGet(ast,edges,2),cursor,depth+1,sirSignatureParam(sig,0))
             if sirExprType(f,arg)!=sirSignatureParam(sig,0):
                 return sirUnsupported()
-            let handle=sirRead1(f,cursor.block,"box.i64",sirOpTaskSpawn(),workerName,sirStorage(f,cursor.block,arg))
-            return sirExprResult(f,sirEmit1(f,cursor.block,"i64", sirOpUnbox(),"", handle),"i64")
+            let handle=sirRead1(f,cursor.block,"task",sirOpTaskSpawn(),workerName,sirStorage(f,cursor.block,arg))
+            return sirExprResult(f,handle,"task")
         if f.signatures.extended && name=="asType" && edgeCount==3:
             let target=astEdgeGet(ast,edges,2)
             if compilerPackedGet(ast.kinds,target)!=kindString():
@@ -909,13 +911,13 @@ fn sirCompound(f:SIRFunction,block:int,typ:string,old:int,value:int,operator:str
     var op=0
     if operator=="+=" || operator=="++":
         op = sirOpAdd()
-    else if operator=="-=" || operator=="--":
+    elif operator=="-=" || operator=="--":
         op = sirOpSub()
-    else if operator=="*=":
+    elif operator=="*=":
         op = sirOpMul()
-    else if operator=="/=":
+    elif operator=="/=":
         op = sirOpDiv()
-    else if operator=="%=":
+    elif operator=="%=":
         op = sirOpRem()
     if op==0 || (typ!="i64" && typ!="double") || (op == sirOpRem() && typ!="i64"):
         return -1
@@ -953,7 +955,7 @@ fn sirStatements(ast: ASTStore, f: SIRFunction, bindings: SIRBindings, body: int
                 id=sirEmit0(f,cursor.block,typ,sirOpConst(),literal)
             if !sirDeclare(f,bindings,cursor.block,ast.texts[s],sirExprResult(f,id,typ),true,astSymbolID(ast,s)):
                 return sirBadStatement(ast,f,s)
-        else if statementKind == kindVar() && edgeCount == 1:
+        elif statementKind == kindVar() && edgeCount == 1:
             let declared = compilerPackedGet(ast.typeRefs,s)
             let want=sirSourceTypeID(ast,declared,f.signatures)
             let value = sirExprAs(ast, f, bindings, astEdgeGet(ast,edges, 0), cursor, 0,want)
@@ -961,7 +963,7 @@ fn sirStatements(ast: ASTStore, f: SIRFunction, bindings: SIRBindings, body: int
                 return sirBadStatement(ast,f,s)
             if !sirDeclare(f, bindings, cursor.block, ast.texts[s], value, (compilerPackedGet(ast.mutables, s) != 0),astSymbolID(ast,s)):
                 return sirBadStatement(ast,f,s)
-        else if statementKind == kindAssign() && edgeCount == 2 && compilerPackedGet(ast.kinds, astEdgeGet(ast,edges, 0)) == kindName():
+        elif statementKind == kindAssign() && edgeCount == 2 && compilerPackedGet(ast.kinds, astEdgeGet(ast,edges, 0)) == kindName():
             let name = ast.texts[astEdgeGet(ast,edges, 0)]
             if ast.texts[s] == ":=":
                 let value = sirExpr(ast, f, bindings, astEdgeGet(ast,edges, 1), cursor, 0)
@@ -990,20 +992,20 @@ fn sirStatements(ast: ASTStore, f: SIRFunction, bindings: SIRBindings, body: int
                     var op = 0
                     if ast.texts[s] == "+=" || ast.texts[s] == "++":
                         op = sirOpAdd()
-                    else if ast.texts[s] == "-=" || ast.texts[s] == "--":
+                    elif ast.texts[s] == "-=" || ast.texts[s] == "--":
                         op = sirOpSub()
-                    else if ast.texts[s] == "*=":
+                    elif ast.texts[s] == "*=":
                         op = sirOpMul()
-                    else if ast.texts[s] == "/=":
+                    elif ast.texts[s] == "/=":
                         op = sirOpDiv()
-                    else if ast.texts[s] == "%=":
+                    elif ast.texts[s] == "%=":
                         op = sirOpRem()
                     if op == 0 || bindingType == "i1" || (op == sirOpRem() && bindingType != "i64"):
                         return sirBadStatement(ast,f,s)
                     let old = sirEmit1(f, cursor.block, bindingType, sirOpLoad(), "", bindingID)
                     id = sirEmit2(f, cursor.block, bindingType, op, "", old, id)
                 sirEmit2(f, cursor.block, "void", sirOpStore(), "", bindingID, id)
-        else if statementKind == kindAssign() && edgeCount == 2 && (ast.texts[s] == "=" || f.signatures.extended):
+        elif statementKind == kindAssign() && edgeCount == 2 && (ast.texts[s] == "=" || f.signatures.extended):
             let target = astEdgeGet(ast,edges, 0)
             if compilerPackedGet(ast.kinds, target) == kindField():
                 let obj = sirExpr(ast, f, bindings, astEdgeGet(ast,compilerPackedGet(ast.children,target), 0), cursor, 0)
@@ -1024,7 +1026,7 @@ fn sirStatements(ast: ASTStore, f: SIRFunction, bindings: SIRBindings, body: int
                 else:
                     let boxed = sirStorage(f, cursor.block, value)
                     sirEmit2(f, cursor.block, "void", sirOpFieldWrite(), ast.texts[target], sirExprID(obj), boxed)
-            else if compilerPackedGet(ast.kinds, target) == kindIndex():
+            elif compilerPackedGet(ast.kinds, target) == kindIndex():
                 let obj = sirExpr(ast, f, bindings, astEdgeGet(ast,compilerPackedGet(ast.children,target), 0), cursor, 0)
                 var elem = sirMapElem(sirExprType(f,obj))
                 var keyType = sirMapKey(sirExprType(f,obj))
@@ -1062,7 +1064,7 @@ fn sirStatements(ast: ASTStore, f: SIRFunction, bindings: SIRBindings, body: int
                 sirEmit3(f, cursor.block, "void", op, literal, sirExprID(obj),kb,vb)
             else:
                 return sirBadStatement(ast,f,s)
-        else if statementKind==kindTry() && f.signatures.extended:
+        elif statementKind==kindTry() && f.signatures.extended:
             let outer=f.handler
             let caught=sirAddBlock(f)
             f.handler=caught
@@ -1089,7 +1091,7 @@ fn sirStatements(ast: ASTStore, f: SIRFunction, bindings: SIRBindings, body: int
                 if b>=0:
                     sirBranch(f,b,join)
                 cursor.block=join
-        else if statementKind==kindThrow() && edgeCount==1 && f.signatures.extended:
+        elif statementKind==kindThrow() && edgeCount==1 && f.signatures.extended:
             let value=sirExpr(ast,f,bindings,astEdgeGet(ast,edges,0),cursor,0)
             if !sirValueType(sirExprType(f,value)):
                 return sirBadStatement(ast,f,s)
@@ -1099,7 +1101,7 @@ fn sirStatements(ast: ASTStore, f: SIRFunction, bindings: SIRBindings, body: int
             else:
                 f.blocks[cursor.block].end=SIRTerminator{kind:"raise",value:raised,targets:[]int{}}
             cursor.block=-1
-        else if statementKind == kindReturn() && edgeCount == 1:
+        elif statementKind == kindReturn() && edgeCount == 1:
             if sirSignatureResult(f.signature)=="unit" && compilerPackedGet(ast.kinds,astEdgeGet(ast,edges,0))==kindEmpty():
                 let id=sirRead0(f,cursor.block,"unit",sirOpNull(),"")
                 f.blocks[cursor.block].end=SIRTerminator{kind:"ret",value:id,targets:[]int{}}
@@ -1111,7 +1113,7 @@ fn sirStatements(ast: ASTStore, f: SIRFunction, bindings: SIRBindings, body: int
                 return sirBadStatement(ast,f,s)
             f.blocks[cursor.block].end = SIRTerminator{kind: "ret", value: sirExprID(value), targets: []int{}}
             cursor.block = -1
-        else if statementKind == kindIf() && edgeCount >= 2:
+        elif statementKind == kindIf() && edgeCount >= 2:
             let condition=astEdgeGet(ast,edges,0)
             if f.signatures.extended && compilerPackedGet(ast.kinds,condition)==kindBool():
                 var chosen=edges
@@ -1139,14 +1141,14 @@ fn sirStatements(ast: ASTStore, f: SIRFunction, bindings: SIRBindings, body: int
                 return sirBadStatement(ast,f,s)
             if a < 0:
                 cursor.block = b
-            else if b < 0:
+            elif b < 0:
                 cursor.block = a
             else:
                 let join = sirAddBlock(f)
                 sirBranch(f, a, join)
                 sirBranch(f, b, join)
                 cursor.block = join
-        else if statementKind == kindWhile() && edgeCount >= 1:
+        elif statementKind == kindWhile() && edgeCount >= 1:
             let head = sirAddBlock(f)
             let run = sirAddBlock(f)
             let exit = sirAddBlock(f)
@@ -1166,7 +1168,7 @@ fn sirStatements(ast: ASTStore, f: SIRFunction, bindings: SIRBindings, body: int
             if tail >= 0:
                 sirBranch(f, tail, head)
             cursor.block = exit
-        else if statementKind == kindFor() && edgeCount >= 3:
+        elif statementKind == kindFor() && edgeCount >= 3:
             let local = sirCopyBindings(bindings)
             if compilerPackedGet(ast.kinds, astEdgeGet(ast,edges, 0)) != kindEmpty():
                 let initialized = sirStatements(ast, f, local, edges, 0, 1, cursor.block, depth + 1, loopExit, loopNext)
@@ -1200,7 +1202,7 @@ fn sirStatements(ast: ASTStore, f: SIRFunction, bindings: SIRBindings, body: int
                 postEnd = advanced
             sirBranch(f, postEnd, head)
             cursor.block = exit
-        else if statementKind == kindBreak() || statementKind == kindContinue():
+        elif statementKind == kindBreak() || statementKind == kindContinue():
             if loopExit < 0 || loopNext < 0:
                 return sirBadStatement(ast,f,s)
             var target = loopExit
@@ -1208,7 +1210,7 @@ fn sirStatements(ast: ASTStore, f: SIRFunction, bindings: SIRBindings, body: int
                 target = loopNext
             sirBranch(f, cursor.block, target)
             cursor.block = -1
-        else if statementKind == kindExpr() && edgeCount == 1:
+        elif statementKind == kindExpr() && edgeCount == 1:
             let value = sirExpr(ast, f, bindings, astEdgeGet(ast,edges, 0), cursor, 0)
             if !sirValueType(sirExprType(f,value)):
                 return sirBadStatement(ast,f,s)
@@ -1285,7 +1287,7 @@ fn sirPrivateMethod(ast: ASTStore, className: string, m: int, registry: SIRRegis
         if result != "void" || !schema.classConstructible:
             return bad
         result = "i64"
-    else if !sirScalarType(result):
+    elif !sirScalarType(result):
         return bad
     var params: []string = [receiver]
     var i = 0
@@ -1314,7 +1316,7 @@ fn sirPrivateMethod(ast: ASTStore, className: string, m: int, registry: SIRRegis
             return bad
         let zero = sirEmit0(f,0,"i64",sirOpConst(),"0")
         f.blocks[0].end = SIRTerminator{kind: "ret", value: zero, targets: []int{}}
-    else if tail >= 0:
+    elif tail >= 0:
         return bad
     if len(f.handlers)>0 || !sirVerifyFast(f).ok:
         return bad

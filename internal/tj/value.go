@@ -18,6 +18,7 @@ const (
 	ValueString
 	ValueObject
 	ValueBytes
+	ValueTask
 )
 
 type TJValue struct {
@@ -42,6 +43,8 @@ func (v TJValue) String() string {
 			return "true"
 		}
 		return "false"
+	case ValueTask:
+		return "<task>"
 	case ValueInt:
 		return fmt.Sprint(v.I)
 	case ValueFloat:
@@ -63,6 +66,7 @@ const (
 	ObjectFrame
 	ObjectCell
 	ObjectBytearray
+	ObjectError
 )
 
 type TJMapEntry struct{ Key, Value TJValue }
@@ -231,7 +235,7 @@ func EqualValue(a, b TJValue) bool {
 		return true
 	case ValueBool:
 		return a.B == b.B
-	case ValueInt:
+	case ValueInt, ValueTask:
 		return a.I == b.I
 	case ValueFloat:
 		return a.F == b.F || math.IsNaN(a.F) && math.IsNaN(b.F)
@@ -297,6 +301,8 @@ func (m *TJMemory) Format(v TJValue) string {
 			return "true"
 		}
 		return "false"
+	case ValueTask:
+		return "<task>"
 	case ValueInt:
 		return fmt.Sprint(v.I)
 	case ValueFloat:
@@ -325,6 +331,8 @@ func (m *TJMemory) Format(v TJValue) string {
 			return "<" + o.TypeName + ">"
 		case ObjectBytearray:
 			return fmt.Sprintf("bytearray(%d)", len(o.Binary))
+		case ObjectError:
+			return m.Format(o.Array[1])
 		case ObjectFrame:
 			return "<frame>"
 		case ObjectCell:

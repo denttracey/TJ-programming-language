@@ -939,7 +939,7 @@ fn downloadErrorFromCategory(category: string, message: string) -> DownloadError
 
 fn describeDownloadError(error: DownloadError) -> DownloadDiagnostic:
     match error:
-        DownloadError.InvalidOptions(message):
+        InvalidOptions(message):
             return DownloadDiagnostic{category: "options", message: message}
         InvalidMetadata(message):
             return DownloadDiagnostic{category: "metadata", message: message}
@@ -971,3 +971,10 @@ fn downloadFailure(error: DownloadError, report: DownloadReport) -> Result[Downl
 
 fn btDownloadResult(torrent: Torrent, destination: string, options: BTDownloadOptions) -> Result[DownloadReport, DownloadFailure]:
     return btClientDownloadWithSeedOptions(torrent, destination, options.maxPeers, options.maxTicks, options.connectTimeoutMs, options.refreshTicks, options.dhtMaxQueries, options.seedSeconds)
+
+fn btDownload(torrent: Torrent, destination: string, options: BTDownloadOptions) -> DownloadReport:
+    match btDownloadResult(torrent, destination, options):
+        Ok(report):
+            return report
+        Err(failure):
+            throw failure

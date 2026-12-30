@@ -168,7 +168,7 @@ fn sirEffectParam(f: SIRFunction, p: int, effect: SIRParamEffects, summaries: []
                                 again = true
                         if effect.retain && sirEffectMark(f.typeArena,origins, ins, "*"):
                             again = true
-                    else if sirInstOp(f.typeArena,ins) == sirOpFieldWrite() || sirInstOp(f.typeArena,ins) == sirOpScalarFieldWrite() || sirInstOp(f.typeArena,ins) == sirOpArrayWrite() || sirInstOp(f.typeArena,ins) == sirOpMapWrite():
+                    elif sirInstOp(f.typeArena,ins) == sirOpFieldWrite() || sirInstOp(f.typeArena,ins) == sirOpScalarFieldWrite() || sirInstOp(f.typeArena,ins) == sirOpArrayWrite() || sirInstOp(f.typeArena,ins) == sirOpMapWrite():
                         var field = sirInstLiteral(f.typeArena,ins)
                         if sirInstOp(f.typeArena,ins) != sirOpFieldWrite() && sirInstOp(f.typeArena,ins) != sirOpScalarFieldWrite():
                             field = "*"
@@ -183,7 +183,7 @@ fn sirEffectParam(f: SIRFunction, p: int, effect: SIRParamEffects, summaries: []
                                 effect.retain = true
                                 again = true
                             a += 1
-                    else if sirInstOp(f.typeArena,ins) == sirOpObjectNew() || sirInstOp(f.typeArena,ins) == sirOpScalarObjectNew() || sirInstOp(f.typeArena,ins) == sirOpClassNew() || sirInstOp(f.typeArena,ins) == sirOpArrayNew() || sirInstOp(f.typeArena,ins) == sirOpMapNew():
+                    elif sirInstOp(f.typeArena,ins) == sirOpObjectNew() || sirInstOp(f.typeArena,ins) == sirOpScalarObjectNew() || sirInstOp(f.typeArena,ins) == sirOpClassNew() || sirInstOp(f.typeArena,ins) == sirOpArrayNew() || sirInstOp(f.typeArena,ins) == sirOpMapNew():
                         var a = 0
                         while a < sirInstArgCount(f.typeArena,ins):
                             if origins[sirInstArgGet(f.typeArena,ins,a)] != "":
@@ -193,7 +193,7 @@ fn sirEffectParam(f: SIRFunction, p: int, effect: SIRParamEffects, summaries: []
                                 if sirEffectMark(f.typeArena,origins, ins, "*"):
                                     again = true
                             a += 1
-                    else if sirInstOp(f.typeArena,ins) == sirOpCall():
+                    elif sirInstOp(f.typeArena,ins) == sirOpCall():
                         let callee = summaries[names[sirInstLiteral(f.typeArena,ins)] - 1]
                         var a = 0
                         while a < sirInstArgCount(f.typeArena,ins):
@@ -256,7 +256,7 @@ fn sirAnalyzeEffects(functions: []SIRFunction) -> SIRModuleEffects:
                 let ins = compilerPackedGet(f.blocks[bi].instructions,ii)
                 if sirInstOp(f.typeArena,ins) == sirOpMethodCall() || sirInstOp(f.typeArena,ins) == sirOpClassInit() || sirInstOp(f.typeArena,ins) == sirOpRootLoad() || sirInstOp(f.typeArena,ins) == sirOpRootStore() || (sirRuntimeOperation(sirInstOp(f.typeArena,ins))):
                     result.functions[i].opaque = true
-                else if sirInstOp(f.typeArena,ins) == sirOpCall():
+                elif sirInstOp(f.typeArena,ins) == sirOpCall():
                     let j = sirCount(names, sirInstLiteral(f.typeArena,ins)) - 1
                     if j < 0:
                         result.functions[i].opaque = true

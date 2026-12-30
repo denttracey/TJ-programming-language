@@ -182,8 +182,8 @@ fn decode(data: bytes, limit: int) -> []archive::Entry:
 fn read(path: string) -> []archive::Entry:
     return zipfile::decode(readBytes(path), 16777216)
 
-fn write(path: string, entries: []archive::Entry) -> bool:
-    return writeBytes(path, zipfile::encode(entries))
+fn write(path: string, entries: []archive::Entry):
+    writeBytes(path, zipfile::encode(entries))
 
 # ZIP64 keeps sizes and offsets in the extended information field. Classic
 # readers can recognize the archive through the end record's sentinel values.

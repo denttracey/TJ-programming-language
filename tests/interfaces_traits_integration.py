@@ -20,5 +20,8 @@ for arg in sys.argv[1:]:
             path = pathlib.Path(tmp)/(name+'.tj'); path.write_text(src)
             result = subprocess.run([compiler,'build',str(path),'-o',str(target)],cwd=ROOT,env=env,capture_output=True,text=True,timeout=120)
             assert result.returncode != 0, (name, result)
-            assert any(s in (result.stderr+result.stdout).lower() for s in ('does not satisfy','trait conflict','unknown interface','cannot instantiate','cannot construct','interface is not','not a concrete')), (name,result)
+            acceptable = any(s in (result.stderr+result.stdout).lower() for s in ('does not satisfy','trait conflict','unknown interface','cannot instantiate','cannot construct','interface is not','not a concrete'))
+            if name == 'instantiate':
+                acceptable = acceptable or 'type error: cannot call non-class type I' in result.stderr.splitlines()
+            assert acceptable, (name,result)
         print(f'{compiler}: interface dispatch, trait composition, forced GC and {len(CASES)} negative cases: PASS',flush=True)

@@ -1718,7 +1718,7 @@ void tj_gc_leave(void *storage) {
     tj_gc_frames = frame->prev;
 }
 static int tj_heap_cmp(const void *a, const void *b) {
-    uintptr_t x = (uintptr_t)*(TJHeap *const *)a, y = (uintptr_t)*(TJHeap *const *)b;
+    uintptr_t x = (uintptr_t) * (TJHeap *const *)a, y = (uintptr_t) * (TJHeap *const *)b;
     return (x > y) - (x < y);
 }
 typedef struct {
@@ -1960,10 +1960,14 @@ struct V {
         Map m;
         Obj o;
         Bytes bytes;
+        struct {
+            V *code;
+            V *message;
+        } error;
     } x;
 };
 V *tj_throw(V *value);
-enum { N, B, I, F, S, A, M, O, Y, Z };
+enum { N, B, I, F, S, A, M, O, Y, Z, TJ_TASK_HANDLE, TJ_ERROR_VALUE };
 enum { TJ_VALUE_SEALED = 1u, TJ_VALUE_SHALLOW_SEALED = 2u };
 /* Checked element capacity. Zero means the requested byte size is impossible. */
 static size_t tj_grow_cap(size_t cap, size_t need, size_t elem_size) {
@@ -2031,14 +2035,17 @@ TJ_PTR_ALIGNED(x.o.vals);
 TJ_PTR_ALIGNED(x.o.type);
 TJ_PTR_ALIGNED(x.o.scalars);
 TJ_PTR_ALIGNED(x.bytes.p);
-static const uint16_t tj_value_layouts[] = {[S] = TJ_PTR_BIT(x.s),
-                                            [A] = TJ_PTR_BIT(x.a.a),
-                                            [M] = TJ_PTR_BIT(x.m.k) | TJ_PTR_BIT(x.m.v) |
-                                                  TJ_PTR_BIT(x.m.slots),
-                                            [O] = TJ_PTR_BIT(x.o.names) | TJ_PTR_BIT(x.o.vals) |
-                                                  TJ_PTR_BIT(x.o.type) | TJ_PTR_BIT(x.o.scalars),
-                                            [Y] = TJ_PTR_BIT(x.bytes.p),
-                                            [Z] = TJ_PTR_BIT(x.bytes.p)};
+TJ_PTR_ALIGNED(x.error.code);
+TJ_PTR_ALIGNED(x.error.message);
+static const uint16_t tj_value_layouts[] = {
+    [S] = TJ_PTR_BIT(x.s),
+    [A] = TJ_PTR_BIT(x.a.a),
+    [M] = TJ_PTR_BIT(x.m.k) | TJ_PTR_BIT(x.m.v) | TJ_PTR_BIT(x.m.slots),
+    [O] = TJ_PTR_BIT(x.o.names) | TJ_PTR_BIT(x.o.vals) | TJ_PTR_BIT(x.o.type) |
+          TJ_PTR_BIT(x.o.scalars),
+    [Y] = TJ_PTR_BIT(x.bytes.p),
+    [Z] = TJ_PTR_BIT(x.bytes.p),
+    [TJ_ERROR_VALUE] = TJ_PTR_BIT(x.error.code) | TJ_PTR_BIT(x.error.message)};
 /* High bit reserved for an exact traced reference tail in compiler structs.
  * The tail belongs to the same heap object, so its write barrier uses the
  * object base. No interior pointer is passed to the allocation/barrier API. */
@@ -3360,7 +3367,7 @@ static int tj_mutable_tag(int t) {
     return t == A || t == M || t == O || t == Z;
 }
 static V *tj_make_at(int t, unsigned flags, unsigned line, const char *function) {
-    if (t == N || t == B || t == I || t == F)
+    if (t == N || t == B || t == I || t == F || t == TJ_TASK_HANDLE)
         flags |= TJ_ALLOC_ATOMIC;
     V *v = tj_heap_alloc_at(sizeof(V), flags, line, function);
     if (!v) {
@@ -3389,8 +3396,6 @@ static V *tj_box_byte(unsigned char x);
 
 V *tj_int(long long x) {
     if (!tj_compiler_cache_enabled) {
-        if ((uint64_t)x <= UINT8_MAX)
-            return tj_box_byte((unsigned char)x);
         V *v = make(I);
         v->x.i = x;
         return v;
@@ -4365,6 +4370,12 @@ static void sb_value(StrBuf *b, V *v, int nested, int depth) {
         snprintf(numbuf, sizeof numbuf, "%.15g", v->x.f);
         sb_add(b, numbuf);
         break;
+    case TJ_TASK_HANDLE:
+        sb_add(b, "<task>");
+        break;
+    case TJ_ERROR_VALUE:
+        sb_value(b, v->x.error.message, nested, depth + 1);
+        break;
     case S:
         if (nested) {
             sb_add(b, "\"");
@@ -4491,10 +4502,36 @@ static int eq(V *a, V *b) {
         return a == b;
     }
 }
-/* Native scalar arithmetic, with no allocation or GC interaction. */
+V *tj_raise_library_error(V *code, V *message) {
+    if (!code || code->tag != S || !message || message->tag != S)
+        return tj_throw(tj_string("raiseError expects a code and message"));
+    V *error = make(TJ_ERROR_VALUE);
+    error->x.error.code = code;
+    error->x.error.message = message;
+    return tj_throw(error);
+}
+
+static V *tj_builtin_error(const char *code, const char *message) {
+    return tj_raise_library_error(tj_string_copy(code, strlen(code)),
+                                  tj_string_copy(message, strlen(message)));
+}
+
+V *tj_error_code(V *error) {
+    if (!error || error->tag != TJ_ERROR_VALUE)
+        return tj_builtin_error("TypeMismatch", "expected Error");
+    return error->x.error.code;
+}
+
+V *tj_error_message(V *error) {
+    if (!error || error->tag != TJ_ERROR_VALUE)
+        return tj_builtin_error("TypeMismatch", "expected Error");
+    return error->x.error.message;
+}
+
+/* Native scalar arithmetic allocates only when raising a checked error. */
 int64_t tj_int_div(int64_t a, int64_t b) {
     if (!b) {
-        tj_throw(tj_string("division by zero"));
+        tj_builtin_error("DivisionByZero", "division by zero");
         return 0;
     }
     if (a == INT64_MIN && b == -1)
@@ -4503,7 +4540,7 @@ int64_t tj_int_div(int64_t a, int64_t b) {
 }
 int64_t tj_int_rem(int64_t a, int64_t b) {
     if (!b) {
-        tj_throw(tj_string("division by zero"));
+        tj_builtin_error("DivisionByZero", "division by zero");
         return 0;
     }
     if (a == INT64_MIN && b == -1)
@@ -4629,7 +4666,7 @@ V *tj_binary_opcode(int op, V *a, V *b) {
         return tj_int(tj_wrap_i64((uint64_t)x * (uint64_t)y));
     if (op == TJ_OP_DIV || op == TJ_OP_REM) {
         if (!y)
-            return tj_throw(tj_string("division by zero"));
+            return tj_builtin_error("DivisionByZero", "division by zero");
         return tj_int(op == TJ_OP_DIV ? tj_int_div(x, y) : tj_int_rem(x, y));
     }
     return tj_null();
@@ -12750,6 +12787,8 @@ V *tj_split(V *v, V *sep) {
 }
 
 V *tj_to_string(V *v) {
+    if (v && v->tag == TJ_ERROR_VALUE)
+        return v->x.error.message;
     if (v && v->tag == S)
         return v;
     char *tmp = str(v);
@@ -15375,7 +15414,7 @@ V *tj_is_int(V *v) {
 }
 V *tj_as_int(V *v) {
     if (!v || v->tag != I)
-        return tj_throw(tj_string("expected int in any"));
+        return tj_builtin_error("TypeMismatch", "expected int in any");
     return v;
 }
 V *tj_is_float(V *v) {
@@ -15426,6 +15465,10 @@ static int tj_matches_type(V *v, V *type) {
         return v->tag == Y;
     if (!strcmp(t, "bytearray"))
         return v->tag == Z;
+    if (!strcmp(t, "Task"))
+        return v->tag == TJ_TASK_HANDLE;
+    if (!strcmp(t, "Error"))
+        return v->tag == TJ_ERROR_VALUE;
     return tj_object_is(v, t);
 }
 V *tj_is_type(V *v, V *type) {
@@ -17246,22 +17289,22 @@ V *tj_read_bytes(V *x) {
     }
     return tj_bytes_owned(p, r);
 }
-V *tj_write_bytes(V *x, V *y) {
-    if (tj_text_has_nul(x))
-        return tj_throw(tj_string("embedded NUL in external text argument"));
-    if (x->tag != S || y->tag != Y)
-        return tj_bool(0);
-    if (tj_parallel_mode)
-        return tj_bool(
-            !tj_file_write_snapshot(x->x.s, y->x.bytes.p, y->x.bytes.n, 0, 0, 0, 0).status);
-    FILE *f = tj_regular_writer(x->x.s, 0);
-    if (!f)
-        return tj_bool(0);
-    size_t n = fwrite(y->x.bytes.p, 1, y->x.bytes.n, f);
-    int bad = n != y->x.bytes.n;
-    if (fclose(f))
-        bad = 1;
-    return tj_bool(!bad);
+V *tj_write_bytes(V *path, V *data) {
+    if (tj_text_has_nul(path))
+        return tj_builtin_error("InvalidArgument", "embedded NUL in external text argument");
+    if (!path || !data || path->tag != S || data->tag != Y)
+        return tj_builtin_error("TypeMismatch", "writeBytes expects a path and bytes");
+    if (tj_parallel_mode) {
+        TJFileJob job =
+            tj_file_write_snapshot(path->x.s, data->x.bytes.p, data->x.bytes.n, 0, 0, 0, 0);
+        return job.status ? tj_builtin_error("IOError", "cannot write binary file") : tj_null();
+    }
+    FILE *file = tj_regular_writer(path->x.s, 0);
+    if (!file)
+        return tj_builtin_error("IOError", "cannot write binary file");
+    size_t written = fwrite(data->x.bytes.p, 1, data->x.bytes.n, file);
+    int failed = fclose(file) || written != data->x.bytes.n;
+    return failed ? tj_builtin_error("IOError", "cannot write binary file") : tj_null();
 }
 
 V *tj_hex_to_text(V *x) {
@@ -26558,8 +26601,8 @@ V *tj_parse_int_checked(V *x) {
     int64_t n = 0;
     int status = tj_decimal_i64(x, &n);
     if (status != 1)
-        return tj_throw(
-            tj_string(status < 0 ? "decimal integer out of range" : "invalid decimal integer"));
+        return status < 0 ? tj_builtin_error("IntegerRange", "decimal integer out of range")
+                          : tj_builtin_error("InvalidInteger", "invalid decimal integer");
     return tj_int(n);
 }
 V *tj_to_int(V *x) {
@@ -26569,7 +26612,7 @@ V *tj_to_int(V *x) {
  * under the map's read guard, then release it before allocating an error. */
 long long tj_map_int_i64(V *map, V *key) {
     if (!map || map->tag != M || !key || key->tag != S) {
-        tj_throw(tj_string("mapInt requires a string-keyed map"));
+        tj_builtin_error("TypeMismatch", "mapInt requires a string-keyed map");
         return 0;
     }
     int guard = tj_parallel_mode && !tj_compiler_sealed(map);
@@ -26586,10 +26629,12 @@ long long tj_map_int_i64(V *map, V *key) {
         status = tj_decimal_i64(v, &n);
     if (guard)
         tj_object_read_leave(map);
-    if (status != 1)
-        tj_throw(tj_string(at < 0       ? "mapInt key does not exist"
-                           : status < 0 ? "mapInt decimal out of range"
-                                        : "mapInt value is not an integer"));
+    if (at < 0)
+        tj_builtin_error("MissingKey", "mapInt key does not exist");
+    else if (status < 0)
+        tj_builtin_error("IntegerRange", "mapInt decimal out of range");
+    else if (status == 0)
+        tj_builtin_error("InvalidInteger", "mapInt value is not an integer");
     return n;
 }
 V *tj_map_int(V *map, V *key) {
@@ -29060,8 +29105,10 @@ static void tj_process_free_vector(char **v, size_t n) {
 /* Explicit NAME=value entries; no implicit inheritance. The two-argument
  * compatibility API supplies only PATH for ordinary tool discovery. */
 static V *tj_run_process_impl(V *program, V *arguments, V *environment) {
-    if (!program || program->tag != S || !program->text_len || tj_text_has_nul(program) ||
-        !arguments || arguments->tag != A || (environment && environment->tag != A))
+    if (program && program->tag == S && tj_text_has_nul(program))
+        return tj_throw(tj_string("embedded NUL in external text argument"));
+    if (!program || program->tag != S || !program->text_len || !arguments || arguments->tag != A ||
+        (environment && environment->tag != A))
         return tj_throw(tj_string("invalid runProcess arguments"));
     size_t n = (size_t)arguments->x.a.n, m = environment ? (size_t)environment->x.a.n : 1;
     if (n > 65536 || m > 4096)
@@ -29070,11 +29117,17 @@ static V *tj_run_process_impl(V *program, V *arguments, V *environment) {
     j.argv = tj_libc_calloc(n + 2, sizeof(char *));
     j.envp = tj_libc_calloc(m + 1, sizeof(char *));
     int ok = j.argv && j.envp;
+    int embedded_nul = 0;
     if (ok)
         ok = (j.argv[0] = tj_libc_strdup(program->x.s)) != NULL;
     for (size_t i = 0; ok && i < n; ++i) {
         V *v = tj_array_box(&arguments->x.a, (int)(i));
-        ok = v && v->tag == S && !tj_text_has_nul(v) && (j.argv[i + 1] = tj_libc_strdup(v->x.s));
+        if (v && v->tag == S && tj_text_has_nul(v)) {
+            embedded_nul = 1;
+            ok = 0;
+            break;
+        }
+        ok = v && v->tag == S && (j.argv[i + 1] = tj_libc_strdup(v->x.s));
     }
     if (!environment && ok) {
         const char *path = tj_privileged_process() ? NULL : getenv("PATH");
@@ -29090,7 +29143,12 @@ static V *tj_run_process_impl(V *program, V *arguments, V *environment) {
     }
     for (size_t i = 0; environment && ok && i < m; ++i) {
         V *v = tj_array_box(&environment->x.a, (int)(i));
-        if (!v || v->tag != S || tj_text_has_nul(v)) {
+        if (!v || v->tag != S) {
+            ok = 0;
+            break;
+        }
+        if (tj_text_has_nul(v)) {
+            embedded_nul = 1;
             ok = 0;
             break;
         }
@@ -29119,7 +29177,8 @@ static V *tj_run_process_impl(V *program, V *arguments, V *environment) {
     tj_process_free_vector(j.argv, n + 1);
     tj_process_free_vector(j.envp, m);
     if (!ok)
-        return tj_throw(tj_string("invalid process arguments or environment"));
+        return tj_throw(tj_string(embedded_nul ? "embedded NUL in external text argument"
+                                               : "invalid process arguments or environment"));
     if (j.spawn_error)
         return tj_throw(tj_string(strerror(j.spawn_error)));
     if (j.wait_failed)
@@ -29154,8 +29213,11 @@ V *tj_take_error(void) {
 }
 void tj_report_error(void) {
     if (tj_pending_error) {
-        char *message = str(tj_pending_error);
-        size_t length = tj_pending_error->tag == S ? tj_pending_error->text_len : strlen(message);
+        V *value = tj_pending_error;
+        if (value->tag == TJ_ERROR_VALUE)
+            value = value->x.error.message;
+        char *message = value->tag == S ? value->x.s : str(value);
+        size_t length = value->tag == S ? value->text_len : strlen(message);
         fputs("TJ uncaught error: ", stderr);
         fwrite(message, 1, length, stderr);
         fputc('\n', stderr);
@@ -30677,10 +30739,12 @@ V *tj_task_spawn(void *fn, V *arg, int abi) {
         memset(task, 0, sizeof(*task));
         return tj_throw(tj_string("native thread creation failed"));
     }
-    return tj_int((long long)task->id);
+    V *handle = make(TJ_TASK_HANDLE);
+    handle->x.i = (long long)task->id;
+    return handle;
 }
 V *tj_task_join(V *id) {
-    if (!id || id->tag != I || id->x.i <= 0)
+    if (!id || id->tag != TJ_TASK_HANDLE || id->x.i <= 0)
         return tj_throw(tj_string("invalid task handle"));
     if (!tj_parallel_mode && tj_current_mutator->worker)
         return tj_throw(tj_string("task join is main-thread only in this preview"));
@@ -30745,7 +30809,7 @@ V *tj_task_join(V *id) {
 /* Cancellation is cooperative and sticky; it never asynchronously unwinds
  * foreign code. The callback chooses cleanup at explicit checkpoints. */
 V *tj_sync_task_cancel(V *id) {
-    if (!id || id->tag != I || id->x.i <= 0)
+    if (!id || id->tag != TJ_TASK_HANDLE || id->x.i <= 0)
         return tj_sync_error("invalid task handle");
     for (size_t i = 0; i < tj_task_slots; i++)
         if (tj_tasks[i].used && tj_tasks[i].id == (uint64_t)id->x.i) {

@@ -1185,10 +1185,12 @@ V *tj_task_spawn(void *fn, V *arg, int abi) {
         memset(task, 0, sizeof(*task));
         return tj_throw(tj_string("native thread creation failed"));
     }
-    return tj_int((long long)task->id);
+    V *handle = make(TJ_TASK_HANDLE);
+    handle->x.i = (long long)task->id;
+    return handle;
 }
 V *tj_task_join(V *id) {
-    if (!id || id->tag != I || id->x.i <= 0)
+    if (!id || id->tag != TJ_TASK_HANDLE || id->x.i <= 0)
         return tj_throw(tj_string("invalid task handle"));
     if (!tj_parallel_mode && tj_current_mutator->worker)
         return tj_throw(tj_string("task join is main-thread only in this preview"));
@@ -1253,7 +1255,7 @@ V *tj_task_join(V *id) {
 /* Cancellation is cooperative and sticky; it never asynchronously unwinds
  * foreign code. The callback chooses cleanup at explicit checkpoints. */
 V *tj_sync_task_cancel(V *id) {
-    if (!id || id->tag != I || id->x.i <= 0)
+    if (!id || id->tag != TJ_TASK_HANDLE || id->x.i <= 0)
         return tj_sync_error("invalid task handle");
     for (size_t i = 0; i < tj_task_slots; i++)
         if (tj_tasks[i].used && tj_tasks[i].id == (uint64_t)id->x.i) {

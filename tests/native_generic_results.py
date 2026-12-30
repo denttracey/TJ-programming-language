@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory(prefix='tj-generic-') as tmp:
  d=Path(tmp);src=d/'bad.tj';binary=d/'program'
  module=d/'helper.tj';main=d/'main.tj'
  module.write_text('fn helper() -> Option[int64]:\n    return Option[int64].Some(23)\n')
- main.write_text('import "helper"\nfn main():\n    let value: int? = helper()\n    match value:\n        Option[int].Some(n):\n            println(n)\n        None:\n            println(0)\n')
+ main.write_text('import "helper"\nfn main():\n    let value: int? = helper()\n    match value:\n        Some(n):\n            println(n)\n        None:\n            println(0)\n')
  for compiler in sys.argv[1:] or ['./tjc','./tjc-stage2-rebuilt']:
   for i,text in enumerate(NEGATIVE):
    src.write_text('fn main():\n    '+text+'\n');r=run([compiler,'check',src]);assert r.returncode!=0,(compiler,'accepted negative',i,r.stdout,r.stderr)

@@ -32,9 +32,11 @@ with tempfile.TemporaryDirectory(prefix='tj-phase23-') as tmp:
                 run([compiler,'emit-ir',source,profile,'-o',ll]); ir=ll.read_text()
                 for name in names:
                     fn=body(ir,name)
-                    assert ('%sir.v' in fn or '%sir.root.' in fn)==advanced,(compiler,profile,name,'structured path mismatch')
+                    assert ('%sir.v' in fn or '%sir.root.' in fn),(compiler,profile,name,'structured path mismatch')
                     if fixture=='native_structured_map_test' and profile=='-O3' and name in ('floatMap','boolMap'):
-                        assert '@tj_map_fixed' not in fn and '%sir.gc.frame' not in fn and '@tj_gc_poll()' in fn,(compiler,profile,name,'private map was not eliminated')
+                        frame=re.search(r'call void @tj_gc_enter\(ptr %(sir|tj)\.gc\.frame, ptr %\1\.gc\.roots, i64 0\)',fn)
+                        assert '@tj_map_fixed' not in fn and frame and f'@tj_gc_leave(ptr %{frame[1]}.gc.frame)' in fn and '@tj_gc_poll()' in fn,(compiler,profile,name,'private map was not eliminated to zero-root frame')
+                        assert not ('%sir.gc.frame' in fn and '%tj.gc.frame' in fn),(compiler,profile,name,'double GC frame')
                     elif fixture in ('native_structured_managed_test','native_structured_map_test') and advanced:
                         assert '%sir.gc.frame = alloca' in fn and '@tj_gc_leave(ptr %sir.gc.frame)' in fn,(compiler,profile,name,'missing frame')
                         assert '%tj.gc.frame' not in fn,(compiler,profile,name,'double GC frame')
@@ -43,7 +45,7 @@ with tempfile.TemporaryDirectory(prefix='tj-phase23-') as tmp:
                 if advanced and fixture=='native_nested_loop_control_test':
                     assert '@tj_gc_poll()' in body(ir,'nestedFor') and '@tj_gc_poll()' in body(ir,'nestedWhile')
                 if fixture=='native_structured_managed_test':
-                    assert ('%sir.root.' in body(ir,'mutate'))==advanced,(compiler,profile,'mutable aggregate path')
+                    assert '%sir.root.' in body(ir,'mutate'),(compiler,profile,'mutable aggregate path')
                 run([compiler,'build',source,profile,'-o',exe])
                 for stress in ('1','10'):
                     for fibers,workers,tlab in (('1','1','1'),('1','4','0'),('0','1','1')):

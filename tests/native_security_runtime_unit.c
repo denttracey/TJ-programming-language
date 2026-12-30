@@ -4,6 +4,12 @@ static void require(int ok, const char *message) {
     if (!ok) { fprintf(stderr, "security: %s\n", message); exit(1); }
 }
 static void take_error(void) { require(tj_has_error(), "expected exception"); (void)tj_take_error(); }
+static void take_error_message(const char *message) {
+    require(tj_has_error(), "expected exception");
+    V *error = tj_take_error();
+    require(error && error->tag == S && error->text_len == strlen(message) &&
+                !memcmp(error->x.s, message, error->text_len), message);
+}
 /* The listener is nonblocking. A successful connect does not guarantee
  * the accept queue has been populated at the instant of the next call.
  * Keep readiness failures distinct from descriptor flag failures. */
@@ -75,7 +81,32 @@ int main(int argc, char **argv) {
     roots[8]=tj_array(0); tj_push(roots[8],tj_string("TJ_TEST_EXPLICIT=yes"));
     tj_setindex(roots[7],tj_int(1),tj_string("explicit"));
     require(tj_run_process_env(roots[6],roots[7],roots[8])->x.i==0 && !tj_has_error(),"explicit environment");
-    tj_push(roots[8],tj_string("TJ_TEST_EXPLICIT=no")); (void)tj_run_process_env(roots[6],roots[7],roots[8]); take_error();
+    tj_push(roots[8],tj_string("TJ_TEST_EXPLICIT=no")); (void)tj_run_process_env(roots[6],roots[7],roots[8]);
+    take_error_message("invalid process arguments or environment");
+    const char *nul_message = "embedded NUL in external text argument";
+    roots[13] = tj_string_n("/bin/true\0ignored", sizeof("/bin/true\0ignored") - 1);
+    (void)tj_run_process(roots[13], roots[7]);
+    take_error_message(nul_message);
+    roots[14] = tj_array(0);
+    tj_push(roots[14], tj_string("--child"));
+    tj_push(roots[14], tj_string_n("default\0ignored", sizeof("default\0ignored") - 1));
+    (void)tj_run_process(roots[6], roots[14]);
+    take_error_message(nul_message);
+    roots[15] = tj_array(0);
+    tj_push(roots[15], tj_string("TJ_TEST_EXPLICIT=yes"));
+    tj_push(roots[15], tj_string_n("OTHER=value\0ignored", sizeof("OTHER=value\0ignored") - 1));
+    (void)tj_run_process_env(roots[6], roots[7], roots[15]);
+    take_error_message(nul_message);
+    tj_setindex(roots[15], tj_int(1), tj_string_n("OTHER\0ignored=value", sizeof("OTHER\0ignored=value") - 1));
+    (void)tj_run_process_env(roots[6], roots[7], roots[15]);
+    take_error_message(nul_message);
+    tj_setindex(roots[15], tj_int(1), tj_string("not-an-assignment"));
+    (void)tj_run_process_env(roots[6], roots[7], roots[15]);
+    take_error_message("invalid process arguments or environment");
+    (void)tj_run_process(tj_string(""), roots[7]);
+    take_error_message("invalid runProcess arguments");
+    roots[13] = roots[14] = roots[15] = NULL;
+    puts("process embedded NUL diagnostics: PASS");
     close(77); unsetenv("TJ_TLS_LIBRARY");
     roots[9]=tj_tcp_listen_local(tj_int(0),tj_int(4)); int listener=((V*)roots[9])->x.i;
     require_cloexec(listener, "listener close-on-exec");

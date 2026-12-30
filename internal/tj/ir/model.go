@@ -26,6 +26,8 @@ const (
 	Bytes      Type = "bytes"
 	ByteArray  Type = "bytearray"
 	Unit       Type = "unit"
+	Task       Type = "task"
+	ErrorValue Type = "error"
 )
 
 // Op is the shared numeric SSA opcode (the same IDs as sirOpcodeID in
@@ -436,11 +438,12 @@ func (f *Function) validValueType(t Type) bool {
 	}
 	return ValueType(t)
 }
+
 func ValueType(t Type) bool {
-	return ScalarType(t) || t == String || t == Any || t == Bytes || t == ByteArray || t == Unit || ArrayElem(t) != "" || MapElem(t) != "" || ObjectName(t) != ""
+	return ScalarType(t) || t == String || t == Any || t == Bytes || t == ByteArray || t == Unit || t == Task || t == ErrorValue || ArrayElem(t) != "" || MapElem(t) != "" || ObjectName(t) != ""
 }
 func ManagedType(t Type) bool {
-	return ArrayElem(t) != "" || MapElem(t) != "" || BoxElem(t) != "" || ObjectName(t) != "" || t == NullBox || t == String || t == Any || t == Bytes || t == ByteArray || t == Unit
+	return ArrayElem(t) != "" || MapElem(t) != "" || BoxElem(t) != "" || ObjectName(t) != "" || t == NullBox || t == String || t == Any || t == Bytes || t == ByteArray || t == Unit || t == Task || t == ErrorValue
 }
 func LLVMType(t Type) Type {
 	if ManagedType(t) || SlotType(t) != "" || RootSlotElem(t) != "" {
@@ -1174,7 +1177,7 @@ func (f *Function) verify(countUses bool) (map[ValueID]int, error) {
 				}
 			case TaskSpawn:
 				sig, ok := f.Signatures[in.Literal]
-				if !ok || !ValidSymbol(in.Literal) || len(args) != 1 || sig.ParamCount() != 1 || sig.Result() != Int || StorageType(sig.Param(0)) != args[0] || in.Type() != BoxType(Int) {
+				if !ok || !ValidSymbol(in.Literal) || len(args) != 1 || sig.ParamCount() != 1 || sig.Result() != Int || StorageType(sig.Param(0)) != args[0] || in.Type() != Task {
 					return bad("invalid task worker/argument")
 				}
 			case TypeCast:
@@ -1581,20 +1584,30 @@ func (f *Function) lowerTarget(executable, retained bool) (*TargetBody, error) {
 	}
 	roots := 0
 	leaf := true
+	hasPoll := false
+	onlyPoll := true
 	for _, b := range f.Blocks {
 		for _, in := range b.Instructions {
 			switch in.Op {
 			case Root, RootSlot:
 				roots++
 				leaf = false
-			case TypeCast, ErrorPending, TakeError, RaiseError, RawPacked, StringBinary, DynamicEq, TaskSpawn, RuntimeCall, Unbox, Widen, Call, Poll, Box, ArrayNew, ArrayRead, MapNew, MapRead, ObjectNew, ScalarObjectNew, FieldRead, FieldWrite, ScalarFieldWrite, MapWrite, ArrayWrite, Null, ClassNew, ClassInit, MethodCall, StringNew:
+				onlyPoll = false
+			case Poll:
 				leaf = false
+				hasPoll = true
+			case TypeCast, ErrorPending, TakeError, RaiseError, RawPacked, StringBinary, DynamicEq, TaskSpawn, RuntimeCall, Unbox, Widen, Call, Box, ArrayNew, ArrayRead, MapNew, MapRead, ObjectNew, ScalarObjectNew, FieldRead, FieldWrite, ScalarFieldWrite, MapWrite, ArrayWrite, Null, ClassNew, ClassInit, MethodCall, StringNew:
+				leaf = false
+				onlyPoll = false
 			}
 		}
 	}
+	scalarPollLeaf := false
 	if retained {
 		leaf = leaf && f.targetScalarLeaf()
+		scalarPollLeaf = executable && !leaf && hasPoll && onlyPoll && f.targetScalarLeafAllowPoll(true)
 	}
+	out.ScalarPollLeaf = scalarPollLeaf
 	physicalRoots, compactRoots := f.checkedRootSlotLayout(roots)
 	omittedRoots := intForwards
 	if retained && knob.CompilerRootAliasElision.Get() == "1" {

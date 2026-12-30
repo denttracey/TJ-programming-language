@@ -115,6 +115,8 @@ const builtinLLVMDeclarations = "declare ptr @tj_archive_byte_sum(ptr, ptr, ptr)
 	"declare ptr @tj_db_wal_publish(ptr, ptr, ptr, ptr, ptr)\n" +
 	"declare ptr @tj_db_wal_read_mark(ptr, ptr, ptr)\n" +
 	"declare ptr @tj_db_wal_reset(ptr, ptr, ptr)\n" +
+	"declare ptr @tj_error_code(ptr)\n" +
+	"declare ptr @tj_error_message(ptr)\n" +
 	"declare ptr @tj_executable_path()\n" +
 	"declare ptr @tj_exit(ptr)\n" +
 	"declare ptr @tj_file_exists(ptr)\n" +
@@ -182,6 +184,7 @@ const builtinLLVMDeclarations = "declare ptr @tj_archive_byte_sum(ptr, ptr, ptr)
 	"declare ptr @tj_print_token(ptr, ptr, ptr, ptr)\n" +
 	"declare ptr @tj_private_file_read(ptr)\n" +
 	"declare ptr @tj_private_file_replace(ptr, ptr)\n" +
+	"declare ptr @tj_raise_library_error(ptr, ptr)\n" +
 	"declare ptr @tj_read_bytes(ptr)\n" +
 	"declare ptr @tj_read_file(ptr)\n" +
 	"declare ptr @tj_read_file_bytes_at(ptr, ptr, ptr)\n" +
@@ -275,7 +278,6 @@ const builtinLLVMDeclarations = "declare ptr @tj_archive_byte_sum(ptr, ptr, ptr)
 	"declare ptr @tj_tls_read(ptr, ptr, ptr)\n" +
 	"declare ptr @tj_tls_resumed(ptr)\n" +
 	"declare ptr @tj_tls_write(ptr, ptr, ptr)\n" +
-	"declare ptr @tj_to_int(ptr)\n" +
 	"declare ptr @tj_to_string(ptr)\n" +
 	"declare ptr @tj_udp_exchange_hex(ptr, ptr, ptr, ptr)\n" +
 	"declare ptr @tj_unix_millis()\n" +
@@ -402,6 +404,8 @@ var builtinLLVMDeclarationRecords = [][]string{
 	{"tj_db_wal_publish", "ptr", "ptr", "ptr", "ptr", "ptr", "ptr"},
 	{"tj_db_wal_read_mark", "ptr", "ptr", "ptr", "ptr"},
 	{"tj_db_wal_reset", "ptr", "ptr", "ptr", "ptr"},
+	{"tj_error_code", "ptr", "ptr"},
+	{"tj_error_message", "ptr", "ptr"},
 	{"tj_executable_path", "ptr"},
 	{"tj_exit", "ptr", "ptr"},
 	{"tj_file_exists", "ptr", "ptr"},
@@ -469,6 +473,7 @@ var builtinLLVMDeclarationRecords = [][]string{
 	{"tj_print_token", "ptr", "ptr", "ptr", "ptr", "ptr"},
 	{"tj_private_file_read", "ptr", "ptr"},
 	{"tj_private_file_replace", "ptr", "ptr", "ptr"},
+	{"tj_raise_library_error", "ptr", "ptr", "ptr"},
 	{"tj_read_bytes", "ptr", "ptr"},
 	{"tj_read_file", "ptr", "ptr"},
 	{"tj_read_file_bytes_at", "ptr", "ptr", "ptr", "ptr"},
@@ -562,7 +567,6 @@ var builtinLLVMDeclarationRecords = [][]string{
 	{"tj_tls_read", "ptr", "ptr", "ptr", "ptr"},
 	{"tj_tls_resumed", "ptr", "ptr"},
 	{"tj_tls_write", "ptr", "ptr", "ptr", "ptr"},
-	{"tj_to_int", "ptr", "ptr"},
 	{"tj_to_string", "ptr", "ptr"},
 	{"tj_udp_exchange_hex", "ptr", "ptr", "ptr", "ptr", "ptr"},
 	{"tj_unix_millis", "ptr"},

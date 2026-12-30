@@ -35,7 +35,7 @@ fn main():
     let ready = channelCreate(4)
     let resume = channelCreate(4)
     let boxes: []GenBox = []GenBox{}
-    let jobs: []int = []int{}
+    let jobs: []Task = []Task{}
     let shared = [0, 0, 0, 0]
     let sharedLookup: map[int]int = {100: 0, 200: 0, 300: 0, 400: 0}
     var i = 0

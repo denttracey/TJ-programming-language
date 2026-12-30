@@ -4,6 +4,7 @@ cd "$(dirname "$0")/../.."
 if [ "$#" -eq 0 ]; then set -- ./tjc ./tjc-stage2-rebuilt; fi
 python3 scripts/bootstrap/generate-builtins.py --check
 python3 tests/native_language_semantics.py "$@"
+python3 tests/native_elif_only.py "$@"
 python3 tests/native_language_safety.py "$@"
 python3 scripts/bootstrap/generate-unicode.py --check
 python3 tests/native_language_core.py "$@"

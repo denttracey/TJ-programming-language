@@ -1,31 +1,56 @@
+# Phase 6 R56.1 verification and diagnostic maintenance preview
+
+- `2bc5069`: validate documentation fragments (including historical anchors), repair links and restore library/compiler reference details.
+- `bbda3c1`: account for permanent boolean and byte roots in the packed-storage test without changing GC behavior.
+- `695d265`: use the standard embedded-NUL diagnostic for native process executable paths, argv and environment entries, retaining pre-exec rejection and cleanup.
+- `46a8efd`: restore complete language-safety builtin sample coverage; both compilers pass 249 valid signatures, 393 negative cases and 18 native GC/profile executions each.
+- `403df7b`: fix the dual-stack DHT test's accepted transaction; both compilers also pass IPv6 UDP tracking, with intentional mismatch rejection retained.
+- `39bb7e8`: accept the actual selfhost interface-construction diagnostic only for that negative case.
+- `c9ea0e3`: correct one clang-format whitespace difference and regenerate runtime copies; formatting, Go tests and byte-for-byte Stage 2 IR/binary bootstrap pass.
+
+The promotion gate passed 310/310 strict `-O3` emissions on rebuilt Stage 2. All five previously parked source/test issues and the exposed process diagnostic mismatch are resolved. Headless X11 remains deferred. The [benchmark evidence](docs/BENCHMARKS.md) retains the historical R56 shared-host measurements; no new R56.1 performance qualification or full cross-platform release is claimed.
+
+## API contract preview
+
+- Add scoped `with` cleanup, opaque `Task` handles, and a typed bounded mailbox for native workers.
+- Use checked exceptions for binary and archive writes and give integer failures typed error codes. Deprecate `toInt` in favor of `parseInt`.
+- Document `args()` and migrate the Archive and Torrent examples to preserve empty arguments. Add Unicode-scalar `string.slice(start, count)`.
+
 # Phase 6 R56 compiler and native aggregate ABI preview
+
+## R56 surface cleanup and documentation checkpoint
+
+- Both compilers resolve unqualified exhaustive enum match arms using the statically known nominal scrutinee, including canonical generic arguments; dynamic any subjects retain the explicit/unique enum rules.
+- Multiline brace literals ignore internal indentation/newlines but require commas and report unclosed braces at the opener.
+- Half-open integer range loops evaluate start and end once left-to-right, use an immutable body-local index and unboxed counter without range-induced heap allocation, and handle normal/continue/cleanup exits without wraparound. Six representative loops migrated in lexer, binary and math.
+- Both parsers now reject the duplicate chained-conditional spelling in favor of elif; 286 canonical branch headers migrated, with no pass logic changes. Stage 0 and rebuilt Stage 2 passed 310/310 strict emissions, byte-identical Stage 2 bootstrap, and match/multiline/range/elif regression tests.
+- Consolidate 118 prose notes into seven manuals plus the source manifest and release policy. Preserve original measurements in [benchmarks](docs/BENCHMARKS.md); current preview limitations and parked issues in [testing](docs/TESTING.md). Full release qualification is not claimed.
 
 Both parsers now handle `Option` and `Result` directly. Common self-hosted
 AST productions write child IDs into the arena, and IR verification and root
 preparation reuse read-only metadata within block scans. Private native
 calls can copy back mutated fields and return a fresh scalar or
-reference-bearing aggregate in the same call. See [R56](docs/releases/R56.md).
+reference-bearing aggregate in the same call. Caller-owned managed output roots precede copy-back application; eligibility is opt-in and restricted to proven straight-line private calls. The older scalar-region test was reported failing on R55.2 and R56 because it expected a poll-free scalar loop. Current compiler details and measured R56 baselines are preserved in the [compiler](docs/COMPILER.md) and [benchmark](docs/BENCHMARKS.md) manuals.
 
 # Phase 6 R55.2 archive performance preview
 
 Batches TAR output and buffers header reads. Archive codecs use bounded runtime
 operations for byte checksums, match ranges and alphabet shifts. Short Huffman
 codes decode through a prefix table. Compressed TAR browsing reports its unpacking
-phase and removes the spool file on cancellation. See [R55.2](docs/releases/R55.2.md).
+phase and removes the spool file on cancellation.
 
 # Phase 6 R55.1 archive browser preview
 
 Archive list clicks preserve the selected row. The browser can filter the entire
 archive by filename or path and retains marked entries across pages and filters.
 The macOS backend enables the standard title-bar minimize button for TJ windows.
-See [R55.1](docs/releases/R55.1.md).
 
 # Phase 6 R55 streaming archive preview
 
 Adds bounded archive I/O, ZIP64, progress and cancellation, archive browsing and
 selective extraction, native file drops, portable path collision checks, and
 reproducible creation. Reduces allocation churn and moves nullable types into
-both parsers. See [R55](docs/releases/R55.md).
+both parsers. Linux qualification included a 2,147,483,679-byte stored ZIP round trip and ZIP64 offsets above 4 GiB; file APIs raised the stream ceiling to 1 TiB while in-memory limits stayed bounded. Live file-drop coverage was X11, not AppKit/Windows.
 
 # Phase 6 R54.2 archive safety preview
 
@@ -39,126 +64,125 @@ Adds folder selection, recursive archive creation, empty directory preservation,
 
 Adds a native archive manager example with multi-file selection, named
 ZIP and TAR creation, gzip/bzip2/XZ tarballs, and extraction into a new
-folder. See [R54](docs/releases/R54.md).
+folder.
 
 # Phase 6 R53 regex and AES hardening preview
 
 Adds positive and negative lookahead and fixed-width lookbehind.
 Replaces secret-indexed lookup tables in AES and AES-GCM with
-fixed-work arithmetic. See [R53](docs/releases/R53.md).
+fixed-work arithmetic.
 
 # Phase 6 R52 native standard libraries preview
 
 Adds Unicode-scalar regex matching, native ZIP and TAR archives, DEFLATE,
 gzip, bzip2, XZ/LZMA2, MD5, SHA-256, and AES. The codecs and cryptography
 are written in TJ. Independent interoperability checks exercise both
-compilers. See [R52](docs/releases/R52.md).
+compilers.
 
 # Phase 6 R51 source cleanup preview
 
 The desktop stack uses the platform-native toolkit and shared app packager.
 Compiler and runtime sources include clearer build and GUI boundaries,
 and portable Go tests now have their own qualification directory. Benchmark
-commands live alongside their workloads in `bench/`. See the
-[R51 release notes](docs/releases/R51.md).
+commands live alongside their workloads in `bench/`.
 
 # Phase 6 R50 web, native GUI and runtime preview
 
-Compiles MVT templates at registration, adds layout sections, scoped partials and conditional alternatives, and reports allowed methods on HTTP 405. Extends the native GUI with editable multiline text, replaceable lists and vertical resize anchors. Reuses scalar boxes and appends HTML-escaped values directly to output buffers. See [R50](docs/releases/R50.md).
+Compiles MVT templates at registration, adds layout sections, scoped partials and conditional alternatives, and reports allowed methods on HTTP 405. Extends the native GUI with editable multiline text, replaceable lists and vertical resize anchors. Reuses scalar boxes and appends HTML-escaped values directly to output buffers.
 
 # Phase 6 R49.1 SQLite maintenance preview
 
-Clears runtime warnings in GCC and Clang, checks release documentation and runtime formatting, and runs the database-handle lifetime tests as part of consolidated qualification. See [R49.1](docs/releases/R49.md#r491-maintenance-update).
+Clears runtime warnings in GCC and Clang, checks release documentation and runtime formatting, and runs the database-handle lifetime tests as part of consolidated qualification.
 
 # Phase 6 R49 SQLite compatibility preview
 
-Adds online backup restart and destination locking, custom C VFS rollback I/O, FTS5 proximity and column filters with BM25, writable trigram FTS5 tables, chained joins, UTF-16 binding and callback results, and expanded C statement and busy-handler APIs. See [R49](docs/releases/R49.md).
+Adds online backup restart and destination locking, custom C VFS rollback I/O, FTS5 proximity and column filters with BM25, writable trigram FTS5 tables, chained joins, UTF-16 binding and callback results, and expanded C statement and busy-handler APIs.
 
 # Phase 6 R48 SQLite compatibility preview
 
-Adds Unicode61 and ASCII FTS5 tokenization, weighted BM25, incremental FTS5, R-Tree and secondary index updates, page-preserving in-memory backups, and expanded SQL and C APIs. See [R48](docs/releases/R48.md).
+Adds Unicode61 and ASCII FTS5 tokenization, weighted BM25, incremental FTS5, R-Tree and secondary index updates, page-preserving in-memory backups, and expanded SQL and C APIs.
 
 # Phase 6 R47 SQLite compatibility preview
 
-Adds writable FTS5 and R-Tree storage, file-backed physical backups, grouped and outer-join SQL, schema PRAGMAs, and C aggregate and window callbacks. See [R47](docs/releases/R47.md).
+Adds writable FTS5 and R-Tree storage, file-backed physical backups, grouped and outer-join SQL, schema PRAGMAs, and C aggregate and window callbacks.
 
 # Phase 6 R46 SQLite compatibility preview
 
-Adds all WAL page sizes, UTF-16 database encoding, WITHOUT ROWID tables, attached databases and super-journal recovery, JSONB, read-only FTS5 and R-Tree access, expanded C APIs, and database handle hardening. See [R46](docs/releases/R46.md).
+Adds all WAL page sizes, UTF-16 database encoding, WITHOUT ROWID tables, attached databases and super-journal recovery, JSONB, read-only FTS5 and R-Tree access, expanded C APIs, and database handle hardening.
 
 # Phase 6 R45 SQLite compatibility preview
 
-Adds rollback page sizes from 512 through 65,536 bytes, WAL and read-only C connections, prepared SELECT metadata, named and numbered bindings, numeric RANGE frames, window chaining, CAST, and JSON table scans. See [R45](docs/releases/R45.md).
+Adds rollback page sizes from 512 through 65,536 bytes, WAL and read-only C connections, prepared SELECT metadata, named and numbered bindings, numeric RANGE frames, window chaining, CAST, and JSON table scans.
 
 # Phase 6 R44 SQLite compatibility preview
 
-Adds DELETE-mode journal writes and recovery, dbstat and generate_series, expanded window SQL, derived tables, and a static sqlite3 C API subset. See [R44](docs/releases/R44.md).
+Adds DELETE-mode journal writes and recovery, dbstat and generate_series, expanded window SQL, derived tables, and a static sqlite3 C API subset.
 
 # Phase 6 R43 SQLite SQL preview
 
-Adds typed expressions, persistent triggers, and window functions. See [R43](docs/releases/R43.md).
+Adds typed expressions, persistent triggers, and window functions.
 
 # Phase 6 R42 SQLite and YAML preview
 
-Adds foreign keys, persisted views, CTEs and a YAML-only configuration API. See [R42](docs/releases/R42.md).
+Adds foreign keys, persisted views, CTEs and a YAML-only configuration API.
 
 # Phase 6 R41 SQLite compatibility preview
 
-Expands native TJ SQL with constraints, numeric types, compound queries, index statements and WAL savepoints. See [R41](docs/releases/R41.md).
+Expands native TJ SQL with constraints, numeric types, compound queries, index statements and WAL savepoints.
 
 # Phase 6 R40 SQL and WAL preview
 
-Adds indexed WAL reads, sparse shared commit plans and sustained stress benchmarks. See [R40](docs/releases/R40.md).
+Adds indexed WAL reads, sparse shared commit plans and sustained stress benchmarks.
 
 # Phase 6 R39 shared WAL preview
 
-Adds TJ-owned WAL initialization, multi-segment indexes and online truncation. See [R39](docs/releases/R39.md).
+Adds TJ-owned WAL initialization, multi-segment indexes and online truncation.
 
 # Phase 6 R38 shared WAL preview
 
-Adds opt-in shared WAL writes, checkpointing and cross-process qualification. See [R38](docs/releases/R38.md).
+Adds opt-in shared WAL writes, checkpointing and cross-process qualification.
 
 # Phase 6 R37 database preview
 
-Adds bounded structural edits, shared WAL read snapshots, relational SQL and Redis expiry persistence. See [R37](docs/releases/R37.md).
+Adds bounded structural edits, shared WAL read snapshots, relational SQL and Redis expiry persistence.
 
 # Phase 6 R36 database preview
 
-Adds direct SQLite leaf updates, detached snapshots, SQL and Redis extensions, and database benchmarks. See [R36](docs/releases/R36.md).
+Adds direct SQLite leaf updates, detached snapshots, SQL and Redis extensions, and database benchmarks.
 
 # Phase 6 R35 SQLite pager and WAL preview
 
-Adds bounded multi-page B-trees, indexes, WAL recovery and exclusive locking. See [R35](docs/releases/R35.md) for limitations and qualification.
+Adds bounded multi-page B-trees, indexes, WAL recovery and exclusive locking.
 
 ## Phase 6 R34 — SQLite and Redis preview
 
-- Add pure TJ database modules, interoperability tests and examples. See `docs/releases/R34.md`.
+- Add pure TJ database modules, interoperability tests and examples.
 
 ## Phase 6 R33 — index, boxing and root preview
 
-- Add native graph snapshot validation, checked scalar byte-array calls and conservative widened-root elision. See `docs/releases/R33.md`.
+- Add native graph snapshot validation, checked scalar byte-array calls and conservative widened-root elision.
 
 ## Phase 6 R32 — integer forwarding and index preview
 
 - Add conservative integer box forwarding and root slot removal.
-- Reuse checked native graph indexes and Go root-use indexes. See `docs/releases/R32.md`.
+- Reuse checked native graph indexes and Go root-use indexes.
 
 ## Phase 6 R31 — native call planning preview
 
 - Reuse native aggregate mutation and output layouts across calls in both compilers.
-- Reduce mutation-analysis scratch and signature interning work. See `docs/releases/R31.md`.
+- Reduce mutation-analysis scratch and signature interning work.
 
 ## Phase 6 R30 — CFG reuse and rooted native reference returns (development preview)
 
 - Reuse immutable predecessor and dominance columns after exact topology validation, and allocate root traversal scratch on demand.
 - Add caller-rooted reference returns for native aggregate calls in both compilers, including CFGs and mutable parameters.
-- Add a comparison runner for previously completed nightlies. See `docs/releases/R30.md`.
+- Add a comparison runner for previously completed nightlies.
 
 ## Phase 6 R29 — packed renderer (development preview)
 
 - Use the numeric target tape for retained instruction positions and counts.
 - Count roots during verification and reuse that count when preparing emission.
-- Run the retained target verifier against the actual compiler model. See `docs/releases/R29.md`.
+- Run the retained target verifier against the actual compiler model.
 
 ## Phase 6 R28.1 — nightly formatting hotfix
 
@@ -168,28 +192,39 @@ Adds bounded multi-page B-trees, indexes, WAL recovery and exclusive locking. Se
 
 - Keep C graph and workspace checks active with `-DNDEBUG`.
 - Register Go environment settings under typed keys and check their documentation.
-- Reuse packed numeric type codes in the self-hosted verifier and emit LLVM string escapes from bytes. See `docs/releases/R28.md`.
+- Reuse packed numeric type codes in the self-hosted verifier and emit LLVM string escapes from bytes.
+
+## Phase 6 R27 — native desktop bridge and compiler hot path
+
+- Allocation-free ASCII integer-literal validation in selfhost sirValidInt; no new comparative benchmark claim.
+- GTK3/wxWidgets Wayland bridge on Linux and compile-checked Windows wxMSW source; full Windows compiler/runtime and desktop qualification remained open. X11 and AppKit retained.
+
+## Phase 6 R26 — graph workspace and cache development preview
+
+- Bounded per-worker and nested-call scratch lanes, retaining at most 1 MiB per lane; verified graph-directory reuse between preparation/root layout, with independent dominance/root checks and bulk temporary reclamation.
+- Trusted native caches with corruption-as-miss, safe eviction and linker-asset ownership rules; platform-format verification checks token equality/idempotence and restores canonical source bytes before timed evidence.
+- R26's historical graph corpus was 279. Complete cross-platform performance/release qualification remained required; no new GC barrier elision or compiler/runtime retirement.
 
 ## Phase 6 R25 — integrated native graph analysis (development preview)
 
 - Borrow existing numeric graph slabs through a bounded native block directory; build definition/use indexes, conservative root-clear proofs and safepoint-cycle checks with bulk-reclaimed numeric scratch regions. Direct root interference avoids managed event buffers. Experimental `TJ_COMPILER_R25_GRAPH=1` retains independent TJ fallback and verification.
 - Enforce trusted installation ownership and non-writable asset components in both compilers. Preserve R24 transactional output and cache integrity.
 - Normalize macOS release evidence, recompute benchmark source hashes from archived files, bind recorded timed build inputs to qualified IR and shipped runtime/linker, and add native graph, frontend fuzzing and model gates.
-- Full independent worker heaps, persistent native function graph, complete structural type migration, native serialization and optimized cross-platform release qualification remain outstanding. See `docs/releases/PHASE6_R25_NATIVE_GRAPH.md`.
+- Full independent worker heaps, persistent native function graph, complete structural type migration, native serialization and optimized cross-platform release qualification remain outstanding.
 
 ## Phase 6 R24 — graph analysis, artifact integrity and release gates (development preview)
 
 - Add opt-in whole-function native GC-root interference analysis using bounded private scratch storage and a reference fallback. Preserve independent physical root verification and keep the new path disabled pending performance qualification.
 - Publish complete native executable and IR artifacts transactionally; reject symlink and nonregular output destinations and preserve hardlink referents and previous outputs on failures.
 - Use versioned content-verified native object caches across both driver paths; validate index and object ownership, permissions, kind and digest before reuse.
-- Require complete Linux/Darwin security, correctness, deterministic bootstrap and controlled performance evidence before non-preview packaging; preserve explicit development preview mode. Add fail-closed negative tests and exact source manifest checks. See `docs/releases/PHASE6_R24_ARCHITECTURE.md`.
+- Require complete Linux/Darwin security, correctness, deterministic bootstrap and controlled performance evidence before non-preview packaging; preserve explicit development preview mode. Add fail-closed negative tests and exact source manifest checks.
 
 ## Phase 6 R23.1 — compiler security and memory-safety hardening (development preview)
 
 - Fix the unrooted worker-count use-after-free in the parallel GC white-box test using the supplied scalar-copy patch.
 - Extend the supplied Go linker-script patch to the TJ self-hosted compiler: remove implicit project-local runtime and linker lookup, resolve executable paths through OS APIs, require canonical regular installation assets, restrict toolchain environments, and reject relative toolchain locations.
 - Add private Stage 2 build/run workspaces with normal-exit cleanup and preserve existing project intermediate filenames; clean Stage 0 run workspaces on fatal exits.
-- Add mandatory cross-compiler installation-security and parallel-runtime sanitizer gates. Preserve R23 optimization policy, all existing gates, Go Stage 0, VM and independent native runtime/GC. See `docs/releases/PHASE6_R23_1_SECURITY.md`.
+- Add mandatory cross-compiler installation-security and parallel-runtime sanitizer gates. Preserve R23 optimization policy, all existing gates, Go Stage 0, VM and independent native runtime/GC.
 
 <a id="phase6-r21-zero-copy"></a>
 ## Phase 6 R21 zero-copy packed transfer and native verification (development preview)
@@ -363,7 +398,7 @@ Run on an idle machine; report all raw trials. The compilation benchmark measure
 
 - Replace self-host mutable instruction objects with packed graph-owned numeric rows and operand buffers. Add checked copy/reset boundaries and experimental stack-root elision.
 - Harden secrets, sessions, child environments, socket descriptors, TLS, file access and randomness. Add integer operator ABI, UTF-8 cursor and compiler-only cache builds.
-- See `docs/releases/PHASE6_ARENA_SECURITY.md` for compatibility changes, limitations and qualification.
+- See `docs/COMPILER.md` for compatibility changes, limitations and qualification.
 
 ## Phase 6 transactional IR streaming and packed root scratch (development preview)
 
@@ -372,7 +407,7 @@ Run on an idle machine; report all raw trials. The compilation benchmark measure
 - Store root proof queues, visited marks and last-use information in reusable packed buffers. Block stamps eliminate the full per-block last-use reset. Preserve the independent root verifier and all safepoints.
 - Format the indentation prefix directly into fixed-width target records, avoiding an extra string per instruction; cache packed weights during stable lane sorting.
 - Preserve ordinary strict module IR declaration identity by emitting the new internal stream declaration only for modules that call it. A previous compiler cannot compile the new driver source, so benchmark a frozen source from the SSA-storage revision on both binaries.
-- This is a partial optimization revision, not a complete mutable SSA arena rewrite or full interprocedural root elimination. See `docs/releases/PHASE6_STREAMED_IR.md`.
+- This is a partial optimization revision, not a complete mutable SSA arena rewrite or full interprocedural root elimination.
 
 ## Phase 6 SSA operand storage and CLI correction (development preview)
 
@@ -387,7 +422,7 @@ Run on an idle machine; report all raw trials. The compilation benchmark measure
 - Replace repeated whole-tape target CFG scans with one shape scan and packed branch/phi work lists; retain all prior label, terminator, operand and predecessor validation.
 - Reuse private SSA operand-type and root-clear verifier scratch arrays; hoist packed span length and avoid an extra checked-bit write in the final call index.
 - Add branch-only malformed-tape fixtures in both retained operand representations and a paired strict same-input benchmark with raw phase/RSS reports.
-- Partial progress in 6.4, 6.5, 6.16, 6.17 and 6.11; no full mutable SSA storage replacement, unboxed compiler rewrite or bulk arena reclamation is claimed. See `docs/releases/PHASE6_COMPILER_PERFORMANCE.md`.
+- Partial progress in 6.4, 6.5, 6.16, 6.17 and 6.11; no full mutable SSA storage replacement, unboxed compiler rewrite or bulk arena reclamation is claimed.
 
 ## Phase 6 compiler worker stack correction (development preview)
 
@@ -414,51 +449,51 @@ Run on an idle machine; report all raw trials. The compilation benchmark measure
 - Strict retained native compilation is the default in both CLI compilers. Explicit reference diagnostics remain available.
 - Typed, initialized mutable module globals now lower to rooted nominal cells, including public/private namespace bindings and VM parity.
 - Dense numeric verifier definitions and structural type IDs, shared native verifier/columnar type arena, and independent repeated-argument borrow dependencies.
-- Source-global, alias-edge, columnar and fresh-process packed/reference memory benchmarks. This remains a development preview; see `docs/releases/COMPILER_CHANGELOG.md#compiler-history-phase-b-global-arena-preview`.
+- Source-global, alias-edge, columnar and fresh-process packed/reference memory benchmarks. This remains a development preview; see `CHANGELOG.md#compiler-history-phase-b-global-arena-preview`.
 
 ## Phase B closeout development preview
 
-- Add opt-in native packed target operands, bounded borrow-origin analysis, alternative root coloring, internal GC-rooted module slots and explicit strict CLI selection. Add slot and interactive AppKit tests; the full architecture release certificate remains blocked. See `docs/releases/COMPILER_CHANGELOG.md#compiler-history-phase-b-closeout-preview`.
+- Add opt-in native packed target operands, bounded borrow-origin analysis, alternative root coloring, internal GC-rooted module slots and explicit strict CLI selection. Add slot and interactive AppKit tests; the full architecture release certificate remains blocked. See `CHANGELOG.md#compiler-history-phase-b-closeout-preview`.
 
 ## Strict retained dispatch and full corpus emission preview
 
-- Extend both compiler registries for checked interface and superclass relationships, typed retained interface dispatch, static calls, long generated type names, executable module statements and generic enum constructor bindings. Preserve the Go compiler and independent runtime. Strict emission now covers the complete 265-entry corpus on both Linux compiler generations. Add focused strict execution, self-check and desktop/web integration suites; full release qualification remains blocked. See `docs/releases/COMPILER_CHANGELOG.md#compiler-history-strict-dispatch-preview`.
+- Extend both compiler registries for checked interface and superclass relationships, typed retained interface dispatch, static calls, long generated type names, executable module statements and generic enum constructor bindings. Preserve the Go compiler and independent runtime. Strict emission now covers the complete 265-entry corpus on both Linux compiler generations. Add focused strict execution, self-check and desktop/web integration suites; full release qualification remains blocked. See `CHANGELOG.md#compiler-history-strict-dispatch-preview`.
 
 ## Strict CFG and dynamic map qualification preview
 
-- Add verified dynamic map keys, exception-region exit separation, unreachable CFG repair and fail-closed retained-path evidence. Exercise seven previously rejected entries in both compilers across full/generational GC modes. Full strict release is still blocked. See `docs/releases/COMPILER_CHANGELOG.md#compiler-history-strict-cfg-preview`.
+- Add verified dynamic map keys, exception-region exit separation, unreachable CFG repair and fail-closed retained-path evidence. Exercise seven previously rejected entries in both compilers across full/generational GC modes. Full strict release is still blocked. See `CHANGELOG.md#compiler-history-strict-cfg-preview`.
 
 ## Retained module optimization preview
 
-- Cache retained operand spans, reuse scratch vectors, add a compiler-internal byte formatter, defer direct native function signatures and runtime declarations, and broaden conservative alias proofs. Native strict retained modules are supported; the full Stage 0 release gate remains blocked. See `docs/releases/COMPILER_CHANGELOG.md#compiler-history-retained-module-optimization`.
+- Cache retained operand spans, reuse scratch vectors, add a compiler-internal byte formatter, defer direct native function signatures and runtime declarations, and broaden conservative alias proofs. Native strict retained modules are supported; the full Stage 0 release gate remains blocked. See `CHANGELOG.md#compiler-history-retained-module-optimization`.
 
 ## Retained target instruction preview
 
-- Retain packed native target instruction records through module effect and control-edge finalization, including the C entry wrapper. Add strict native tape validation, conservative transparent alias proofs in both compilers, and retained/reference differential tests. See `docs/releases/COMPILER_CHANGELOG.md#compiler-history-retained-target-preview` for limitations; full strict release remains blocked.
+- Retain packed native target instruction records through module effect and control-edge finalization, including the C entry wrapper. Add strict native tape validation, conservative transparent alias proofs in both compilers, and retained/reference differential tests. See `CHANGELOG.md#compiler-history-retained-target-preview` for limitations; full strict release remains blocked.
 
 ## Indexed backend migration preview
 
-- Fuse self-hosted mandatory error and parallel-runtime passes using packed call identities, numeric effects and planned escape edits; extend verified typed numeric conversions and contextual empty containers in both compilers. Add per-pass profiling, ablations and controlled native comparison. See `docs/releases/COMPILER_CHANGELOG.md#compiler-history-backend-migration-preview` for remaining textual paths.
+- Fuse self-hosted mandatory error and parallel-runtime passes using packed call identities, numeric effects and planned escape edits; extend verified typed numeric conversions and contextual empty containers in both compilers. Add per-pass profiling, ablations and controlled native comparison. See `CHANGELOG.md#compiler-history-backend-migration-preview` for remaining textual paths.
 
 ## Architecture V structural preview
 
-- Broaden dependent generic AST specialization and typed lowering, enforce structural descriptor registration and resolved binding lookup, and separate module draft lifetime from LLVM finalization. See `docs/releases/COMPILER_CHANGELOG.md#compiler-history-architecture-v-structural-preview` for remaining compatibility paths.
+- Broaden dependent generic AST specialization and typed lowering, enforce structural descriptor registration and resolved binding lookup, and separate module draft lifetime from LLVM finalization. See `CHANGELOG.md#compiler-history-architecture-v-structural-preview` for remaining compatibility paths.
 
 ## Architecture V critical performance preview
 
-- Bounded compiler-only immutable managed value cache, typed packed writes, packed AST metadata, extended AST specialization, and experimental direct packed lexing, edge compaction and chunk-line LLVM processing. Added cache ablation, differential qualification and per-stage bootstrap timing. See `docs/releases/COMPILER_CHANGELOG.md#compiler-history-architecture-v-critical-preview` for remaining migration scope.
+- Bounded compiler-only immutable managed value cache, typed packed writes, packed AST metadata, extended AST specialization, and experimental direct packed lexing, edge compaction and chunk-line LLVM processing. Added cache ablation, differential qualification and per-stage bootstrap timing. See `CHANGELOG.md#compiler-history-architecture-v-critical-preview` for remaining migration scope.
 
 ## Architecture V compact compiler preview
 
-- Shared packed AST child/alternate arenas, experimental packed parser tokens, typed packed reads, conservative class/interface AST specialization and line-based LLVM pass pipeline. See `docs/releases/COMPILER_CHANGELOG.md#compiler-history-architecture-v-preview` for limitations and scalability qualification.
+- Shared packed AST child/alternate arenas, experimental packed parser tokens, typed packed reads, conservative class/interface AST specialization and line-based LLVM pass pipeline. See `CHANGELOG.md#compiler-history-architecture-v-preview` for limitations and scalability qualification.
 
 ## Architecture III generic AST preview
 
-- Bounded declaration-AST specialization, hygienic value names, explicit receiver-directed instance methods, direct structural descriptors and checked scalar/context inference in both compiler frontends. Legacy dependent specialization and backend-wide symbol IDs remain open. See `docs/releases/COMPILER_CHANGELOG.md#compiler-history-architecture-iii-generic-ast-preview`.
+- Bounded declaration-AST specialization, hygienic value names, explicit receiver-directed instance methods, direct structural descriptors and checked scalar/context inference in both compiler frontends. Legacy dependent specialization and backend-wide symbol IDs remain open. See `CHANGELOG.md#compiler-history-architecture-iii-generic-ast-preview`.
 
 ## Language architecture foundation preview
 
-- Canonical structural type IDs in checker bindings/signatures, parser-owned tuple unpacking, independent physical GC root-layout validation, and differential composition tests. Go compiler and VM remain in-tree. See `docs/compiler/LANGUAGE_ARCHITECTURE_MIGRATION.md` for remaining milestones.
+- Canonical structural type IDs in checker bindings/signatures, parser-owned tuple unpacking, independent physical GC root-layout validation, and differential composition tests. Go compiler and VM remain in-tree. See `docs/COMPILER.md` for remaining milestones.
 
 ## Phase 6 compact frontend and root handoff preview
 
@@ -487,7 +522,7 @@ Run on an idle machine; report all raw trials. The compilation benchmark measure
 - Add bounded DNS workers, reusable TLS contexts, scoped client sessions and mutual TLS; validate chunk extensions and integrity trailers.
 - Add typed generated JSON serializers, incremental single-document parser, multipart upload parsing, explicit owner-only session checkpoints, authorization, public gzip and web testing utilities.
 - Improve HTTP scratch reuse and exact route dispatch; add sustained load, malformed framing and close-code tests.
-- Implement exact finite mean and sumprod in TJ; add rational math oracle. See docs/guides/WEB_HARDENING.md for limits.
+- Implement exact finite mean and sumprod in TJ; add rational math oracle. See docs/LIBRARIES.md for limits.
 
 ## Phase G/I native libraries follow-up
 
@@ -505,13 +540,13 @@ Run on an idle machine; report all raw trials. The compilation benchmark measure
 
 - Compound generic constraints, nested expression and restricted statement lambdas, explicit shared capture cells.
 - Module privacy checks, linear Unicode iteration, conservative interprocedural exception effects and prioritized bounded peer retry.
-- See `docs/releases/COMPILER_CHANGELOG.md#compiler-history-phase-af-remaining-preview` for limits and qualification.
+- See `CHANGELOG.md#compiler-history-phase-af-remaining-preview` for limits and qualification.
 
 # A–F constraints and adaptive discovery preview
 
 - Adaptive bounded dual-stack handshake pool and earlier DHT fallback; additional protocol and download-limit checks.
 - Structural inference, single nominal interface constraints, scoped callable invocation and snapshot closures, file-local namespace import aliases.
-- Cross-compiler language regressions and stalled-peer integration regression. See `docs/releases/COMPILER_CHANGELOG.md#compiler-history-phase-af-constraints-adaptive-preview` for scope and limitations.
+- Cross-compiler language regressions and stalled-peer integration regression. See `CHANGELOG.md#compiler-history-phase-af-constraints-adaptive-preview` for scope and limitations.
 
 # C–E language preview
 
@@ -526,11 +561,11 @@ See [revision notes](CHANGELOG.md#compiler-history-phase-ad-safety-preview). Inc
 - Explicit generic templates, typed pairs, unary callable objects and bound captures in both native compilers.
 - Recursive aggregate checks, checked field access and indirect-call exception propagation.
 - Lazy typed block slots and typed rarest-first coordinates.
-- See `docs/releases/COMPILER_CHANGELOG.md#compiler-history-phase6-generic-functions-preview` for scope and qualification.
+- See `CHANGELOG.md#compiler-history-phase6-generic-functions-preview` for scope and qualification.
 
 # Language core preview
 
-- Checked concrete downcasts, typed catches, finally, sequence for-each, VM exception parity, generated Unicode 15.1.0 mappings, and shared receiver method registry. See `docs/releases/COMPILER_CHANGELOG.md#compiler-history-phase6-language-core-preview`. Phase 6 optimization remains open.
+- Checked concrete downcasts, typed catches, finally, sequence for-each, VM exception parity, generated Unicode 15.1.0 mappings, and shared receiver method registry. See `CHANGELOG.md#compiler-history-phase6-language-core-preview`. Phase 6 optimization remains open.
 
 # Phase 6 language safety preview
 
@@ -539,18 +574,18 @@ See [revision notes](CHANGELOG.md#compiler-history-phase-ad-safety-preview). Inc
 - Explicit optional BitTorrent state lookups.
 - Length-aware text containing U+0000; checked external C-string boundaries.
 - Expanded generated free-builtin registry and cross-compiler safety tests.
-- Phase 6 optimization remains open and paused. See `docs/releases/COMPILER_CHANGELOG.md#compiler-history-phase6-language-safety-preview`.
+- Phase 6 optimization remains open and paused. See `CHANGELOG.md#compiler-history-phase6-language-safety-preview`.
 
 # Phase 6 IR qualification preview
 
 - Restore missing GC loop safepoint calls; strict common-input benchmark diagnostics.
 - Numeric aggregate type metadata, compact IR type tags and packed operand vectors.
 - Scoped planning/renderer arenas, earlier graph release, optional cost-balanced IR lanes and runtime lock contention counters.
-- See `docs/releases/COMPILER_CHANGELOG.md#compiler-history-phase6-ir-qualification-preview` for qualification commands and incomplete architectural scope.
+- See `CHANGELOG.md#compiler-history-phase6-ir-qualification-preview` for qualification commands and incomplete architectural scope.
 
 # Phase 6 indexed epochs preview
 
-Native compiler AST integer handles, source type IDs spanning imports, phase-boundary arena retirement, private parallel clone proposals and adaptive major sweep. See `docs/releases/COMPILER_CHANGELOG.md#compiler-history-phase6-indexed-epochs-preview` for scope, configuration and qualification limitations.
+Native compiler AST integer handles, source type IDs spanning imports, phase-boundary arena retirement, private parallel clone proposals and adaptive major sweep. See `CHANGELOG.md#compiler-history-phase6-indexed-epochs-preview` for scope, configuration and qualification limitations.
 
 ## Phase 6 broader allocation and scalability preview
 
@@ -643,7 +678,7 @@ and limitations. Earlier releases are in [historical changelog](CHANGELOG.md#his
 - Persistent loopback listener, typed readiness deadlines, bounded connection tasks, graceful drain and cancellation cleanup.
 - Optional OpenSSL 3 client/server TLS streams, native secure randomness; no required provider for non-TLS programs.
 - HTTP keep-alive/pipelining and strict chunked framing, parameter/query routing, guards/filters, typed JSON and NDJSON, static asset allowlists, escaped templates/forms, cookies/sessions/CSRF/CORS helpers, SSE and bounded server WebSockets.
-- Extended loopback integration, equal-work throughput/latency/RSS benchmark and portability correction for propagation diagnostic paths. See `docs/guides/WEB_TJ.md` for limitations and test commands.
+- Extended loopback integration, equal-work throughput/latency/RSS benchmark and portability correction for propagation diagnostic paths. See `docs/LIBRARIES.md` for limitations and test commands.
 
 ### Expanded Phase J/K preview
 
@@ -2211,7 +2246,7 @@ These measurements overlapped the bootstrap and are preliminary. The new
 126273959. Full bootstrap performance must be remeasured on the same machine
 and workload; this revision adds new compiler code and analysis work.
 
-Subsequent macOS validation of this extended revision passed (full Stage 2 self-rebuild, byte-identical LLVM IR, normalized Mach-O binaries, architecture and focused sanitizer suites). See [Optimization roadmap](docs/compiler/OPTIMIZATION_ROADMAP.md) for the conservative Phase 4 limits carried into remaining phases.
+Subsequent macOS validation of this extended revision passed (full Stage 2 self-rebuild, byte-identical LLVM IR, normalized Mach-O binaries, architecture and focused sanitizer suites). See [Optimization roadmap](docs/COMPILER.md) for the conservative Phase 4 limits carried into remaining phases.
 
 
 <a id="compiler-history-phase4-recursive-effects-preview"></a>
@@ -2443,7 +2478,7 @@ order, holds other flags constant, verifies an independently computed checksum
 These are static IR counts (not heap-byte or GC-event measurements). Runtime
 medians are targeted application measurements, not general speed claims.
 
-See [Optimization roadmap](docs/compiler/OPTIMIZATION_ROADMAP.md) for remaining work and
+See [Optimization roadmap](docs/COMPILER.md) for remaining work and
 Phase 4 limitations carried forward as explicit release milestones.
 
 
@@ -2539,7 +2574,7 @@ IR counts. The runtime profile is collected with one spawned task to activate
 the existing parallel runtime; timings include the same task work in both
 modes. Peak RSS and pause percentiles remain part of 5.10.
 
-See [the remaining roadmap](docs/compiler/OPTIMIZATION_ROADMAP.md) for all carried-over
+See [the remaining roadmap](docs/COMPILER.md) for all carried-over
 Phase 4, 5 and 6 requirements. The collector, scheduler, networking and public
 native calling ABI have not changed.
 
@@ -2747,7 +2782,7 @@ Then run the optional compact/planning/sweep self-host configuration separately.
 time env TJ_COMPILER_COMPACT_AST=1 TJ_COMPILER_EARLY_PLAN=1 TJ_COMPILER_PARALLEL_SWEEP=1 TJ_COMPILER_WORKERS=auto TJ_GC_MODE=generational TJ_GC_NURSERY_BYTES=33554432 sh selfhost/bootstrap.sh -O3
 ```
 
-Remaining: complete dense integer-index AST and canonical numeric type IDs throughout checking/lowering, liveness-proven whole-phase arena release, parallel clone proposal construction and global scheduling improvements, automatic workload-sensitive sweep selection, wider sanitizer and real-program validation. Deferred language issues remain unchanged in LANGUAGE_SEMANTICS_FOLLOWUPS.md.
+Remaining: complete dense integer-index AST and canonical numeric type IDs throughout checking/lowering, liveness-proven whole-phase arena release, parallel clone proposal construction and global scheduling improvements, automatic workload-sensitive sweep selection, wider sanitizer and real-program validation. Deferred language issues remain unchanged in docs/LANGUAGE_SPEC.md.
 
 
 <a id="compiler-history-phase6-escape-regions-preview"></a>
@@ -2775,7 +2810,7 @@ python3 tests/native_gc_static_barriers.py ./tjc ./tjc-stage2-rebuilt
 python3 tests/native_phase6_resource.py ./tjc ./tjc-stage2-rebuilt
 ```
 
-The source includes preceding parallel/resource preview changes; serial compilation and full GC remain default until separately qualified. See LANGUAGE_SEMANTICS_FOLLOWUPS.md for deferred language issues.
+The source includes preceding parallel/resource preview changes; serial compilation and full GC remain default until separately qualified. See docs/LANGUAGE_SPEC.md for deferred language issues.
 
 
 <a id="compiler-history-phase6-generic-functions-preview"></a>
@@ -3253,7 +3288,7 @@ sh scripts/test/test-architecture.sh
 python3 bench/native_phase6_revision_bench.py /path/to/previous/tjc-stage2-rebuilt ./tjc-stage2-rebuilt --old-source /path/to/previous/tj-src --trials 5 --workers 1 2 4 auto
 ```
 
-Run the benchmark on an otherwise idle machine; optional `--new-major-index auto` compares the experimental policy against the old exact path. Compare actual admitted workers and equivalent checksums, not just requested counts. Language semantics follow-ups remain in LANGUAGE_SEMANTICS_FOLLOWUPS.md.
+Run the benchmark on an otherwise idle machine; optional `--new-major-index auto` compares the experimental policy against the old exact path. Compare actual admitted workers and equivalent checksums, not just requested counts. Language semantics follow-ups remain in docs/LANGUAGE_SPEC.md.
 
 
 <a id="compiler-history-phase6-source-tree-migration-preview"></a>
@@ -3592,7 +3627,7 @@ Based on the constraints/adaptive preview. The native runtime, independent GC, s
 - E: `private`/`public` top-level declarations in named modules, file-local aliases and direct-import visibility; default public preserves existing exports. Qualified private symbols are inaccessible to other modules. Inferred private types can still escape a public API; full opaque type checking is not implemented. Unicode for-each uses an O(n) scalar snapshot, including U+0000 and replacement characters for invalid UTF-8. See the language specification and runtime memory model below.
 - F: focused native tests in `tests/native_af_remaining.py` and direct-call effect unit tests. Run both compiler versions with `python3 tests/native_af_remaining.py ./tjc ./tjc-stage2-rebuilt`. Full deterministic bootstrap, networking, sanitizers and scalability must be qualified for the exact revision.
 
-See `docs/runtime/CONCURRENCY_MEMORY_MODEL.md` for the synchronization contract. Phase 6 performance work remains paused. This is a development preview, not completion of every A–F requirement.
+See `docs/RUNTIME.md` for the synchronization contract. Phase 6 performance work remains paused. This is a development preview, not completion of every A–F requirement.
 
 
 <a id="compiler-history-phase-b-closeout-preview"></a>
@@ -3946,7 +3981,7 @@ complete closure/exception/namespace safety proof.
 
 # Phase G native mathematics preview
 
-Baseline: the A–F closeout candidate. Deferred A–F requirements are tracked in `PHASE_AF_CLOSEOUT.md`; Phase 6 optimization remains paused. Phase G adds a namespaced native binary64 and checked signed-64-bit integer math library. See `docs/guides/MATH_TJ.md` for the API and documented limits.
+Baseline: the A–F closeout candidate. Deferred A–F requirements are tracked in the historical A–F changelog entries; Phase 6 optimization remains paused. Phase G adds a namespaced native binary64 and checked signed-64-bit integer math library. See `docs/LIBRARIES.md` for the API and documented limits.
 
 The original math-only revision contained 181 registry entries, including eight math bridge entry points. The G/I follow-up adds three loopback TCP server primitives (184 total). The Go and TJ generated tables must match the canonical registry, and the embedded runtime must match the C runtime. Linux native builds link libm; Darwin uses libSystem. The frozen VM rejects the native math bridge explicitly. No additional application runtime or bundled dependency is required for mathematics.
 

@@ -1,0 +1,122 @@
+# TJ testing and release qualification — R56.1 development preview
+
+Run from a clean source root. Go 1.22+, Python 3 and Clang are required for native qualification; install the appropriate C/desktop development dependencies for optional GUI tests. Use the clang-format 17 or clangd 17 baseline (`CLANG_FORMAT` may name the engine). Do not modify runtime fragments to bypass an unrelated gate. See [compiler setup](COMPILER.md).
+
+## Entry points and scope
+
+```sh
+go test ./...
+sh selfhost/bootstrap.sh -O3
+sh test.sh fast ./tjc ./tjc-stage2-rebuilt
+sh test.sh full ./tjc ./tjc-stage2-rebuilt
+sh test.sh nightly ./tjc ./tjc-stage2-rebuilt
+bash scripts/test/qualify-consolidated.sh nightly
+```
+
+| Tier | Scope |
+|---|---|
+| Go | Frontend/checker, VM, IR model, native runtime integration, environment/documentation registry and source-integrity helpers |
+| Bootstrap | Stage 0 builds Stage 1, Stage 1 emits/links Stage 2, Stage 2 emits/links its rebuild; compare IR and binaries and run CLI/execution tests |
+| Fast | Generated-file/format and warning gates, Go, numeric keys, ABI, YAML and local HTTP authority/cookies |
+| Full | Architecture, native GC, math, web, desktop, BitTorrent, propagation and network suites |
+| Nightly | Extended ASan/UBSan/TSan, GC stress, controlled network, structural/native-graph and strict corpus gates, scoreboard |
+| Consolidated | Clean-build evidence-producing runner with isolated object cache, per-gate logs, completion marker and source manifest identity |
+
+The standalone legacy VM suite is `sh scripts/test/test.sh`. `tests/` contains executable harnesses and fixture inputs; `tests/qualification/` contains Go package-level checks, and `internal/tj` contains private compiler tests. `bench/` contains performance harnesses. Generated executables, combined selfhost files, reports and verification logs do not ship.
+
+## Current language and strict compiler qualification
+
+```sh
+python3 tests/native_strict_coverage.py --corpus-only --expected-count 311
+python3 tests/native_strict_coverage.py ./tjc ./tjc-stage2-rebuilt --expected-count 311 --report-json /tmp/tj-strict.json
+python3 tests/native_typed_results.py ./tjc ./tjc-stage2-rebuilt
+python3 tests/native_generic_results.py ./tjc ./tjc-stage2-rebuilt
+python3 tests/native_multiline_literals.py ./tjc ./tjc-stage2-rebuilt
+python3 tests/native_range_loops.py ./tjc ./tjc-stage2-rebuilt
+python3 tests/native_elif_only.py ./tjc ./tjc-stage2-rebuilt
+```
+
+Strict emission requires retained-path trace evidence (`text_imports=0 legacy_escape=0`), not merely a successful process exit. The standalone corpus is 311 entries per compiler; temporary negative/semantic test fixtures do not change the count. Report native graph/constructor lifetime modes separately when explicitly requested. Use clean `TJ_CACHE_DIR` and explicit optimization profiles; the multi-platform runner retains the exact required profile and evidence gates, including `--native-graph` and `--constructor-lifetimes`. Historical revision-specific runners deliberately retain their older corpus sizes and are not the current source audit.
+
+Go Stage 0 has its own lexer. Selfhost modes exercise:
+
+| Mode | Settings |
+|---|---|
+| Reference | TJ_COMPILER_ASCII_LEXER=0, TJ_COMPILER_PACKED_LEX=0 |
+| ASCII | TJ_COMPILER_ASCII_LEXER=1, TJ_COMPILER_PACKED_LEX=0 |
+| Direct packed | TJ_COMPILER_ASCII_LEXER=1, TJ_COMPILER_PACKED_LEX=1, TJ_COMPILER_PACKED_TOKENS=1 |
+
+For a plain eligible source check `TJ_COMPILER_FRONTEND_TRACE=1` includes the direct packed module trace. Feature-bearing sources may require ordinary template processing; setting a flag alone is not proof the direct path ran. Compare emitted IR across modes and run native results under both `TJ_GC_MODE=full` and `generational` (with forced GC via `TJ_GC_STRESS_EVERY=1` where the harness specifies). Range-loop tests also inspect unboxed i64 lowering and runtime allocation counters. Negative fixtures verify diagnostic text, source location where defined, and rejection without crashes or internal-name leaks. The `elif` tests exercise spacing, lazy conditions, ordinary nested else blocks and strings/comments/raw literals. Canonical match tests verify typed scrutinee resolution, exhaustive variant coverage and qualified/unqualified consistency; multiline tests verify delimiter lines and header indentation.
+
+Put source additions in the focused suite and preserve explicit fail-closed counts. Do not use shortened test logs, missing stages, optional fallback or stale outputs as a pass.
+
+## Additional focused qualification
+
+Run `python3 tests/native_api_contracts.py ./tjc ./tjc-stage2-rebuilt`
+for typed integer and file errors, command-line argument preservation,
+`with` unwinding, opaque task handles, and cross-task generic mailbox
+handoff under both collectors and task scheduler modes.
+
+
+| Area | Command (compiler pair unless stated) |
+|---|---|
+| Source check parity | `python3 tests/check_source_tree.py ./tjc ./tjc-stage2-rebuilt` |
+| Parser modes | `python3 tests/native_r10_parser.py ./tjc ./tjc-stage2-rebuilt` |
+| Selfhost CLI | `sh selfhost/cli_test.sh` (bootstrap runs it); deterministic bounded differential fuzz via selfhost/conformance_fuzz.py |
+| Native aggregate ABI | `python3 tests/native_reference_mutable_abi.py ./tjc ./tjc-stage2-rebuilt` |
+| Math/ABI | `sh scripts/test/test-math-library.sh ./tjc ./tjc-stage2-rebuilt` (exact rational and Python math oracles, multiple profiles and GC modes) |
+| Standard libraries | `python3 tests/native_standard_libraries.py ./tjc ./tjc-stage2-rebuilt` |
+| Archive manager | `python3 tests/native_archive_gui.py ./tjc ./tjc-stage2-rebuilt`; `--large` needs at least 5 GiB TMPDIR space |
+| Web/TLS | `sh scripts/test/test-web-library.sh ./tjc ./tjc-stage2-rebuilt` (local HTTP/TLS, middleware, cookies, stream and template bounds) |
+| GUI | `sh scripts/test/test-native-gui.sh ./tjc ./tjc-stage2-rebuilt`, `python3 tests/native_gui_backends.py` |
+| Torrent GUI | `sh scripts/test/test-native-torrent-gui.sh ./tjc ./tjc-stage2-rebuilt` |
+| Database | `sh tests/db/run-pager-qualification.sh`, `sh tests/db/run-r49-qualification.sh` and earlier compatibility fixtures |
+| Scores | See [benchmarks](BENCHMARKS.md) |
+
+Linux interactive GUI tests require a working X server or Xvfb; Wayland needs a suitable GTK3/wxWidgets environment. macOS AppKit interaction requires a graphical login; compile checks alone are insufficient. For `examples/native_gui_events.tj` click twice and close within the test time limit. Source compatibility checks for optional Windows wxMSW bridge are not Windows qualification. Archive headless actions still check real native build, create/browse and interoperability; they are not GUI interaction tests.
+
+Network integration uses controlled local endpoints, checks errors and protocol results and must not depend on public swarms. Sanitizer and forced-GC paths distinguish full and generational collectors and registered workers. No test runner should silently skip an asserted required prerequisite or loosen a failing assertion.
+
+## R56.1 checkpoint verification and remaining limitation
+
+The R56.1 maintenance checkpoint resolves the five previously parked source/test issues and the subsequently exposed process diagnostic mismatch:
+
+| Resolved issue | Verified correction |
+|---|---|
+| Packed-storage C unit (`bbda3c1`) | Account for unique, initialized permanent boolean/byte roots, retaining exact heap and scratch-slab assertions; all six configurations pass. |
+| Native process diagnostic (`695d265`) | Embedded NUL in executable paths, argv and environment entries is rejected before execution with the standard external-text diagnostic; preserve cleanup and non-NUL validation. |
+| `tests/native_language_safety.py` (`46a8efd`) | Complete builtin sample coverage; each compiler passes 249 positive checks, 393 negative cases and 18 native GC/profile executions. |
+| Dual-stack DHT fixture (`403df7b`) | Correct the accepted transaction to `TK`, retaining intentional `XX` rejection; both compilers pass, including IPv6 UDP tracker. |
+| `tests/interfaces_traits_integration.py` (`39bb7e8`) | Accept the actual diagnostic only for interface construction; both compilers pass all five negative cases. |
+| `runtime/source/00_gc_core.inc` (`c9ea0e3`) | Clang-format 17.0.6 whitespace only, with regenerated runtime copies; formatting, Go tests and byte-identical bootstrap pass. |
+
+The documentation follow-up (`2bc5069`) adds fragment validation and corrects library/compiler reference details. The R56.1 pre-promotion gate runs all 310 strict `-O3` emissions against rebuilt Stage 2, with 310/310 passing and retained-path evidence. This is scoped preview evidence, not the complete release policy.
+
+| Remaining parked/environment-blocked issue | Scope |
+|---|---|
+| Headless X11 | A working X11 display/socket environment is still required for interactive desktop qualification; the earlier headless archive build/create/browse success is not an interactive GUI pass. |
+
+The historical R55.2/R56 scalar-region poll-free expectation (see changelog) was not requalified here. Do not infer a new pass or change collector/safepoint behavior to hide failures. The seven-trial isolated performance gate and full Linux/Darwin nightly evidence have not been produced for this checkpoint.
+
+## Source integrity and qualified release policy
+
+```sh
+python3 scripts/bootstrap/amalgamate-runtime.py --check
+python3 scripts/bootstrap/generate-builtins.py --check
+python3 scripts/bootstrap/generate-unicode.py --check
+python3 scripts/test/check-doc-status.py
+python3 scripts/test/check-consolidated-manifest.py
+python3 tests/native_r24_release_policy.py
+```
+
+The seven Markdown manuals are authoritative; the source manifest covers exact shipped paths/hashes (excluding itself). The doc gate checks R56.1 revision consistency, seven manuals and local links; the knob test checks the exact settings table. Runtime fragments and generated C/Go copies must agree. Full formatting/warning gates remain independent.
+
+Release policy is [machine-readable](releases/RELEASE_POLICY.json): strict count 311, at least seven performance trials and existing regression/platform thresholds. The release verifier requires complete Linux and Darwin nightly evidence, correct graph/constructor-mode reports, checksums, sanitizer gates and qualified compiler/source identities. The consolidated runner archives status, per-gate logs, manifest hash, platform and evidence; a failed or interrupted run cannot record a successful final completion marker. Evidence from another source revision or a fast tier is not a release certificate.
+
+```sh
+python3 scripts/release/package-source.py --preview /tmp/tj-source-preview.zip
+# Only after both complete platform evidence sets are qualified:
+python3 scripts/release/package-source.py --evidence /path/to/linux /path/to/darwin /tmp/tj-source.zip
+```
+
+A preview archive is source-only and verifies exact manifest identity and embedded runtime parity; it does not assert the full release policy succeeded. This checkpoint records the verified R56.1 maintenance fixes, the full rebuilt Stage 2 strict-emission gate and documentation/integrity checks; it is not a fully qualified release. Preserve all independent correctness and security gates for future release qualification.

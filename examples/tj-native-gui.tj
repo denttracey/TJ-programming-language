@@ -15,7 +15,7 @@ fn main():
         while running:
             let event=gui::poll()
             match event.kind:
-                gui::EventKind.Idle:
+                Idle:
                     taskYield()
                 Click:
                     if event.widget==greet.id:

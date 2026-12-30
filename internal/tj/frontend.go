@@ -19,6 +19,7 @@ func Lex(src string) ([]Token, error) {
 	}
 	var out []Token
 	indents := []int{0}
+	var braceOpeners []Pos
 	lines := strings.Split(strings.ReplaceAll(src, "\r\n", "\n"), "\n")
 	emit := func(k, s string, l, c int) { out = append(out, Token{k, s, Pos{l, c}}) }
 	for li, line := range lines {
@@ -50,19 +51,22 @@ func Lex(src string) ([]Token, error) {
 			continue
 		}
 		lineNo := li + 1
-		if n > indents[len(indents)-1] {
-			if n-indents[len(indents)-1] != 4 {
-				return nil, diag(Pos{lineNo, 1}, "indentation increased by %d columns; expected one level (4 columns)", n-indents[len(indents)-1])
-			}
-			indents = append(indents, n)
-			emit("INDENT", "", lineNo, 1)
-		} else if n < indents[len(indents)-1] {
-			for n < indents[len(indents)-1] {
-				indents = indents[:len(indents)-1]
-				emit("DEDENT", "", lineNo, 1)
-			}
-			if n != indents[len(indents)-1] {
-				return nil, diag(Pos{lineNo, 1}, "indentation does not match an earlier block")
+		// A continuation line leaves the enclosing block indentation alone.
+		if len(braceOpeners) == 0 {
+			if n > indents[len(indents)-1] {
+				if n-indents[len(indents)-1] != 4 {
+					return nil, diag(Pos{lineNo, 1}, "indentation increased by %d columns; expected one level (4 columns)", n-indents[len(indents)-1])
+				}
+				indents = append(indents, n)
+				emit("INDENT", "", lineNo, 1)
+			} else if n < indents[len(indents)-1] {
+				for n < indents[len(indents)-1] {
+					indents = indents[:len(indents)-1]
+					emit("DEDENT", "", lineNo, 1)
+				}
+				if n != indents[len(indents)-1] {
+					return nil, diag(Pos{lineNo, 1}, "indentation does not match an earlier block")
+				}
 			}
 		}
 		for i := 0; i < len(body); {
@@ -133,14 +137,14 @@ func Lex(src string) ([]Token, error) {
 			if c >= '0' && c <= '9' {
 				st := i
 				i++
-				for i < len(body) && ((body[i] >= '0' && body[i] <= '9') || body[i] == '.' || body[i] == 'e' || body[i] == 'E' || body[i] == '+' && i > st && (body[i-1] == 'e' || body[i-1] == 'E') || body[i] == '-' && i > st && (body[i-1] == 'e' || body[i-1] == 'E')) {
+				for i < len(body) && ((body[i] >= '0' && body[i] <= '9') || body[i] == '.' && !(i+1 < len(body) && body[i+1] == '.') || body[i] == 'e' || body[i] == 'E' || body[i] == '+' && i > st && (body[i-1] == 'e' || body[i-1] == 'E') || body[i] == '-' && i > st && (body[i-1] == 'e' || body[i-1] == 'E')) {
 					i++
 				}
 				emit("NUMBER", body[st:i], lineNo, col)
 				continue
 			}
 			matched := ""
-			for _, op := range []string{"->", "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "%=", "++", "--", ":=", "&&", "||"} {
+			for _, op := range []string{"..", "->", "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "%=", "++", "--", ":=", "&&", "||"} {
 				if strings.HasPrefix(body[i:], op) {
 					matched = op
 					break
@@ -152,13 +156,27 @@ func Lex(src string) ([]Token, error) {
 				continue
 			}
 			if strings.ContainsRune("()[]{}:,.+-*/%<>=!;?&", rune(c)) {
+				switch c {
+				case '{':
+					braceOpeners = append(braceOpeners, Pos{lineNo, len(line) - len(body) + col})
+				case '}':
+					if len(braceOpeners) == 0 {
+						return nil, diag(Pos{lineNo, len(line) - len(body) + col}, "unmatched '}'")
+					}
+					braceOpeners = braceOpeners[:len(braceOpeners)-1]
+				}
 				emit(string(c), string(c), lineNo, col)
 				i++
 				continue
 			}
 			return nil, diag(Pos{lineNo, col}, "unexpected character %q", c)
 		}
-		emit("NEWLINE", "", lineNo, len(body)+1)
+		if len(braceOpeners) == 0 {
+			emit("NEWLINE", "", lineNo, len(body)+1)
+		}
+	}
+	if len(braceOpeners) != 0 {
+		return nil, diag(braceOpeners[len(braceOpeners)-1], "unclosed '{'")
 	}
 	for len(indents) > 1 {
 		indents = indents[:len(indents)-1]
@@ -487,6 +505,9 @@ func (p *Parser) need(k, msg string) (Token, error) {
 	if p.check("?") {
 		return Token{}, diag(p.peek().Pos, propagationFormError)
 	}
+	if p.check("..") {
+		return Token{}, diag(p.peek().Pos, rangeDelimiterError)
+	}
 	return Token{}, diag(p.peek().Pos, "%s; found %q", msg, p.peek().Text)
 }
 func (p *Parser) statement() (Stmt, error) {
@@ -555,6 +576,9 @@ func (p *Parser) statement() (Stmt, error) {
 	}
 	if p.match("try") {
 		return p.tryStatement(t.Pos)
+	}
+	if p.match("with") {
+		return p.withStatement(t.Pos)
 	}
 	if p.match("return") {
 		var x Expr
@@ -957,17 +981,12 @@ func (p *Parser) ifStmt(pos Pos) (Stmt, error) {
 	}
 	var b []Stmt
 	if p.match("else") {
-		if p.match("if") {
-			nested, e := p.ifStmt(p.prev().Pos)
-			if e != nil {
-				return nil, e
-			}
-			b = []Stmt{nested}
-		} else {
-			b, e = p.block()
-			if e != nil {
-				return nil, e
-			}
+		if p.check("if") {
+			return nil, diag(p.prev().Pos, "'else if' is unsupported; use 'elif'")
+		}
+		b, e = p.block()
+		if e != nil {
+			return nil, e
 		}
 	} else if p.match("elif") {
 		nested, e := p.ifStmt(p.prev().Pos)
@@ -987,12 +1006,26 @@ func (p *Parser) whileStmt(pos Pos) (Stmt, error) {
 	return While{base{pos}, c, b}, e
 }
 func (p *Parser) forStmt(pos Pos) (Stmt, error) { // Go-like for init; condition; post
+	if p.check("IDENT") && p.i+1 < len(p.ts) && p.ts[p.i+1].Kind == "," {
+		return nil, diag(pos, "for-in loop requires one binding")
+	}
 	if p.check("IDENT") && p.i+1 < len(p.ts) && p.ts[p.i+1].Kind == "IDENT" && p.ts[p.i+1].Text == "in" {
 		item := p.take().Text
 		p.take()
 		sequence, e := p.expression(0)
 		if e != nil {
 			return nil, e
+		}
+		if p.match("..") {
+			end, err := p.expression(0)
+			if err != nil {
+				return nil, err
+			}
+			body, err := p.block()
+			if err != nil {
+				return nil, err
+			}
+			return lowerRangeLoop(pos, item, sequence, end, body), nil
 		}
 		body, e := p.block()
 		if e != nil {
@@ -1146,6 +1179,8 @@ func (p *Parser) expression(min int) (Expr, error) {
 	t := p.take()
 	var x Expr
 	switch t.Kind {
+	case "..":
+		return nil, diag(t.Pos, rangeDelimiterError)
 	case "NUMBER":
 		if strings.ContainsAny(t.Text, ".eE") {
 			v, e := strconv.ParseFloat(t.Text, 64)

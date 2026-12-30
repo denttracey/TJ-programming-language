@@ -39,19 +39,19 @@ PARSE = '''fn parse(s: string) -> Result[int,string]:
 '''
 SHOW = '''fn show(r: Result[int,string]):
     match r:
-        Result[int,string].Ok(v):
+        Ok(v):
             println("ok", v)
         Err(e):
             println("err", e)
 fn showS(r: Result[string,string]):
     match r:
-        Result[string,string].Ok(v):
+        Ok(v):
             println("ok", v)
         Err(e):
             println("err", e)
 fn showB(r: Result[bool,string]):
     match r:
-        Result[bool,string].Ok(v):
+        Ok(v):
             println("ok", v)
         Err(e):
             println("err", e)
@@ -106,12 +106,12 @@ fn name(flag: bool) -> Option[string]:
     return Option[string].Some("v" + toString(n))
 fn main():
     match name(true):
-        Option[string].Some(v):
+        Some(v):
             println(v)
         None:
             println("none")
     match name(false):
-        Option[string].Some(v):
+        Some(v):
             println(v)
         None:
             println("none")
@@ -158,7 +158,7 @@ fn main():
 ''', out='then 1\nok 0\nelse 2\nok 0\n'),
  case('question_inside_match_arm', 'run', BASE + '''fn viaMatch(o: Option[int]) -> Result[int,string]:
     match o:
-        Option[int].Some(v):
+        Some(v):
             let n = parse(toString(v))?
             return Result[int,string].Ok(n * 2)
         None:
@@ -190,12 +190,12 @@ fn relay(n: int) -> Result[string,Fail]:
     return Result[string,Fail].Ok("v" + toString(v))
 fn main():
     match relay(-1):
-        Result[string,Fail].Ok(v):
+        Ok(v):
             println(v)
         Err(f):
             println(f.message, len(f.trail), f.trail[1])
     match relay(7):
-        Result[string,Fail].Ok(v):
+        Ok(v):
             println(v)
         Err(f):
             println(f.message)

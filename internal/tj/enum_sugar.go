@@ -2,6 +2,7 @@ package tj
 
 import (
 	"fmt"
+	"strings"
 )
 
 // Enums are closed nominal sums. Before checking the ordinary AST, generate
@@ -45,7 +46,7 @@ func (p *Parser) enumDecl(pos Pos) (Stmt, error) {
 		return nil, e
 	}
 	switch name.Text {
-	case "int", "int64", "float", "float64", "bool", "string", "bytes", "bytearray", "any", "void", "function", "null":
+	case "int", "int64", "float", "float64", "bool", "string", "bytes", "bytearray", "any", "void", "function", "null", "Task", "Error":
 		return nil, diag(name.Pos, "enum name conflicts with built-in type %s", name.Text)
 	}
 	for _, k := range []string{":", "NEWLINE", "INDENT"} {
@@ -120,6 +121,9 @@ func (p *Parser) matchStatement(pos Pos) (Stmt, error) {
 	}
 	m := MatchStmt{base: base{pos}, Value: value}
 	for !p.check("DEDENT") && !p.check("EOF") {
+		if p.check("else") {
+			return nil, diag(p.peek().Pos, "default match arms are unsupported; name an enum variant")
+		}
 		v, e := p.need("IDENT", "expected variant pattern")
 		if e != nil {
 			return nil, e
@@ -143,6 +147,9 @@ func (p *Parser) matchStatement(pos Pos) (Stmt, error) {
 				n, e := p.need("IDENT", "expected payload binding")
 				if e != nil {
 					return nil, e
+				}
+				if p.check("(") {
+					return nil, diag(p.peek().Pos, "nested match patterns are unsupported")
 				}
 				if seen[n.Text] {
 					return nil, diag(n.Pos, "duplicate match binding")
@@ -179,21 +186,20 @@ func (d EnumDecl) find(name string) (int, EnumVariant, bool) {
 	}
 	return 0, EnumVariant{}, false
 }
-func lowerEnums(p *Program) error {
-	enums := map[string]EnumDecl{}
-	var order []EnumDecl
+func (l *enumLower) prepare(p *Program) error {
+	l.enums = map[string]EnumDecl{}
 	other := map[string]bool{}
 	for _, s := range p.Stmts {
 		switch x := s.(type) {
 		case EnumDecl:
-			if _, ok := enums[x.Name]; ok {
+			if _, ok := l.enums[x.Name]; ok {
 				if isGenericInstance(x.Name) {
 					continue
 				}
 				return diag(x.At(), "duplicate enum %s", x.Name)
 			}
-			enums[x.Name] = x
-			order = append(order, x)
+			l.enums[x.Name] = x
+			l.order = append(l.order, x)
 		case StructDecl:
 			other[x.Name] = true
 		case ClassDecl:
@@ -202,13 +208,11 @@ func lowerEnums(p *Program) error {
 			other[x.Name] = true
 		}
 	}
-	// Even without enum declarations, reject a match rather than letting it fall through.
-	for _, d := range order {
+	for _, d := range l.order {
 		if other[d.Name] {
 			return diag(d.At(), "enum name conflicts with declaration %s", d.Name)
 		}
 	}
-	lower := enumLower{enums: enums, order: order}
 	var roots []Stmt
 	generated := map[string]bool{}
 	for _, s := range p.Stmts {
@@ -219,7 +223,7 @@ func lowerEnums(p *Program) error {
 			generated[d.Name] = true
 			roots = append(roots, enumDeclarations(d)...)
 		} else {
-			v, e := lower.stmt(s)
+			v, e := l.stmt(s)
 			if e != nil {
 				return e
 			}
@@ -342,7 +346,15 @@ func (l *enumLower) stmt(s Stmt) (Stmt, error) {
 	case EnumDecl:
 		return nil, diag(x.At(), "enum declarations must be at module scope")
 	case MatchStmt:
-		return l.match(x)
+		// Constructors can be rewritten now. Arm resolution waits for the checker.
+		x.Value = l.expr(x.Value)
+		for i := range x.Arms {
+			x.Arms[i].Body, e = l.body(x.Arms[i].Body)
+			if e != nil {
+				return nil, e
+			}
+		}
+		return x, nil
 	case FnDecl:
 		x.Body, e = l.body(x.Body)
 		return x, e
@@ -402,47 +414,148 @@ func (l *enumLower) stmt(s Stmt) (Stmt, error) {
 	}
 	return s, nil
 }
-func (l *enumLower) match(m MatchStmt) (Stmt, error) {
-	b := m.base
-	var candidates []EnumDecl
-	for _, d := range l.order {
-		valid := true
-		for _, a := range m.Arms {
-			if a.Type != "" && a.Type != d.Name {
-				valid = false
-			}
-			if _, _, ok := d.find(a.Variant); !ok {
-				valid = false
-			}
-		}
-		if valid {
-			candidates = append(candidates, d)
+
+// The checker supplies the lexical scrutinee type after signatures and
+// bindings are known. Lowering consumes that exact enum and its variants.
+func (c *checker) checkMatch(m MatchStmt) (Stmt, error) {
+	typ, err := c.expr(m.Value)
+	if err != nil {
+		return nil, err
+	}
+	d, err := c.resolveMatch(m, typ)
+	if err != nil {
+		return nil, err
+	}
+	lowered, subject := c.enums.match(m, d)
+	// The subject was already checked in the enclosing scope. Bind its
+	// inferred type in the generated scope and check the rest of the body.
+	c.push()
+	defer c.pop()
+	if err := c.declare(subject.Name, typ, subject.At(), false); err != nil {
+		return nil, err
+	}
+	recordSymbol(subject.Binding, c.nextSymbol)
+	if err := c.stmts(lowered.Then[1:]); err != nil {
+		return nil, err
+	}
+	return lowered, nil
+}
+
+func matchTypeName(typ string) string {
+	_, owner, args := sourceInstance(typ)
+	if owner == "" {
+		return typ
+	}
+	for i, arg := range args {
+		args[i] = matchTypeName(arg)
+	}
+	return owner + "[" + strings.Join(args, ", ") + "]"
+}
+
+func (c *checker) findMatchEnum(typ string) (EnumDecl, bool) {
+	if d, ok := c.enums.enums[typ]; ok {
+		return d, true
+	}
+	id := c.types.intern(typ)
+	d, ok := c.enums.enums[c.types.spelling(id)]
+	return d, ok
+}
+
+func (c *checker) resolveMatch(m MatchStmt, typ string) (EnumDecl, error) {
+	var d EnumDecl
+	if typ != "any" {
+		var ok bool
+		if d, ok = c.findMatchEnum(typ); !ok {
+			return d, diag(m.At(), "match scrutinee must be an enum, got %s", matchTypeName(typ))
 		}
 	}
-	if len(candidates) != 1 {
-		return nil, diag(m.At(), "match variants must identify exactly one enum; use qualified patterns")
-	}
-	d := candidates[0]
 	seen := map[string]bool{}
 	for _, a := range m.Arms {
-		_, v, _ := d.find(a.Variant)
+		if a.Type == "" && a.Variant == "_" {
+			return d, diag(a.Pos, "wildcard match arms are unsupported; name an enum variant")
+		}
+		if a.Type != "" {
+			qualified, ok := c.findMatchEnum(a.Type)
+			if !ok {
+				return d, diag(a.Pos, "unknown enum qualifier %s", matchTypeName(a.Type))
+			}
+			if d.Name != "" && c.types.intern(qualified.Name) != c.types.intern(d.Name) {
+				if typ == "any" {
+					return d, diag(a.Pos, "conflicting match enum qualifiers %s and %s", matchTypeName(d.Name), matchTypeName(qualified.Name))
+				}
+				return d, diag(a.Pos, "qualified match pattern names %s, but scrutinee has enum type %s", matchTypeName(qualified.Name), matchTypeName(d.Name))
+			}
+			d = qualified
+		}
 		if seen[a.Variant] {
-			return nil, diag(a.Pos, "duplicate match variant %s", a.Variant)
+			return d, diag(a.Pos, "duplicate match variant %s", a.Variant)
 		}
 		seen[a.Variant] = true
+	}
+	if d.Name == "" {
+		var err error
+		if d, err = c.enums.resolveDynamicMatch(m); err != nil {
+			return d, err
+		}
+	}
+	for _, a := range m.Arms {
+		_, v, ok := d.find(a.Variant)
+		if !ok {
+			return d, diag(a.Pos, "unknown match variant %s for enum %s", a.Variant, matchTypeName(d.Name))
+		}
 		if len(a.Names) != len(v.Params) {
-			return nil, diag(a.Pos, "wrong payload arity for %s", a.Variant)
+			return d, diag(a.Pos, "wrong payload arity for %s: expected %d, got %d", a.Variant, len(v.Params), len(a.Names))
 		}
 	}
 	if len(seen) != len(d.Variants) {
-		return nil, diag(m.At(), "non-exhaustive match for %s", d.Name)
+		return d, diag(m.At(), "non-exhaustive match for %s", matchTypeName(d.Name))
 	}
+	return d, nil
+}
+
+func (l *enumLower) resolveDynamicMatch(m MatchStmt) (EnumDecl, error) {
+	var selected EnumDecl
+	for _, d := range l.order {
+		valid := true
+		for _, a := range m.Arms {
+			if _, _, ok := d.find(a.Variant); !ok {
+				valid = false
+				break
+			}
+		}
+		if valid {
+			if selected.Name != "" {
+				return selected, diag(m.At(), "ambiguous match on any: multiple enums match the variants; qualify an arm")
+			}
+			selected = d
+		}
+	}
+	if selected.Name != "" {
+		return selected, nil
+	}
+	for _, a := range m.Arms {
+		found := false
+		for _, d := range l.order {
+			if _, _, ok := d.find(a.Variant); ok {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return selected, diag(a.Pos, "unknown match variant %s: no enum declares it for this any scrutinee", a.Variant)
+		}
+	}
+	return selected, diag(m.At(), "no enum matches all variants of match on any")
+}
+
+func (l *enumLower) match(m MatchStmt, d EnumDecl) (If, VarDecl) {
+	b := m.base
 	l.next++
 	tmp := fmt.Sprintf("__tj_local_enum_match_%d", l.next)
 	subject := Name{b, tmp, new(int)}
-	// The typed declaration rejects a mismatched nominal type; the cast protects
-	// dynamic any values before the first field read.
-	decl := VarDecl{b, tmp, d.Name, l.expr(m.Value), false, new(int)}
+	// Preserve the subject type in the temporary. The cast checks dynamic
+	// subjects before any tag or payload field read.
+	decl := VarDecl{b, tmp, "", m.Value, false, new(int)}
 	guard := Call{b, Name{b, "asType", new(int)}, []Expr{subject, Lit{b, d.Name}}, nil}
 	checked := Name{b, tmp + "_checked", new(int)}
 	stmts := []Stmt{decl, VarDecl{b, checked.S, d.Name, guard, false, new(int)}}
@@ -460,12 +573,8 @@ func (l *enumLower) match(m MatchStmt) (Stmt, error) {
 				body = append(body, VarDecl{b, n, v.Params[j].Type, Field{b, pn, v.Params[j].Name}, false, new(int)})
 			}
 		}
-		tail, e := l.body(a.Body)
-		if e != nil {
-			return nil, e
-		}
-		body = append(body, tail...)
+		body = append(body, a.Body...)
 		other = []Stmt{If{b, Binary{b, "==", Field{b, checked, enumTag}, Lit{b, int64(tag)}}, body, other}}
 	}
-	return If{b, Lit{b, true}, append(stmts, other...), nil}, nil
+	return If{b, Lit{b, true}, append(stmts, other...), nil}, decl
 }

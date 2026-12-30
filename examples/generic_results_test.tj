@@ -1,6 +1,6 @@
 fn number(text: string) -> Result[int, string]:
     try:
-        return Result[int, string].Ok(toInt(text))
+        return Result[int, string].Ok(parseInt(text))
     catch err:
         return Result[int, string].Err("bad number")
 
@@ -10,28 +10,28 @@ fn readCounter(values: map[string]any, key: string) -> int:
 fn main():
     let optional: int? = Option[int].Some(42)
     match optional:
-        Option[int].Some(n):
+        Some(n):
             println(n)
         None:
             println("unexpected absent")
     let absent: string? = Option[string].None
     match absent:
-        Option[string].Some(s):
+        Some(s):
             println(s)
         None:
             println("absent")
     let nested: Result[int, string]? = Option[Result[int, string]].Some(number("123"))
     match nested:
-        Option[Result[int, string]].Some(result):
+        Some(result):
             match result:
-                Result[int, string].Ok(n):
+                Ok(n):
                     println(n)
                 Err(e):
                     println(e)
         None:
             println("unexpected absent")
     match number("9223372036854775808"):
-        Result[int, string].Ok(n):
+        Ok(n):
             println(n)
         Err(e):
             println(e)

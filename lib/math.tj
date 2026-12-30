@@ -470,10 +470,8 @@ private fn limbs(count: int) -> []int:
 
 private fn power2(bits: int) -> int:
     var out = 1
-    var i = 0
-    while i<bits:
+    for i in 0..bits:
         out*=2
-        i+=1
     return out
 
 private fn parts(x: float64) -> (int,int):
@@ -596,10 +594,8 @@ fn dot(a: []float64, b: []float64) -> float64:
     if len(a)!=len(b):
         throw math::MathError.Domain("dot")
     let products: []float64 = []float64{}
-    var i = 0
-    while i<len(a):
+    for i in 0..len(a):
         push(products,a[i]*b[i])
-        i+=1
     return math::fsum(products)
 
 fn sumprod(a: []float64,b: []float64) -> float64:
@@ -638,10 +634,8 @@ fn dist(a: []float64,b: []float64) -> float64:
     if len(a)!=len(b):
         throw math::MathError.Domain("dist")
     var result: float64 = 0.0
-    var i = 0
-    while i<len(a):
+    for i in 0..len(a):
         result = math::hypot(result,a[i]-b[i])
-        i+=1
     return result
 
 # Explicit independent seeded PRNG state; Park-Miller (48271, modulus 2^31-1).

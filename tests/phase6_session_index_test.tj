@@ -3,7 +3,7 @@ import "lib/http"
 
 fn exists(store: webfeatures::Sessions,id: string)->bool:
     match webfeatures::findSession(store,id):
-        Option[webfeatures::Session].Some(value):
+        Some(value):
             return secureEquals(value.id,id)
         None:
             return false

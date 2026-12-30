@@ -33,9 +33,9 @@ enum Choice[T]:
     Empty
 fn choose[T](c:Choice[T],fallback:T)->T:
     match c:
-        Choice[T].Good(v):
+        Good(v):
             return v
-        Choice[T].Empty:
+        Empty:
             return fallback
     return fallback
 fn shadow(n:int)->int:

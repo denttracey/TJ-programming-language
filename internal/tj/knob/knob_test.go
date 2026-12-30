@@ -24,7 +24,7 @@ func TestSettingReadsCurrentEnvironment(t *testing.T) {
 }
 
 func TestRegistryDocumentation(t *testing.T) {
-	doc, err := os.ReadFile("../../../docs/guides/COMPILER_ENVIRONMENT.md")
+	doc, err := os.ReadFile("../../../docs/COMPILER.md")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,10 +37,14 @@ func TestRegistryDocumentation(t *testing.T) {
 		names[spec.name] = true
 		rows.WriteString("| `" + spec.name + "` | " + spec.purpose + " |\n")
 	}
-	_, table, ok := strings.Cut(string(doc), "|---|---|\n")
+	_, section, ok := strings.Cut(string(doc), "\n## Compiler environment settings\n")
+	if !ok {
+		t.Fatal("docs/COMPILER.md is missing the compiler environment settings section")
+	}
+	_, table, ok := strings.Cut(section, "|---|---|\n")
 	body, _, _ := strings.Cut(table, "\n\n")
 	if !ok || body+"\n" != rows.String() {
-		t.Fatal("update the settings table in docs/guides/COMPILER_ENVIRONMENT.md")
+		t.Fatal("update the settings table in docs/COMPILER.md")
 	}
 }
 

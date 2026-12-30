@@ -6,7 +6,7 @@ for binary in sys.argv[1:]:
     dht = socket.socket(socket.AF_INET,socket.SOCK_DGRAM); dht.bind(('127.0.0.1',0)); dht.settimeout(5)
     def dht_server():
         with dht:
-            for tx in (b'XX',b'DS'):
+            for tx in (b'XX',b'TK'):
                 _,addr=dht.recvfrom(4096)
                 dht.sendto(b'd1:rd2:id20:'+b'x'*20+b'6:valuesl6:'+v4+b'18:'+v6+b'ee1:t2:'+tx+b'1:y1:re',addr)
     args=[binary,str(dht.getsockname()[1])]; threading.Thread(target=dht_server,daemon=True).start()

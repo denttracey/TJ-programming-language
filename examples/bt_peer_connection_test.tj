@@ -2,7 +2,7 @@ import "lib/bittorrent"
 
 fn main():
     let host = arg(0)
-    let port = toInt(arg(1))
+    let port = parseInt(arg(1))
     let infoHash = "0123456789012345678901234567890123456789"
     let peerId = "2d544a303030312d313233343536373839303132"
     let peer = btPeerConnect(host, port, infoHash, peerId)

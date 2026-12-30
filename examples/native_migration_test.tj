@@ -18,12 +18,12 @@ fn migrating(work: MigrationWork) -> int:
         i += 1
     return work.id
 
-fn taskAt(items: []int, index: int) -> int:
+fn taskAt(items: []Task, index: int) -> Task:
     return items[index]
 
 fn main():
     let mutex = mutexCreate()
-    let tasks = []int{}
+    let tasks = []Task{}
     var i = 0
     while i < 32:
         push(tasks, spawn(migrating, MigrationWork{mutex: mutex, id: i}))

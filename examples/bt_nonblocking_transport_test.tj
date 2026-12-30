@@ -1,5 +1,5 @@
 fn main():
-    let fd = tcpConnectStart("127.0.0.1", toInt(arg(1)))
+    let fd = tcpConnectStart("127.0.0.1", parseInt(arg(1)))
     if fd < 0:
         exit(1)
     let deadline = monotonicMillis() + 3000

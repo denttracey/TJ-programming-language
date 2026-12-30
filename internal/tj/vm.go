@@ -384,6 +384,9 @@ func (v *VM) run(code []Instruction, frame TJValue) (TJValue, error) {
 				}
 				z, e := applyTJBinary(in.S, a, b, v.memory)
 				if e != nil {
+					if signal, ok := e.(vmSignal); ok {
+						return NullValue(), signal
+					}
 					return NullValue(), diag(in.P, "%v", e)
 				}
 				push(z)
@@ -538,6 +541,9 @@ func (v *VM) run(code []Instruction, frame TJValue) (TJValue, error) {
 					}
 					x, e = applyTJBinary(in.Text, old, x, v.memory)
 					if e != nil {
+						if signal, ok := e.(vmSignal); ok {
+							return NullValue(), signal
+						}
 						return NullValue(), diag(in.P, "%v", e)
 					}
 				}
@@ -564,6 +570,9 @@ func (v *VM) run(code []Instruction, frame TJValue) (TJValue, error) {
 					}
 					x, e = applyTJBinary(in.Text, old, x, v.memory)
 					if e != nil {
+						if signal, ok := e.(vmSignal); ok {
+							return NullValue(), signal
+						}
 						return NullValue(), diag(in.P, "%v", e)
 					}
 				}
@@ -753,6 +762,11 @@ func (v *VM) call(name string, args []TJValue, p Pos) (TJValue, error) {
 		switch typ {
 		case "int", "int64":
 			match = x.Tag == ValueInt
+		case "Task":
+			match = x.Tag == ValueTask
+		case "Error":
+			o, ok := v.memory.Object(x)
+			match = ok && o.Kind == ObjectError
 		case "float", "float64":
 			match = x.Tag == ValueFloat
 		case "bool":
@@ -801,6 +815,9 @@ func (v *VM) call(name string, args []TJValue, p Pos) (TJValue, error) {
 			return BoolValue(match), nil
 		}
 		if !match {
+			if name == "asInt" {
+				return vmRuntimeError(v.memory, "TypeMismatch", "expected int in any")
+			}
 			return NullValue(), diag(p, "expected %s in any", strings.ToLower(suffix))
 		}
 		return x, nil
@@ -839,6 +856,9 @@ func (v *VM) call(name string, args []TJValue, p Pos) (TJValue, error) {
 		if j < len(args) && args[j].Tag == ValueString {
 			x, _ := v.memory.String(args[j].S)
 			if strings.ContainsRune(x, 0) {
+				if name == "writeBytes" {
+					return vmRuntimeError(v.memory, "InvalidArgument", "embedded NUL in external text argument")
+				}
 				return NullValue(), diag(p, "embedded NUL in external text argument")
 			}
 		}
@@ -912,20 +932,30 @@ func (v *VM) call(name string, args []TJValue, p Pos) (TJValue, error) {
 
 	if name == "mapInt" {
 		if len(args) != 2 || args[1].Tag != ValueString {
-			return NullValue(), diag(p, "mapInt expects (map[string]any, string)")
+			return vmRuntimeError(v.memory, "TypeMismatch", "mapInt requires a string-keyed map")
+		}
+		mapping, valid := v.memory.Object(args[0])
+		if !valid || mapping.Kind != ObjectMap {
+			return vmRuntimeError(v.memory, "TypeMismatch", "mapInt requires a string-keyed map")
 		}
 		value, ok := v.memory.GetIndex(args[0], args[1])
 		if !ok {
-			return IntValue(0), nil
+			return vmRuntimeError(v.memory, "MissingKey", "mapInt key does not exist")
 		}
 		if value.Tag == ValueInt {
 			return value, nil
 		}
-		n, err := strconv.ParseInt(v.memory.StringConversion(value), 10, 64)
-		if err != nil {
-			return IntValue(0), nil
+		if value.Tag == ValueString {
+			raw, _ := v.memory.String(value.S)
+			n, err := checkedDecimal(raw)
+			if err == nil {
+				return IntValue(n), nil
+			}
+			if err == strconv.ErrRange {
+				return vmRuntimeError(v.memory, "IntegerRange", "mapInt decimal out of range")
+			}
 		}
-		return IntValue(n), nil
+		return vmRuntimeError(v.memory, "InvalidInteger", "mapInt value is not an integer")
 	}
 
 	if name == "compilerStringByteLen" || name == "compilerStringByteAt" {
@@ -1417,9 +1447,9 @@ func (v *VM) call(name string, args []TJValue, p Pos) (TJValue, error) {
 		}
 		v.nextTask++
 		v.createTask(v.nextTask, worker, args[1], p)
-		return IntValue(v.nextTask), nil
+		return TJValue{Tag: ValueTask, I: v.nextTask}, nil
 	case "join":
-		if len(args) != 1 || args[0].Tag != ValueInt {
+		if len(args) != 1 || args[0].Tag != ValueTask {
 			return NullValue(), diag(p, "invalid task handle")
 		}
 		if v.currentFiber.id != 0 {
@@ -1662,14 +1692,35 @@ func (v *VM) call(name string, args []TJValue, p Pos) (TJValue, error) {
 		return v.memory.StringValue(v.memory.StringConversion(args[0])), nil
 	case "toInt", "parseInt":
 		if len(args) != 1 || args[0].Tag != ValueString {
-			return NullValue(), diag(p, "toInt expects one string")
+			return NullValue(), diag(p, "%s expects one string", name)
 		}
 		raw, _ := v.memory.String(args[0].S)
-		n, e := strconv.ParseInt(raw, 10, 64)
-		if e != nil {
-			return NullValue(), diag(p, "invalid or out-of-range decimal integer")
+		n, err := checkedDecimal(raw)
+		if err == strconv.ErrRange {
+			return vmRuntimeError(v.memory, "IntegerRange", "decimal integer out of range")
+		}
+		if err != nil {
+			return vmRuntimeError(v.memory, "InvalidInteger", "invalid decimal integer")
 		}
 		return IntValue(n), nil
+	case "raiseError":
+		if len(args) != 2 || args[0].Tag != ValueString || args[1].Tag != ValueString {
+			return NullValue(), diag(p, "raiseError expects a code and message")
+		}
+		return NullValue(), vmSignal{k: "throw", v: v.memory.alloc(&ArenaObject{Kind: ObjectError, Array: args})}
+	case "errorCode", "errorMessage":
+		if len(args) != 1 {
+			return NullValue(), diag(p, "%s expects one Error", name)
+		}
+		obj, ok := v.memory.Object(args[0])
+		if !ok || obj.Kind != ObjectError {
+			return vmRuntimeError(v.memory, "TypeMismatch", "expected Error")
+		}
+		if name == "errorCode" {
+			return obj.Array[0], nil
+		}
+		return obj.Array[1], nil
+
 	case "bytesFind", "bytesStartswith", "bytesEndswith", "bytesCount", "bytesConcat":
 		if len(args) != 2 || args[0].Tag != ValueBytes || args[1].Tag != ValueBytes {
 			return NullValue(), diag(p, "expected two bytes arguments")
@@ -1743,7 +1794,10 @@ func (v *VM) call(name string, args []TJValue, p Pos) (TJValue, error) {
 			return v.memory.BytesValue(string(b)), nil
 		case "writeBytes":
 			b, _ := v.memory.String(args[1].S)
-			return BoolValue(os.WriteFile(s, []byte(b), 0644) == nil), nil
+			if err := os.WriteFile(s, []byte(b), 0644); err != nil {
+				return vmRuntimeError(v.memory, "IOError", "cannot write binary file")
+			}
+			return NullValue(), nil
 		case "hexByteAt":
 			i := args[1].I
 			if i < 0 || i >= int64(len(s)) || int64(len(s))-i < 2 {
@@ -2725,12 +2779,12 @@ func applyTJBinary(op string, a, b TJValue, m *TJMemory) (TJValue, error) {
 				return IntValue(a.I * b.I), nil
 			case "/":
 				if b.I == 0 {
-					return NullValue(), fmt.Errorf("division by zero")
+					return vmRuntimeError(m, "DivisionByZero", "division by zero")
 				}
 				return IntValue(a.I / b.I), nil
 			case "%":
 				if b.I == 0 {
-					return NullValue(), fmt.Errorf("division by zero")
+					return vmRuntimeError(m, "DivisionByZero", "division by zero")
 				}
 				return IntValue(a.I % b.I), nil
 			case "<":
@@ -2830,6 +2884,14 @@ func defaultTJValue(m *TJMemory, typ string) TJValue {
 }
 func checkTJValueType(m *TJMemory, v TJValue, t string) error {
 	switch t {
+	case "Task":
+		if v.Tag == ValueTask {
+			return nil
+		}
+	case "Error":
+		if o, ok := m.Object(v); ok && o.Kind == ObjectError {
+			return nil
+		}
 	case "", "any":
 		return nil
 	case "void":

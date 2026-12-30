@@ -191,6 +191,12 @@ func rewriteSugarBody(ss []Stmt, names map[string]string, defaults map[string][]
 		case ExprStmt:
 			x.X = rw(x.X)
 			ss[i] = x
+		case MatchStmt:
+			x.Value = rw(x.Value)
+			for j := range x.Arms {
+				x.Arms[j].Body = block(x.Arms[j].Body)
+			}
+			ss[i] = x
 		case If:
 			x.Cond = rw(x.Cond)
 			x.Then = block(x.Then)

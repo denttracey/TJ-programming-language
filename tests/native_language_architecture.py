@@ -27,7 +27,7 @@ NEGATIVE = {
     'wrong_unpack_arity': 'fn pair() -> (int,int):\n    return 1,2\nfn main():\n    let a,b,c = pair()\n',
     'immutable_unpack': 'fn pair() -> (int,int):\n    return 1,2\nfn main():\n    let a,b = pair()\n    a,b = pair()\n',
     'generic_tuple_collision': 'fn pair() -> (int,int):\n    return 1,2\nfn bad[T](input: T) -> int:\n    let a,T = pair()\n    return a+T\nfn main():\n    println(bad[string]("x"))\n',
-    'nonexhaustive_sum': 'enum Choice:\n    A\n    B\nfn main():\n    let x = Choice.A\n    match x:\n        Choice.A:\n            println(1)\n',
+    'nonexhaustive_sum': 'enum Choice:\n    A\n    B\nfn main():\n    let x = Choice.A\n    match x:\n        A:\n            println(1)\n',
 }
 def run(cmd, env=BASE):
     return subprocess.run([str(x) for x in cmd], env=env, capture_output=True, text=True, timeout=300)

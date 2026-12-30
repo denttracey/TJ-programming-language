@@ -32,6 +32,9 @@ func structuredType(t string, objects map[ir.Type]ir.ObjectSchema, pool *sourceT
 	return structuredTypeID(&scratch, scratch.intern(t), objects)
 }
 func structuredAtomicType(t string, objects map[ir.Type]ir.ObjectSchema) ir.Type {
+	if t == "Task" || t == "Error" {
+		return ir.RuntimeType(t)
+	}
 	if strictGate(knob.CompilerExtendedTyped) {
 		switch t {
 		case "any", "bytes", "bytearray", "void":
@@ -593,8 +596,8 @@ func (g *structuredBuilder) expr(e Expr, bindings map[string]scalarBinding, bloc
 					if !ok || t != sig.Param(0) {
 						return bad()
 					}
-					v = g.read(*block, ir.BoxType(ir.Int), ir.TaskSpawn, worker.S, g.storage(*block, v, t))
-					return f.Emit(*block, ir.Int, ir.Unbox, "", v), ir.Int, true
+					v = g.read(*block, ir.Task, ir.TaskSpawn, worker.S, g.storage(*block, v, t))
+					return v, ir.Task, true
 				}
 				if n.S == "asType" && len(x.Args) == 2 {
 					target, ok := concreteTypeLiteral(x.Args[1])

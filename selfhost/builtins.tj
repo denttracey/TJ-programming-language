@@ -11,7 +11,7 @@ fn fixedBuiltinSpec(name: string) -> []string:
             return []string{"tj_ord", "int", "!string"}
     if size == 4:
         if name == "join":
-            return []string{"tj_task_join", "int", "!int"}
+            return []string{"tj_task_join", "int", "!Task"}
         if name == "args":
             return []string{"tj_args", "[]string"}
         if name == "exit":
@@ -20,7 +20,7 @@ fn fixedBuiltinSpec(name: string) -> []string:
         if name == "input":
             return []string{"tj_input", "string", "!string"}
         if name == "toInt":
-            return []string{"tj_to_int", "int", "!string"}
+            return []string{"tj_parse_int_checked", "int", "!string"}
         if name == "split":
             return []string{"tj_split", "[]string", "!string", "!string"}
         if name == "bytes":
@@ -99,11 +99,13 @@ fn fixedBuiltinSpec(name: string) -> []string:
             return []string{"tj_hex_byte", "int", "!string", "!int"}
         if name == "hexToText":
             return []string{"tj_hex_to_text", "string", "!string"}
+        if name == "errorCode":
+            return []string{"tj_error_code", "string", "!Error"}
         if name == "dbWalLock":
             return []string{"tj_db_wal_lock", "bool", "!int", "!int"}
     if size == 10:
         if name == "taskCancel":
-            return []string{"tj_sync_task_cancel", "bool", "int"}
+            return []string{"tj_sync_task_cancel", "bool", "Task"}
         if name == "atomicLoad":
             return []string{"tj_sync_atomic_load", "int", "int"}
         if name == "tcpConnect":
@@ -119,11 +121,13 @@ fn fixedBuiltinSpec(name: string) -> []string:
         if name == "bytesSlice":
             return []string{"tj_bytes_slice", "bytes", "!bytes", "!int", "!int"}
         if name == "writeBytes":
-            return []string{"tj_write_bytes", "bool", "!string", "!bytes"}
+            return []string{"tj_write_bytes", "void", "!string", "!bytes"}
         if name == "netJobPoll":
             return []string{"tj_net_job_poll", "string", "!int"}
         if name == "runProcess":
             return []string{"tj_run_process", "int", "!string", "![]string"}
+        if name == "raiseError":
+            return []string{"tj_raise_library_error", "void", "!string", "!string"}
         if name == "dbFileOpen":
             return []string{"tj_db_file_open", "int", "!string", "!bool", "!bool", "!bool"}
         if name == "dbFileRead":
@@ -194,6 +198,8 @@ fn fixedBuiltinSpec(name: string) -> []string:
             return []string{"tj_write_file_hex", "bool", "!string", "!string"}
         if name == "netJobCancel":
             return []string{"tj_net_job_cancel", "bool", "!int"}
+        if name == "errorMessage":
+            return []string{"tj_error_message", "string", "!Error"}
         if name == "tcpLocalPort":
             return []string{"tj_tcp_local_port", "int", "!int"}
         if name == "secureRandom":
@@ -566,6 +572,8 @@ fn builtinMethodSpec(receiver: string, method: string) -> []string:
         return []string{"tj_bytes_count", "int", "bytes"}
     if receiver == "bytes" && method == "concat":
         return []string{"tj_bytes_concat", "bytes", "bytes"}
+    if receiver == "string" && method == "slice":
+        return []string{"tj_substr", "string", "int", "int"}
     if receiver == "string" && method == "strip":
         return []string{"tj_str_strip", "string"}
     if receiver == "string" && method == "lstrip":

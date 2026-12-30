@@ -218,7 +218,7 @@ fn main():
         while !closing || ui.process.id!=0:
             let event=gui::poll()
             match event.kind:
-                gui::EventKind.Idle:
+                Idle:
                     taskYield()
                 Closed:
                     closing=true

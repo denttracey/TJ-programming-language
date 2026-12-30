@@ -10,7 +10,7 @@ fn compute(n: int) -> int:
 fn main():
     var n: int = 1000000
     if len(args()) > 0:
-        n = toInt(arg(0))
+        n = parseInt(arg(0))
     if n < 1:
         throw "benchmark count must be positive"
     let start = monotonicMillis()

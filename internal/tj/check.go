@@ -43,6 +43,7 @@ func symbolKey(ref *int) string {
 }
 
 type checker struct {
+	enums            *enumLower
 	funcs            map[string]signature
 	structs          map[string]map[string]string
 	classes          map[string]ClassDecl
@@ -250,7 +251,8 @@ func compilerInternalName(name string) bool {
 
 func Check(p *Program) error {
 	p.checkedTypes = nil
-	if err := lowerEnums(p); err != nil {
+	var enums enumLower
+	if err := enums.prepare(p); err != nil {
 		return err
 	}
 	if err := lowerSourceSugar(p); err != nil {
@@ -259,7 +261,7 @@ func Check(p *Program) error {
 	if err := prepareClassFeatures(p); err != nil {
 		return err
 	}
-	c := &checker{funcs: map[string]signature{}, structs: map[string]map[string]string{}, classes: map[string]ClassDecl{}, types: sourceTypePool{registered: p.templateShapes, decodeABI: knob.CompilerTypeDecode.Get() == "1"}}
+	c := &checker{enums: &enums, funcs: map[string]signature{}, structs: map[string]map[string]string{}, classes: map[string]ClassDecl{}, types: sourceTypePool{registered: p.templateShapes, decodeABI: knob.CompilerTypeDecode.Get() == "1"}}
 	for _, s := range p.Stmts {
 		switch x := s.(type) {
 		case FnDecl:
@@ -269,12 +271,18 @@ func Check(p *Program) error {
 			}
 			c.funcs[x.Name] = signature{ps, c.types.intern(x.Ret)}
 		case StructDecl:
+			if x.Name == "Task" || x.Name == "Error" {
+				return diag(x.At(), "%s is a built-in type", x.Name)
+			}
 			m := map[string]string{}
 			for _, f := range x.Fields {
 				m[f.Name] = f.Type
 			}
 			c.structs[x.Name] = m
 		case ClassDecl:
+			if x.Name == "Task" || x.Name == "Error" {
+				return diag(x.At(), "%s is a built-in type", x.Name)
+			}
 			c.classes[x.Name] = x
 		}
 	}
@@ -394,14 +402,14 @@ func Check(p *Program) error {
 	c.ret = "void"
 	c.push()
 	defer c.pop()
-	for _, stmt := range p.Stmts {
+	for i, stmt := range p.Stmts {
 		switch stmt.(type) {
 		case FnDecl, StructDecl, ClassDecl:
 		default:
 			if x, ok := stmt.(VarDecl); ok && isModuleGlobal(x) {
 				continue
 			}
-			if err := c.stmts([]Stmt{stmt}); err != nil {
+			if err := c.stmts(p.Stmts[i : i+1]); err != nil {
 				return err
 			}
 		}
@@ -523,8 +531,14 @@ func (c *checker) knownType(t string) bool {
 	return c.types.known(c.types.intern(t), c.structs)
 }
 func (c *checker) stmts(ss []Stmt) error {
-	for _, s := range ss {
+	for i, s := range ss {
 		switch x := s.(type) {
+		case MatchStmt:
+			lowered, err := c.checkMatch(x)
+			if err != nil {
+				return err
+			}
+			ss[i] = lowered
 		case VarDecl:
 			t := ""
 			var e error
@@ -539,6 +553,12 @@ func (c *checker) stmts(ss []Stmt) error {
 					return diag(x.At(), "unknown type '%s'", x.Type)
 				}
 				if t != "" && !c.assignableExpr(x.Type, t, x.Value) {
+					if strings.HasPrefix(x.Name, "__tj_local_range_start_") {
+						return diag(x.At(), "range start bound must be int or int64")
+					}
+					if strings.HasPrefix(x.Name, "__tj_local_range_end_") {
+						return diag(x.At(), "range end bound must be int or int64")
+					}
 					return diag(x.At(), "cannot initialize %s variable '%s' with %s", x.Type, x.Name, t)
 				}
 				t = x.Type
@@ -1215,7 +1235,7 @@ func (c *checker) expr(e Expr) (string, error) {
 			if !ok {
 				return "", diag(x.At(), "concrete type literal required")
 			}
-			valid := typ == "int" || typ == "float64" || typ == "bool" || typ == "string" || typ == "bytes" || typ == "bytearray"
+			valid := typ == "int" || typ == "float64" || typ == "bool" || typ == "string" || typ == "bytes" || typ == "bytearray" || typ == "Task" || typ == "Error"
 			if _, ok := c.structs[typ]; ok {
 				valid = true
 			}
@@ -1278,7 +1298,7 @@ func (c *checker) expr(e Expr) (string, error) {
 			if !c.assignable(c.types.spelling(sig.params[0]), got) {
 				return "", diag(x.At(), "spawn argument type mismatch: expected %s, got %s", c.types.spelling(sig.params[0]), got)
 			}
-			return "int", nil
+			return "Task", nil
 		case "printError":
 			for _, a := range x.Args {
 				if _, er := c.expr(a); er != nil {

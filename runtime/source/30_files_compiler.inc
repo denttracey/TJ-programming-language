@@ -813,7 +813,7 @@ V *tj_is_int(V *v) {
 }
 V *tj_as_int(V *v) {
     if (!v || v->tag != I)
-        return tj_throw(tj_string("expected int in any"));
+        return tj_builtin_error("TypeMismatch", "expected int in any");
     return v;
 }
 V *tj_is_float(V *v) {
@@ -864,6 +864,10 @@ static int tj_matches_type(V *v, V *type) {
         return v->tag == Y;
     if (!strcmp(t, "bytearray"))
         return v->tag == Z;
+    if (!strcmp(t, "Task"))
+        return v->tag == TJ_TASK_HANDLE;
+    if (!strcmp(t, "Error"))
+        return v->tag == TJ_ERROR_VALUE;
     return tj_object_is(v, t);
 }
 V *tj_is_type(V *v, V *type) {
@@ -2684,22 +2688,22 @@ V *tj_read_bytes(V *x) {
     }
     return tj_bytes_owned(p, r);
 }
-V *tj_write_bytes(V *x, V *y) {
-    if (tj_text_has_nul(x))
-        return tj_throw(tj_string("embedded NUL in external text argument"));
-    if (x->tag != S || y->tag != Y)
-        return tj_bool(0);
-    if (tj_parallel_mode)
-        return tj_bool(
-            !tj_file_write_snapshot(x->x.s, y->x.bytes.p, y->x.bytes.n, 0, 0, 0, 0).status);
-    FILE *f = tj_regular_writer(x->x.s, 0);
-    if (!f)
-        return tj_bool(0);
-    size_t n = fwrite(y->x.bytes.p, 1, y->x.bytes.n, f);
-    int bad = n != y->x.bytes.n;
-    if (fclose(f))
-        bad = 1;
-    return tj_bool(!bad);
+V *tj_write_bytes(V *path, V *data) {
+    if (tj_text_has_nul(path))
+        return tj_builtin_error("InvalidArgument", "embedded NUL in external text argument");
+    if (!path || !data || path->tag != S || data->tag != Y)
+        return tj_builtin_error("TypeMismatch", "writeBytes expects a path and bytes");
+    if (tj_parallel_mode) {
+        TJFileJob job =
+            tj_file_write_snapshot(path->x.s, data->x.bytes.p, data->x.bytes.n, 0, 0, 0, 0);
+        return job.status ? tj_builtin_error("IOError", "cannot write binary file") : tj_null();
+    }
+    FILE *file = tj_regular_writer(path->x.s, 0);
+    if (!file)
+        return tj_builtin_error("IOError", "cannot write binary file");
+    size_t written = fwrite(data->x.bytes.p, 1, data->x.bytes.n, file);
+    int failed = fclose(file) || written != data->x.bytes.n;
+    return failed ? tj_builtin_error("IOError", "cannot write binary file") : tj_null();
 }
 
 V *tj_hex_to_text(V *x) {

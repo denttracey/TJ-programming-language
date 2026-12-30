@@ -34,7 +34,7 @@ uname -a > "$OUT/platform.txt"
 if [ "$(uname -s)" = Darwin ]; then pmset -g custom > "$OUT/power-settings.txt" 2>&1 || true; fi
 python3 scripts/bootstrap/generate-builtins.py --check
 python3 scripts/bootstrap/amalgamate-runtime.py --check
-STRICT_CORPUS_COUNT=310
+STRICT_CORPUS_COUNT=311
 python3 tests/native_strict_coverage.py --corpus-only --expected-count "$STRICT_CORPUS_COUNT"
 suite go-test go test ./...
 export TJ_PATH="$ROOT" TJ_COMPILER_BACKEND=strict TJ_COMPILER_INTERNALS=1 TJ_COMPILER_WORKERS=1 TJ_COMPILER_FINAL_TRACE=1

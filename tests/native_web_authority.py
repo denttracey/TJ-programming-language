@@ -28,7 +28,7 @@ fn login(store: webfeatures::Sessions, request: http::Request) -> http::Response
     return response
 fn whoami(store: webfeatures::Sessions, request: http::Request) -> http::Response:
     match webfeatures::sessionFromRequest(store,request,"tj_session"):
-        Option[webfeatures::Session].Some(session):
+        Some(session):
             return http::text(200,"user:"+session.principal)
         None:
             return http::text(403,"anonymous")

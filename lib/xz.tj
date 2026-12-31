@@ -22,12 +22,12 @@ private fn vli(cursor: xz::Cursor) -> int:
         value += (octet % 128) * factor
         if octet < 128:
             if i > 0 && octet == 0:
-                throw Error("Failure", "noncanonical XZ integer")
+                throw "noncanonical XZ integer"
             return value
         i += 1
         if i < 9:
             factor *= 128
-    throw Error("Failure", "truncated or oversized XZ integer")
+    throw "truncated or oversized XZ integer"
     return 0
 
 private fn putVli(out: bytearray, n: int):
@@ -42,7 +42,7 @@ private fn putCrc(out: bytearray, data: bytes, pos: int, size: int):
 
 private fn verifyCrc(data: bytes, pos: int, size: int):
     if binary::little(data, pos + size, 4) != binary::crc32(data, pos, size):
-        throw Error("Failure", "XZ header or index checksum mismatch")
+        throw "XZ header or index checksum mismatch"
 
 private fn crc64(data: bytes) -> bytes:
     let table = binary::xorTable()
@@ -72,7 +72,7 @@ private fn checkSize(kind: int) -> int:
         return 8
     if kind == 10:
         return 32
-    throw Error("Failure", "unsupported XZ block check")
+    throw "unsupported XZ block check"
     return 0
 
 private fn blockCheck(data: bytes, kind: int) -> bytes:
@@ -90,7 +90,7 @@ private fn zeros(data: bytes, position: int, n: int):
     var i = position
     while i < position + n:
         if data[i] != 0:
-            throw Error("Failure", "nonzero XZ padding")
+            throw "nonzero XZ padding"
         i += 1
 
 private struct Block:
@@ -104,44 +104,44 @@ private fn block(data: bytes, at: int, check: int, limit: int) -> xz::Block:
     xz::verifyCrc(data, at, header - 4)
     let flags = data[at + 1]
     if flags % 64 != 0:
-        throw Error("Failure", "unsupported XZ filter chain or block flags")
+        throw "unsupported XZ filter chain or block flags"
     let cursor = xz::Cursor{data: data, pos: at + 2, end: at + header - 4}
     var packed = -1
     var size = -1
     if flags / 64 % 2 == 1:
         packed = xz::vli(cursor)
         if packed == 0:
-            throw Error("Failure", "empty XZ compressed data field")
+            throw "empty XZ compressed data field"
     if flags >= 128:
         size = xz::vli(cursor)
     if xz::vli(cursor) != 33 || xz::vli(cursor) != 1 || cursor.pos >= cursor.end:
-        throw Error("Failure", "unsupported XZ filter")
+        throw "unsupported XZ filter"
     let dictionary = data[cursor.pos]
     cursor.pos += 1
     xz::zeros(data, cursor.pos, cursor.end - cursor.pos)
     let decoded = lzma2::decodeAt(data, at + header, dictionary, limit)
     let used = decoded.next - at - header
     if (packed >= 0 && packed != used) || (size >= 0 && size != len(decoded.data)):
-        throw Error("Failure", "XZ block size mismatch")
+        throw "XZ block size mismatch"
     let padding = (4 - used % 4) % 4
     xz::zeros(data, decoded.next, padding)
     let trailer = decoded.next + padding
     let nCheck = xz::checkSize(check)
     binary::requireSpan(data, trailer, nCheck)
     if data.slice(trailer, nCheck) != xz::blockCheck(decoded.data, check):
-        throw Error("Failure", "XZ block check mismatch")
+        throw "XZ block check mismatch"
     return xz::Block{data: decoded.data, next: trailer + nCheck, unpadded: header + used + nCheck}
 
 fn decode(data: bytes, limit: int) -> bytes:
     if limit < 0 || limit > 67108864 || len(data) == 0:
-        throw Error("Failure", "invalid XZ input or limit")
+        throw "invalid XZ input or limit"
     let out = bytearray()
     let magic = bytes.fromhex("fd377a585a00")
     var pos = 0
     while pos < len(data):
         binary::requireSpan(data, pos, 12)
         if data.slice(pos, 6) != magic || data[pos + 6] != 0:
-            throw Error("Failure", "invalid XZ stream header")
+            throw "invalid XZ stream header"
         let check = data[pos + 7]
         xz::checkSize(check)
         xz::verifyCrc(data, pos + 6, 2)
@@ -150,7 +150,7 @@ fn decode(data: bytes, limit: int) -> bytes:
         let sizes = []int{}
         while pos < len(data) && data[pos] != 0:
             if len(sizes) >= 4096:
-                throw Error("Failure", "XZ block count limit")
+                throw "XZ block count limit"
             let entry = xz::block(data, pos, check, limit - len(out))
             push(packed, entry.unpadded)
             push(sizes, len(entry.data))
@@ -160,11 +160,11 @@ fn decode(data: bytes, limit: int) -> bytes:
         let start = pos
         let index = xz::Cursor{data: data, pos: start + 1, end: len(data)}
         if xz::vli(index) != len(packed):
-            throw Error("Failure", "XZ index block count mismatch")
+            throw "XZ index block count mismatch"
         var i = 0
         while i < len(packed):
             if xz::vli(index) != packed[i] || xz::vli(index) != sizes[i]:
-                throw Error("Failure", "XZ index size mismatch")
+                throw "XZ index size mismatch"
             i += 1
         let padding = (4 - (index.pos - start) % 4) % 4
         xz::zeros(data, index.pos, padding)
@@ -174,13 +174,13 @@ fn decode(data: bytes, limit: int) -> bytes:
         binary::requireSpan(data, footer, 12)
         xz::verifyCrc(data.slice(footer + 4, 6).concat(data.slice(footer, 4)), 0, 6)
         if binary::little(data, footer + 4, 4) != (footer - start) / 4 - 1 || data[footer + 8] != 0 || data[footer + 9] != check || data[footer + 10] != 89 || data[footer + 11] != 90:
-            throw Error("Failure", "invalid XZ stream footer")
+            throw "invalid XZ stream footer"
         pos = footer + 12
         let padStart = pos
         while pos < len(data) && data[pos] == 0:
             pos += 1
         if (pos - padStart) % 4 != 0:
-            throw Error("Failure", "invalid XZ stream padding length")
+            throw "invalid XZ stream padding length"
     return out.freeze()
 
 fn decompress(data: bytes) -> bytes:
@@ -231,7 +231,7 @@ fn decodeFile(input: archiveio::Reader, output: archiveio::Writer, limit: int):
     while pos < input.size:
         let streamHeader = archiveio::read(input, pos, 12)
         if streamHeader.slice(0, 6) != magic || streamHeader[6] != 0:
-            throw Error("Failure", "Invalid XZ stream header.")
+            throw "Invalid XZ stream header."
         let check = streamHeader[7]
         let checkBytes = xz::checkSize(check)
         xz::verifyCrc(streamHeader, 6, 2)
@@ -244,7 +244,7 @@ fn decodeFile(input: archiveio::Reader, output: archiveio::Writer, limit: int):
             xz::verifyCrc(header, 0, headerSize - 4)
             let flags = header[1]
             if flags % 64 != 0:
-                throw Error("Failure", "Unsupported XZ block filter flags.")
+                throw "Unsupported XZ block filter flags."
             let cursor = xz::Cursor{data: header, pos: 2, end: headerSize - 4}
             var expectedPacked = -1
             var expectedSize = -1
@@ -253,7 +253,7 @@ fn decodeFile(input: archiveio::Reader, output: archiveio::Writer, limit: int):
             if flags >= 128:
                 expectedSize = xz::vli(cursor)
             if xz::vli(cursor) != 33 || xz::vli(cursor) != 1 || cursor.pos >= cursor.end:
-                throw Error("Failure", "Unsupported XZ filter.")
+                throw "Unsupported XZ filter."
             let dictionary = header[cursor.pos]
             cursor.pos += 1
             xz::zeros(header, cursor.pos, cursor.end - cursor.pos)
@@ -262,24 +262,24 @@ fn decodeFile(input: archiveio::Reader, output: archiveio::Writer, limit: int):
             let blockSize = output.offset - start
             let blockPacked = next - pos - headerSize
             if (expectedPacked >= 0 && expectedPacked != blockPacked) || (expectedSize >= 0 && expectedSize != blockSize):
-                throw Error("Failure", "XZ block size mismatch.")
+                throw "XZ block size mismatch."
             let padding = (4 - blockPacked % 4) % 4
             let trailer = archiveio::read(input, next, padding + checkBytes)
             xz::zeros(trailer, 0, padding)
             let outCheck = xz::fileCheck(output, start, blockSize, check)
             if trailer.slice(padding, checkBytes) != outCheck:
-                throw Error("Failure", "XZ block check mismatch.")
+                throw "XZ block check mismatch."
             push(packed, headerSize + blockPacked + checkBytes)
             push(sizes, blockSize)
             pos = next + len(trailer)
         let indexStart = pos
         let index = binary::fileReader(input, pos + 1, input.size, false)
         if xz::fileVli(index) != len(packed):
-            throw Error("Failure", "XZ index block count mismatch.")
+            throw "XZ index block count mismatch."
         var i = 0
         while i < len(packed):
             if xz::fileVli(index) != packed[i] || xz::fileVli(index) != sizes[i]:
-                throw Error("Failure", "XZ index sizes disagree with block headers.")
+                throw "XZ index sizes disagree with block headers."
             i += 1
         let pad = (4 - (index.pos - indexStart) % 4) % 4
         let zeros = archiveio::read(input, index.pos, pad)
@@ -296,16 +296,16 @@ fn decodeFile(input: archiveio::Reader, output: archiveio::Writer, limit: int):
             at += count
         let trailer = archiveio::read(input, end, 16)
         if binary::little(trailer, 0, 4) != crc:
-            throw Error("Failure", "XZ index checksum mismatch.")
+            throw "XZ index checksum mismatch."
         xz::verifyCrc(trailer.slice(8, 6).concat(trailer.slice(4, 4)), 0, 6)
         if binary::little(trailer, 8, 4) != (end + 4 - indexStart) / 4 - 1 || trailer[12] != 0 || trailer[13] != check || trailer[14] != 89 || trailer[15] != 90:
-            throw Error("Failure", "Invalid XZ footer.")
+            throw "Invalid XZ footer."
         pos = end + 16
         let padStart = pos
         while pos < input.size && archiveio::octet(input, pos) == 0:
             pos += 1
         if (pos - padStart) % 4 != 0:
-            throw Error("Failure", "Invalid XZ stream padding.")
+            throw "Invalid XZ stream padding."
     
 private fn fileVli(input: binary::BitReader) -> int:
     var factor = 1
@@ -316,12 +316,12 @@ private fn fileVli(input: binary::BitReader) -> int:
         value += (octet % 128) * factor
         if octet < 128:
             if i > 0 && octet == 0:
-                throw Error("Failure", "Noncanonical XZ integer.")
+                throw "Noncanonical XZ integer."
             return value
         if i < 8:
             factor *= 128
         i += 1
-    throw Error("Failure", "Oversized XZ integer.")
+    throw "Oversized XZ integer."
     return 0
 
 private fn fileCheck(output: archiveio::Writer, offset: int, size: int, kind: int) -> bytes:

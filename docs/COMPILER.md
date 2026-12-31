@@ -100,13 +100,13 @@ The Go driver/compiler/VM read named keys in `internal/tj/knob`. The following t
 | `TJ_COMPILER_FINAL_TRACE` | Trace final IR emission (1 enables). |
 | `TJ_COMPILER_INT_BOX_FORWARD` | Forward nonescaping integer box/unbox pairs (1 enables). |
 | `TJ_COMPILER_INTERNALS` | Allow compiler-internal built-ins in source (1 enables; self-hosted compiler and tests). |
-| `TJ_COMPILER_LOOP_ROOT_LIFETIME` | Loop-local root lifetime analysis (1 enables). |
+| `TJ_COMPILER_LOOP_ROOT_LIFETIME` | Loop-local root lifetime analysis (fresh roots by default; 0 disables, 1 enables broader proof). |
 | `TJ_COMPILER_NATIVE_AGGREGATE_ABI` | Native aggregate call ABI (1 enables). |
 | `TJ_COMPILER_NATIVE_AGGREGATE_MUTATION` | Native aggregate mutation lowering (1 enables). |
 | `TJ_COMPILER_NATIVE_AGGREGATE_REFS` | Native aggregate reference passing (1 enables). |
 | `TJ_COMPILER_PRIVATE_AGGREGATE_CALLS` | Private aggregate call boundaries (1 enables). |
 | `TJ_COMPILER_RAW_FORMAT_SPAN` | Raw format-span lowering. |
-| `TJ_COMPILER_RAW_REF_INDEX` | Raw managed-reference indexing mode. |
+| `TJ_COMPILER_RAW_REF_INDEX` | Raw managed-reference indexing (default on for strict typed arrays; 0 disables). |
 | `TJ_COMPILER_RAW_WRITES` | Raw scalar write lowering (0 disables). |
 | `TJ_COMPILER_REQUIRE_RETAINED` | Require retained lowering; fail instead of falling back (1 enables). |
 | `TJ_COMPILER_REQUIRE_TYPED` | Require typed lowering; fail on untyped fallbacks (1 enables). |

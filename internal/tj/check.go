@@ -734,12 +734,8 @@ func (c *checker) stmts(ss []Stmt) error {
 				}
 			}
 		case Throw:
-			typ, err := c.expr(x.Value)
-			if err != nil {
-				return err
-			}
-			if typ == "string" {
-				return diag(x.At(), "throw requires an Error or domain value; use Error(code, message)")
+			if _, e := c.expr(x.Value); e != nil {
+				return e
 			}
 		case TryCatch:
 			c.push()

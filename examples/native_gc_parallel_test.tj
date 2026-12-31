@@ -22,7 +22,7 @@ fn holdGraph(b: Batch) -> int:
     while i < 512:
         let n = b.offset + i
         if graph[i].label != "item-" + intToString(n) || graph[i].values[0] != n || graph[i].values[1] != n + 1:
-            throw Error("Failure", "collector lost a suspended task graph")
+            throw "collector lost a suspended task graph"
         sum += n
         i += 1
     return sum
@@ -38,7 +38,7 @@ fn main():
     i = 0
     while i < 8:
         if channelReceiveInt(ready) != 1:
-            throw Error("Failure", "worker did not publish readiness")
+            throw "worker did not publish readiness"
         i += 1
     # Temporary allocations force collections with all worker graphs live.
     i = 0
@@ -48,7 +48,7 @@ fn main():
         sum += item.values[0]
         i += 1
     if sum != 17997000:
-        throw Error("Failure", "temporary checksum mismatch")
+        throw "temporary checksum mismatch"
     i = 0
     while i < 8:
         channelSend(resume, 1)
@@ -59,7 +59,7 @@ fn main():
         total += join(jobs[i])
         i += 1
     if total != 8386560:
-        throw Error("Failure", "live graph checksum mismatch")
+        throw "live graph checksum mismatch"
     channelClose(ready)
     channelClose(resume)
     channelDestroy(ready)

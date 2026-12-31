@@ -21,7 +21,7 @@ fn recurse(n: int, hold: string) -> string:
     return merge(hold, recurse(n - 1, "r" + intToString(n)))
 
 fn fail(value: string):
-    throw Error("Failure", value)
+    throw value
 
 fn main():
     let bytes = bytes.fromhex("00017f80ff")
@@ -36,21 +36,21 @@ fn main():
         table["b"] = last
         let copy = box.payload.concat(bytes)
         if copy.hex() != "00017f80ff00017f80ff":
-            throw Error("Failure", "binary root lost")
+            throw "binary root lost"
         if box.label() != "root-00017f80ff" || list[0] != "first" || table["a"] != "alpha":
-            throw Error("Failure", "aggregate root lost")
+            throw "aggregate root lost"
         if list[1] != last || table["b"] != last:
-            throw Error("Failure", "assignment root lost")
+            throw "assignment root lost"
         i = i + 1
     if last != "value-3999:value-4000" || recurse(4, "outer") != "outer:r4:r3:r2:r1":
-        throw Error("Failure", "temporary or recursive root lost")
+        throw "temporary or recursive root lost"
     var caught = false
     try:
         fail(merge("pending", makeValue(7)))
-    catch err: Error:
-        if errorMessage(err) != "pending:value-7":
-            throw Error("Failure", "exception root lost")
+    catch err:
+        if err != "pending:value-7":
+            throw "exception root lost"
         caught = true
     if !caught:
-        throw Error("Failure", "expected exception")
+        throw "expected exception"
     println("Native GC roots: PASS")

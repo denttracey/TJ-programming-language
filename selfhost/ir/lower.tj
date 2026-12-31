@@ -22,7 +22,7 @@ fn sirExprResult(f:SIRFunction,id:int,typ:string)->int:
         else:
             code=17+sirTypeArenaID(f.typeArena,typ)
     if id< -1 || id>=4294967295 || code<0 || code>=2147483648:
-        throw Error("Failure", "invalid lowering expression result")
+        throw "invalid lowering expression result"
     return code*4294967296+id+1
 
 fn sirExprID(result:int)->int:
@@ -362,23 +362,32 @@ fn sirRuntimeCall(ast:ASTStore,f:SIRFunction,bindings:SIRBindings,edges:int,edge
     if !sirValueType(result):
         return sirUnsupported()
     let raw=sirRawPackedSpec(name)
-    if len(raw)==2 && ((name!="compilerFormatSpan" && name!="compilerIRFormat") || getEnv("TJ_COMPILER_RAW_FORMAT_SPAN")!="0") && ((name!="compilerPackedPush" && name!="compilerPackedSet") || getEnv("TJ_COMPILER_RAW_WRITES")!="0"):
-        let start=sirReserveOperands(f,edgeCount-1)
+    if len(raw)==2 && name!="len" && name!="sequenceLen" && ((name!="compilerFormatSpan" && name!="compilerIRFormat") || getEnv("TJ_COMPILER_RAW_FORMAT_SPAN")!="0") && ((name!="compilerPackedPush" && name!="compilerPackedSet") || getEnv("TJ_COMPILER_RAW_WRITES")!="0"):
         let types:[]string=[]string{}
+        var count=edgeCount-1
+        if sirExprType(f,receiver)!="":
+            count+=1
+        if sirRawScalarCall(name) && count!=len(spec)-2:
+            return sirUnsupported()
+        let start=sirReserveOperands(f,count)
+        if sirExprType(f,receiver)!="":
+            sirWriteOperand(f,start,0,sirExprID(receiver))
+            push(types,sirExprType(f,receiver))
         var i=1
         while i<edgeCount:
             var want=""
-            if name=="compilerFormatSpan" || name=="compilerIRFormat":
-                want=sirRuntimeType(spec[i+1])
-            elif i>1 && spec[i+1]!="any":
+            let pos=len(types)
+            if sirRawScalarCall(name) || name=="compilerFormatSpan" || name=="compilerIRFormat":
+                want=sirRuntimeType(spec[pos+2])
+            elif pos>0 && spec[pos+2]!="any":
                 want="i64"
             let v=sirExprAs(ast,f,bindings,astEdgeGet(ast,edges,i),cursor,depth+1,want)
-            sirWriteOperand(f,start,i-1,sirExprID(v))
+            sirWriteOperand(f,start,pos,sirExprID(v))
             push(types,sirExprType(f,v))
             i+=1
         if !sirVerifyRawPackedSpec(name,raw[1],types,spec):
             return sirUnsupported()
-        let id=sirReadRange(f,cursor.block,raw[1],sirOpPackedRaw(),name,start,edgeCount-1)
+        let id=sirReadRange(f,cursor.block,raw[1],sirOpPackedRaw(),name,start,count)
         if raw[1]=="box.i1":
             return sirExprResult(f,sirEmit1(f,cursor.block,"i1", sirOpUnbox(),"", id),"i1")
         return sirExprResult(f,id,raw[1])
@@ -398,6 +407,7 @@ fn sirRuntimeCall(ast:ASTStore,f:SIRFunction,bindings:SIRBindings,edges:int,edge
         count+=1
     let start=sirReserveOperands(f,count)
     let types:[]string=[]string{}
+    var rawMap=""
     if sirExprType(f,receiver)!="":
         sirWriteOperand(f,start,len(types),sirStorage(f,cursor.block,receiver))
         push(types,sirStorageType(sirExprType(f,receiver)))
@@ -414,13 +424,29 @@ fn sirRuntimeCall(ast:ASTStore,f:SIRFunction,bindings:SIRBindings,edges:int,edge
             let value=sirExprAs(ast,f,bindings,astEdgeGet(ast,edges,i),cursor,depth+1,want)
             if !sirValueType(sirExprType(f,value)):
                 return sirUnsupported()
-            sirWriteOperand(f,start,len(types),sirStorage(f,cursor.block,value))
-            push(types,sirStorageType(sirExprType(f,value)))
+            if len(types)==0:
+                rawMap=sirRawMapCall(name,sirExprType(f,value))
+            if rawMap!="":
+                sirWriteOperand(f,start,len(types),sirExprID(value))
+                push(types,sirExprType(f,value))
+            else:
+                sirWriteOperand(f,start,len(types),sirStorage(f,cursor.block,value))
+                push(types,sirStorageType(sirExprType(f,value)))
             i+=1
+    if rawMap!="":
+        let mapped=sirRawPackedSpec(rawMap)
+        if !sirVerifyRawPackedSpec(rawMap,mapped[1],types,spec):
+            return sirUnsupported()
+        let id=sirReadRange(f,cursor.block,mapped[1],sirOpPackedRaw(),rawMap,start,count)
+        if mapped[1]=="box.i1":
+            return sirExprResult(f,sirEmit1(f,cursor.block,"i1",sirOpUnbox(),"",id),"i1")
+        return sirExprResult(f,id,mapped[1])
     result=sirRuntimeResultSpec(name,types,spec)
     let boxed=sirStorageType(result)
     if !sirVerifyRuntimeCallSpec(name,boxed,types,spec):
         return sirUnsupported()
+    if (name=="len" || name=="sequenceLen") && sirVerifyRawPackedSpec(name,result,types,spec):
+        return sirExprResult(f,sirReadRange(f,cursor.block,result,sirOpPackedRaw(),name,start,count),result)
     var id=sirReadRange(f,cursor.block,boxed,sirOpRuntimeCall(),name,start,count)
     if sirScalarType(result):
         id=sirEmit1(f,cursor.block,result, sirOpUnbox(),"", id)

@@ -1,16 +1,15 @@
 import "lib/bt_discovery"
 fn main():
-    let argv = args()
     let local = "0000000000000000000000000000000000000000"
     let id = "8000000000000000000000000000000000000000"
     if btDhtBucket(local, id) != 159 || btDhtBucket(local, local) != -1 || btDhtBucket(local, "0000000000000000000000000000000000000001") != 0:
         exit(1)
-    let endpoint = "[0000:0000:0000:0000:0000:0000:0000:0001]:" + argv[1]
+    let endpoint = "[0000:0000:0000:0000:0000:0000:0000:0001]:" + arg(1)
     let compact = btDhtCacheRecord6(endpoint)
     if len(compact) != 36 || btCompactPeer6At(compact, 0) != endpoint:
         exit(2)
-    let path = argv[0]
-    if len(argv) > 2 && argv[2] == "seed":
+    let path = arg(0)
+    if arg(2) == "seed":
         # Use a nonzero local identity for the actual persisted table.
         if !writeFileHex(path + ".node-id", "0100000000000000000000000000000000000000"):
             exit(3)

@@ -17,7 +17,7 @@ fn g() -> []int:
         while i < 1:
             while true:
                 return []int{123}
-        throw Error("Failure", "unexpected")
+        throw "unexpected"
     finally:
         println("finally g")
 fn main():
@@ -36,7 +36,7 @@ fn main():
     try:
         try:
             throw 17
-        catch err: Error:
+        catch err: string:
             println("BAD")
         finally:
             println("mismatch cleanup")
@@ -44,11 +44,11 @@ fn main():
         println("caught",err)
     try:
         try:
-            throw Error("Failure", "original")
+            throw "original"
         finally:
-            throw Error("Failure", "new")
-    catch err: Error:
-        println(errorMessage(err))
+            throw "new"
+    catch err: string:
+        println(err)
     println("done")
     println("unicode", "Straße".upper(), "Straße".casefold(), "ÉCOLE".lower(), "ǳABC".capitalize())
     println("猫".isalpha(), "١٢".isdigit(), "猫١".isalnum(), "\0".isspace())
@@ -65,20 +65,22 @@ fn main():
     try:
         let invalid: int = buffer[2]
         println("UNREACHABLE",invalid)
-    catch err: Error:
-        println(errorMessage(err))
+    catch err: string:
+        println(err)
     for ch in "a\0猫":
         println(ord(ch))
     try:
         let x: any = "42"
         println(asInt(x))
     catch err: Error:
+        if errorCode(err) != "TypeMismatch":
+            throw err
         println(errorMessage(err))
     try:
         let x = []int{1}
         println(x[1])
-    catch err: Error:
-        println(errorMessage(err))
+    catch err: string:
+        println(err)
     println(overrides(), evaluation())
     println(nestedCleanup())
 fn overrides() -> int:
@@ -87,15 +89,15 @@ fn overrides() -> int:
     finally:
         return 2
 fn fails() -> int:
-    throw Error("Failure", "return evaluation")
+    throw "return evaluation"
 fn evaluation() -> int:
     try:
         try:
             return fails()
         finally:
             println("evaluation cleanup")
-    catch err: Error:
-        println(errorMessage(err))
+    catch err: string:
+        println(err)
         return 3
 fn nestedCleanup() -> int:
     try:

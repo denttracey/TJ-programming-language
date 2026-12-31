@@ -3,13 +3,13 @@ fn main():
     let a = math::seededRandom(1)
     let b = math::seededRandom(1)
     if math::nextRandomInt(a) != 48271 || math::nextRandomInt(b) != 48271:
-        throw Error("Failure", "seeded random first vector")
+        throw "seeded random first vector"
     if math::nextRandomInt(a) != 182605794 || math::nextRandomInt(b) != 182605794:
-        throw Error("Failure", "seeded random second vector")
+        throw "seeded random second vector"
     let negative = math::seededRandom(-1)
     let zero = math::seededRandom(0)
     if math::nextRandomInt(negative) <= 0 || math::nextRandomInt(zero) <= 0:
-        throw Error("Failure", "invalid normalized seed")
+        throw "invalid normalized seed"
     var i = 0
     while i < 128:
         let p = math::nextRandom(a)
@@ -18,15 +18,15 @@ fn main():
         let s = math::randomBelow(17)
         let t = math::randint(-4, 4)
         if p < 0.0 || p >= 1.0 || q < 0 || q >= 7 || r < 0.0 || r >= 1.0 || s < 0 || s >= 17 || t < -4 || t > 4:
-            throw Error("Failure", "random result outside requested range")
+            throw "random result outside requested range"
         i += 1
     if math::randint(-3,-3) != -3 || math::randomBelow(1) != 0 || math::nextRandomBelow(b,1) != 0:
-        throw Error("Failure", "random singleton range")
+        throw "random singleton range"
     var caught = false
     try:
         math::randomBelow(0)
     catch err: math::MathError:
         caught = true
     if !caught:
-        throw Error("Failure", "invalid random bound accepted")
+        throw "invalid random bound accepted"
     println("Math random: PASS")

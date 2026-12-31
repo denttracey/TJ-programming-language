@@ -13,7 +13,7 @@ fn first(x:int)->int:
     if n>0:
         let n="shadow"
         if len(n)!=6:
-            throw Error("Failure", "wrong shadow")
+            throw "wrong shadow"
     n+=2
     return n
 fn second(x:string)->int:
@@ -22,7 +22,7 @@ fn second(x:string)->int:
         var n=40
         n+=2
         if n!=42:
-            throw Error("Failure", "wrong reused scope")
+            throw "wrong reused scope"
     return n
 fn main():
     println(first(5),second("abc"),first(3))

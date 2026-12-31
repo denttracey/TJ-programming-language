@@ -1,12 +1,11 @@
 import "lib/sqlite"
 
 fn main():
-    let argv = args()
-    let db=sqlite::open(argv[0])
+    let db=sqlite::open(arg(0))
     let params=[]sqlite::Value{}
-    if len(argv)>2:
-        push(params,sqlite::textValue(argv[2]))
-    for row in sqlite::query(db,argv[1],params):
+    if arg(2)!="":
+        push(params,sqlite::textValue(arg(2)))
+    for row in sqlite::query(db,arg(1),params):
         var line=toString(row.rowid)
         for value in row.values:
             line+="|"+value.kind+":"

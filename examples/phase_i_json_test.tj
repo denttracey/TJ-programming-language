@@ -1,26 +1,26 @@
 import "lib/json"
 fn main():
     if !json::valid("{\"x\":[1,-2.5e+10,true,false,null,\"é😀\"]}".encode()):
-        throw Error("Failure", "valid JSON rejected")
+        throw "valid JSON rejected"
     if json::valid("[01]".encode()) || json::valid("[1,]".encode()) || json::valid("\"\\uD800\"".encode()):
-        throw Error("Failure", "invalid JSON accepted")
+        throw "invalid JSON accepted"
     if json::valid(bytesFromHex("22c08022")):
-        throw Error("Failure", "invalid UTF-8 accepted")
+        throw "invalid UTF-8 accepted"
     if !json::valid(json::quote("a\n\"é")):
-        throw Error("Failure", "quoted JSON invalid")
+        throw "quoted JSON invalid"
     let doc = json::parse("{\"s\":\"\\uD83D\\uDE00\\n\",\"a\":[true,123.4e-5,null]}".encode())
     let fields = json::members(doc)
     if fields[0].key!="s" || json::stringValue(fields[0].value)!="😀\n":
-        throw Error("Failure", "JSON string decoding failed")
+        throw "JSON string decoding failed"
     let values = json::items(fields[1].value)
     if !json::boolValue(values[0]) || json::numberText(values[1])!="123.4e-5" || json::kind(values[2])!="null":
-        throw Error("Failure", "JSON typed access failed")
+        throw "JSON typed access failed"
     if json::kind(json::object(fields))!="object" || json::kind(json::array(values))!="array":
-        throw Error("Failure", "JSON construction failed")
+        throw "JSON construction failed"
     try:
         json::members(json::parse("{\"x\":1,\"\\u0078\":2}".encode()))
-        throw Error("Failure", "duplicate not rejected")
-    catch err: Error:
-        if errorMessage(err)!="duplicate JSON key":
+        throw "duplicate not rejected"
+    catch err: string:
+        if err!="duplicate JSON key":
             throw err
     println("JSON PASS")

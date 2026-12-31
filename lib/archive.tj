@@ -73,15 +73,15 @@ fn paths() -> archive::Paths:
 
 private fn rejectSpelling(first: string, second: string, key: string):
     if first.lower() == second.lower():
-        throw Error("Failure", "Archive paths conflict when letter case is ignored: " + key)
-    throw Error("Failure", "Archive paths conflict after Unicode normalization: " + second)
+        throw "Archive paths conflict when letter case is ignored: " + key
+    throw "Archive paths conflict after Unicode normalization: " + second
 
 fn addPath(tree: archive::Paths, original: string, directory: bool):
     let key = archivePathKey(original)
     if mapHas(tree.spelling, key) && tree.spelling[key] != original:
         archive::rejectSpelling(tree.spelling[key], original, key)
     if mapHas(tree.seen, key) || (!directory && mapHas(tree.spelling, key)):
-        throw Error("Failure", "Archive has a duplicate or conflicting path: " + original)
+        throw "Archive has a duplicate or conflicting path: " + original
     let originalParts = split(original, "/")
     let keyParts = split(key, "/")
     var prefix = keyParts[0]
@@ -89,7 +89,7 @@ fn addPath(tree: archive::Paths, original: string, directory: bool):
     var i = 1
     while i < len(keyParts):
         if mapHas(tree.seen, prefix) && !tree.seen[prefix]:
-            throw Error("Failure", "Archive file is also used as a directory: " + spelling)
+            throw "Archive file is also used as a directory: " + spelling
         if mapHas(tree.spelling, prefix) && tree.spelling[prefix] != spelling:
             archive::rejectSpelling(tree.spelling[prefix], spelling, prefix)
         tree.spelling[prefix] = spelling

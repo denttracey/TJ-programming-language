@@ -52,6 +52,27 @@ Put source additions in the focused suite and preserve explicit fail-closed coun
 
 ## Additional focused qualification
 
+Run `python3 tests/native_allocation_sources.py ./tjc ./tjc-stage2-rebuilt`
+for unboxed length/sequence-length emission, zero per-iteration allocation,
+empty-array scalar append, scalar bytearray and map lookups (including eager
+defaults and checked errors), raw reference indexing, bounded traced reference
+arrays, default/disabled loop-root proofs, and shared/immutable copy guards.
+The runtime unit covers 32 representation, ownership, collector and execution
+configurations; generated code is checked under both collectors and schedulers,
+including forced GC.
+The consolidated runner requires this gate; it does not replace the parallel
+runtime sanitizer gates or benchmark qualification.
+
+The allocation-qualification V3 checkpoint resolves the historical
+`native_typed_cfg_lifetimes.py` allocation-count failure through compact
+precise direct-field storage (45 to 33 managed requests; 48 executions across
+both compilers). The array-mutation test now checks the actual typed/boxed
+allocation and indexing paths at both -O0 and -O3 (64 executions). The
+scalar-constructor test retains exact IR call-count checks and recognizes
+the nonallocating null singleton (48 executions). The generational graph
+oracle checks both compact and separate array storage (48 configurations),
+retaining exact generation and heap accounting assertions.
+
 Run `python3 tests/native_api_contracts.py ./tjc ./tjc-stage2-rebuilt`
 for typed integer and file errors, command-line argument preservation,
 `with` unwinding, opaque task handles, and cross-task generic mailbox
@@ -94,9 +115,19 @@ The documentation follow-up (`2bc5069`) adds fragment validation and corrects li
 
 | Remaining parked/environment-blocked issue | Scope |
 |---|---|
-| Headless X11 | A working X11 display/socket environment is still required for interactive desktop qualification; the earlier headless archive build/create/browse success is not an interactive GUI pass. |
+| Desktop toolchains and platform environments | V3 Linux X11 interaction passed with an authenticated TCP Xvfb test-host adapter; optional wxGTK/Wayland and wxMSW, and native Darwin execution, are not qualified here. |
 
-The historical R55.2/R56 scalar-region poll-free expectation (see changelog) was not requalified here. Do not infer a new pass or change collector/safepoint behavior to hide failures. The seven-trial isolated performance gate and full Linux/Darwin nightly evidence have not been produced for this checkpoint.
+The allocation-qualification V3 preview passed the scalar-region poll-free
+IR and forced-GC overlap probe on Stage 0 and rebuilt Stage 2. Linux default
+and enabled X11, archive GUI, GUI ASan/UBSan and torrent GUI suites passed
+using a host-only authenticated TCP Xvfb adapter where Unix sockets were
+restricted; optional wxGTK/Wayland and wxMSW toolchains were unavailable.
+This is concrete Linux GUI evidence, not a native Darwin or Windows pass.
+The Phase 0 context ABI extraction fix also cross-compiles the unchanged
+context-switch assembly for x86-64 and AArch64 Linux and macOS. Cross-assembly
+is not runtime execution on those platforms. Full consolidated Linux and
+Darwin qualification and isolated seven-trial performance results remain
+open; do not infer a release pass from the focused tests.
 
 ## Source integrity and qualified release policy
 

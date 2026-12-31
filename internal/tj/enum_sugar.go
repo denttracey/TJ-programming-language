@@ -559,7 +559,7 @@ func (l *enumLower) match(m MatchStmt, d EnumDecl) (If, VarDecl) {
 	guard := Call{b, Name{b, "asType", new(int)}, []Expr{subject, Lit{b, d.Name}}, nil}
 	checked := Name{b, tmp + "_checked", new(int)}
 	stmts := []Stmt{decl, VarDecl{b, checked.S, d.Name, guard, false, new(int)}}
-	other := []Stmt{throwCheckedError(b, "InvalidEnum", "invalid enum tag")}
+	other := []Stmt{Throw{b, Lit{b, "invalid enum tag"}}}
 	for i := len(m.Arms) - 1; i >= 0; i-- {
 		a := m.Arms[i]
 		tag, v, _ := d.find(a.Variant)

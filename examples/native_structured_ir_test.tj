@@ -82,17 +82,17 @@ fn worker(n: int) -> int:
 
 fn main():
     if arithmetic(4, 3) != 17 || arithmetic(-4, 3) != 1:
-        throw Error("Failure", "arithmetic changed")
+        throw "arithmetic changed"
     if choose(3, 5) != 15 || choose(0, 5) != 6 || choose(5, 3) != 2 || choose(-2, 5) != -10:
-        throw Error("Failure", "conditional changed")
+        throw "conditional changed"
     if equality(3, 3) != 1 || equality(2, 3) != 0 || ge(-1, -2) != 1 || ge(1, 2) != 0:
-        throw Error("Failure", "comparison changed")
+        throw "comparison changed"
     if maximum() != 9223372036854775807 || managed([]int{7}) != 8 || division(9, 2) != 4 || counted(4) != 30:
-        throw Error("Failure", "fallback or constant changed")
+        throw "fallback or constant changed"
     if localSlots(4) != 11 || forward(4) != 19 || recursive(5) != 15 || callAllocating(7) != 9:
-        throw Error("Failure", "structured calls or memory changed")
+        throw "structured calls or memory changed"
     let a = spawn(worker, 10)
     let b = spawn(worker, 10)
     if join(a) != 66 || join(b) != 66:
-        throw Error("Failure", "task execution changed")
+        throw "task execution changed"
     println("Structured scalar IR: PASS")

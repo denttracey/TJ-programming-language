@@ -41,7 +41,7 @@ fn astAppendEdges(ast: ASTStore,items: []int) -> int:
     let handle=compilerPackedLen(ast.edgeData)
     compilerPackedPush(ast.edgeData,len(items))
     if compilerPackedCopy(ast.edgeData,items,0,len(items))==4294967295:
-        throw Error("Failure", "invalid AST child edge vector")
+        throw "invalid AST child edge vector"
     return handle
 
 fn astEdgeLen(ast: ASTStore,handle: int) -> int:
@@ -49,7 +49,7 @@ fn astEdgeLen(ast: ASTStore,handle: int) -> int:
 
 fn astEdgeGet(ast: ASTStore,handle: int,i: int) -> int:
     if i<0 || i>=compilerPackedGet(ast.edgeData,handle):
-        throw Error("Failure", "invalid AST child edge index")
+        throw "invalid AST child edge index"
     return compilerPackedGet(ast.edgeData,handle+1+i)
 
 fn astUnpackEdges(ast: ASTStore,packed: int) -> []int:
@@ -723,7 +723,7 @@ fn astInstanceShape(typ: string) -> TypeInstanceShape:
     let prefix = "__tj_local_template_"
     let sumPrefix = "__tj_local_generic_"
     if typ.startswith(prefix):
-        let rest = typ.slice(len(prefix), len(typ)-len(prefix))
+        let rest = substr(typ,len(prefix),len(typ)-len(prefix))
         let sep = rest.find("_")
         if sep<1 || sep>9:
             return invalid
@@ -732,30 +732,30 @@ fn astInstanceShape(typ: string) -> TypeInstanceShape:
             if "0123456789".find(charAt(rest,j))<0:
                 return invalid
             j += 1
-        let n = parseInt(rest.slice(0, sep))
+        let n = parseInt(substr(rest,0,sep))
         let start = sep+1
         if n<1 || start+n>=len(rest) || charAt(rest,start+n)!="_":
             return invalid
-        owner = rest.slice(start, n)
-        encoded = rest.slice(start+n+1, len(rest)-start-n-1)
+        owner = substr(rest,start,n)
+        encoded = substr(rest,start+n+1,len(rest)-start-n-1)
         if owner=="Callable" || owner.startswith("__tj_local_callable_type_"):
             kind = 5
         elif owner=="Tuple" || owner.startswith("__tj_local_tuple_type_"):
             kind = 6
     elif typ.startswith(sumPrefix):
-        let rest = typ.slice(len(sumPrefix), len(typ)-len(sumPrefix))
+        let rest = substr(typ,len(sumPrefix),len(typ)-len(sumPrefix))
         let sep = rest.find("_")
         if sep<1:
             return invalid
-        owner = rest.slice(0, sep)
+        owner = substr(rest,0,sep)
         if owner!="Result" && owner!="Option":
             return invalid
         kind = 7
-        encoded = rest.slice(sep+1, len(rest)-sep-1)
+        encoded = substr(rest,sep+1,len(rest)-sep-1)
         if owner=="Option":
             if !encoded.endswith("_"):
                 return invalid
-            encoded = encoded.slice(0, len(encoded)-1)
+            encoded = substr(encoded,0,len(encoded)-1)
     else:
         return invalid
     let parts = split(encoded,"_")
@@ -798,7 +798,7 @@ fn astTypeID(ast: ASTStore, typ: string) -> int:
     if index > 0:
         return index
     if typ.startswith("[]"):
-        return astArrayTypeID(ast, astTypeID(ast, typ.slice(2, len(typ) - 2)))
+        return astArrayTypeID(ast, astTypeID(ast, substr(typ, 2, len(typ) - 2)))
     if typ.startswith("map["):
         var close = 4
         var depth = 1
@@ -812,8 +812,8 @@ fn astTypeID(ast: ASTStore, typ: string) -> int:
                     break
             close += 1
         if close < len(typ):
-            let key = astTypeID(ast, typ.slice(4, close - 4))
-            let elem = astTypeID(ast, typ.slice(close + 1, len(typ) - close - 1))
+            let key = astTypeID(ast, substr(typ, 4, close - 4))
+            let elem = astTypeID(ast, substr(typ, close + 1, len(typ) - close - 1))
             return astMapTypeID(ast, key, elem)
     if ast.decodeTypes && (typ.startswith("__tj_local_template_") || typ.startswith("__tj_local_generic_")):
         let shape = astInstanceShape(typ)
@@ -1191,7 +1191,7 @@ fn irUnquote(value: string) -> string:
         return value
     let quote=charAt(value,0)
     if quote=="`" || value.find("\\")<0:
-        return value.slice(1, n-2)
+        return substr(value,1,n-2)
     # Keep complete unescaped spans instead of repeatedly copying the growing
     # output string. Code-point offsets preserve the existing Unicode rules.
     let parts:[]string=[]string{}
@@ -1200,7 +1200,7 @@ fn irUnquote(value: string) -> string:
     while i<n-1:
         if charAt(value,i)=="\\" && i+1<n-1:
             if i>start:
-                push(parts,value.slice(start, i-start))
+                push(parts,substr(value,start,i-start))
             i+=1
             let escaped=charAt(value,i)
             if escaped=="n":
@@ -1216,7 +1216,7 @@ fn irUnquote(value: string) -> string:
             start=i+1
         i+=1
     if start<n-1:
-        push(parts,value.slice(start, n-1-start))
+        push(parts,substr(value,start,n-1-start))
     return joinStrings(parts,"")
 
 
@@ -1332,10 +1332,6 @@ fn parseTry(ast: ASTStore, p: Parser, t: Token) -> int:
         if check(p, ":") && parserCursor(p) + 1 < parserTokenCount(p) && parserKindAt(p,parserCursor(p)+1) != "NEWLINE":
             takeIndex(p)
             typ = parseType(p)
-            if typ == "string":
-                p.failed = true
-                p.primaryMessage = "catch string is obsolete; catch Error"
-                return 0
         var handler = parseBlock(ast, p)
         var rawName = name
         if typ != "any":
@@ -1405,7 +1401,7 @@ fn lowerFinally(ast: ASTStore, p: Parser, t: Token, prefix: string, body: []int,
     if f.continues:
         push(stmts, sugarIf(ast, p, t, sugarTest(ast, p, t, f, "==", 3), one(sugarFlow(ast, p, t, kindContinue())), parserEmptyNodes(p)))
     if definite && !f.breaks && !f.continues:
-        push(stmts, sugarThrow(ast, p, t, checkedErrorNode(ast, t, "InvalidControlFlow", "unreachable finally continuation")))
+        push(stmts, sugarThrow(ast, p, t, sugarString(ast, p, t, "unreachable finally continuation")))
     return sugarIf(ast, p, t, sugarBool(ast, p, t, true), stmts, parserEmptyNodes(p))
 
 # Closed enum/match syntax is eliminated before ordinary checking and IR.
@@ -1514,11 +1510,6 @@ fn enumNameNode(ast: ASTStore, t: Token, name: string) -> int:
 fn enumString(ast: ASTStore, t: Token, value: string) -> int:
     let quoted = "\"" + value + "\""
     return node(ast, kindString(), quoted, quoted, ast.emptyNodes, ast.emptyNodes, ast.emptyParams, false, t)
-
-fn checkedErrorNode(ast: ASTStore, t: Token, code: string, message: string) -> int:
-    let constructor = enumNameNode(ast, t, "Error")
-    let args = []int{constructor, enumString(ast, t, code), enumString(ast, t, message)}
-    return node(ast, kindCall(), "", false, args, ast.emptyNodes, ast.emptyParams, false, t)
 
 fn enumNumber(ast: ASTStore, t: Token, value: int) -> int:
     let text = intToString(value)
@@ -1716,7 +1707,7 @@ fn lowerEnumMatch(ast: ASTStore, m: int, subject: int, selected: int, arms: []in
     let checked = enumNameNode(ast, t, tmp + "_checked")
     let declaration = enumVar(ast, t, tmp, "", subject)
     var body: []int = []int{declaration, enumVar(ast, t, tmp + "_checked", typ, enumCast(ast, t, enumNameNode(ast, t, tmp), typ))}
-    var other: []int = one(node(ast, kindThrow(), "", false, one(checkedErrorNode(ast, t, "InvalidEnum", "invalid enum tag")), []int{}, []Param{}, false, t))
+    var other: []int = one(node(ast, kindThrow(), "", false, one(enumString(ast, t, "invalid enum tag")), []int{}, []Param{}, false, t))
     var i = len(arms) - 1
     while i >= 0:
         let arm = arms[i]
@@ -1915,7 +1906,7 @@ fn parsePropagation(ast:ASTStore,p:Parser,start:int,name:string,mutable:bool,val
     let failed=node(ast,kindBinary(),"==",false,[]int{tag,enumNumber(ast,t,1)},ast.emptyNodes,ast.emptyParams,false,t)
     push(body,node(ast,kindIf(),"",false,[]int{failed,early},ast.emptyNodes,ast.emptyParams,false,t))
     let invalid=node(ast,kindBinary(),"!=",false,[]int{tag,enumNumber(ast,t,0)},ast.emptyNodes,ast.emptyParams,false,t)
-    let thrown=node(ast,kindThrow(),"",false,one(checkedErrorNode(ast, t, "InvalidEnum", "invalid enum tag")),ast.emptyNodes,ast.emptyParams,false,t)
+    let thrown=node(ast,kindThrow(),"",false,one(enumString(ast,t,"invalid enum tag")),ast.emptyNodes,ast.emptyParams,false,t)
     push(body,node(ast,kindIf(),"",false,[]int{invalid,thrown},ast.emptyNodes,ast.emptyParams,false,t))
     push(body,node(ast,kindVar(),name,"",one(propagationPayload(ast,t,checked,subject,success,"value")),ast.emptyNodes,ast.emptyParams,mutable,t))
     return node(ast,45,"",false,body,ast.emptyNodes,ast.emptyParams,false,t)
@@ -2159,14 +2150,14 @@ fn interpolationJoin(ast: ASTStore, p: Parser, t: Token, left: int, right: int) 
     return node(ast, kindBinary(), "+", false, []int{left, right}, parserEmptyNodes(p), parserEmptyParams(p), false, t)
 
 fn parseInterpolation(ast: ASTStore, p: Parser, t: Token) -> int:
-    let raw = t.text.slice(1, len(t.text) - 2)
+    let raw = substr(t.text, 1, len(t.text) - 2)
     var result: int = interpolationLiteral(ast, p, t, "")
     var literal = ""
     var i: int = 0
     while i < len(raw) && !p.failed:
         let c = charAt(raw, i)
         if c == "\\" && i + 1 < len(raw):
-            literal = literal + raw.slice(i, 2)
+            literal = literal + substr(raw, i, 2)
             i += 2
         elif (c == "{" || c == "}") && i + 1 < len(raw) && charAt(raw, i + 1) == c:
             literal = literal + c
@@ -2189,7 +2180,7 @@ fn parseInterpolation(ast: ASTStore, p: Parser, t: Token) -> int:
                 p.failed = true
                 p.message = "unterminated or nested interpolation expression"
             else:
-                let field = raw.slice(start, i - start).strip()
+                let field = substr(raw, start, i - start).strip()
                 i += 1
                 if field == "":
                     p.failed = true
@@ -3510,7 +3501,7 @@ fn templateCallable(g: TemplateScan, t: Token) -> []Token:
             elif v.text == "Target":
                 push(body,target)
             elif v.text.startswith("Argument"):
-                let index = parseInt(v.text.slice(8, len(v.text)-8))
+                let index = parseInt(substr(v.text,8,len(v.text)-8))
                 compilerArrayExtend(body,types[offset+index])
             else:
                 push(body,v)

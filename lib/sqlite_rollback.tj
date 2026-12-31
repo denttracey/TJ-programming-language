@@ -16,7 +16,7 @@ struct Store:
 private fn exact(fd:int,offset:int,size:int)->bytes:
     let data=dbFileRead(fd,offset,size)
     if len(data)!=size:
-        throw Error("Failure", "Truncated SQLite rollback file")
+        throw "Truncated SQLite rollback file"
     return data
 
 private fn word(data:bytes,at:int)->int:
@@ -64,7 +64,7 @@ private fn readJournal(journal:int)->rollback::Recovery:
         # A journal whose header was never published cannot precede DB writes.
         return cold
     if len(first)!=28 || bytesSlice(first,0,8)!=magic:
-        throw Error("Failure", "Unsupported or damaged SQLite rollback journal")
+        throw "Unsupported or damaged SQLite rollback journal"
     let pages=rollback::word(first,16)
     let sector=rollback::word(first,20)
     var power=512
@@ -72,25 +72,25 @@ private fn readJournal(journal:int)->rollback::Recovery:
         power*=2
     let pageSize=rollback::word(first,24)
     if sector!=power || !sqlite::validPageSize(pageSize) || pages<1 || pages>65536 || size<sector:
-        throw Error("Failure", "Unsupported SQLite rollback journal geometry")
+        throw "Unsupported SQLite rollback journal geometry"
     if pages>268435456/pageSize:
-        throw Error("Failure", "SQLite rollback journal page count exceeds supported size")
+        throw "SQLite rollback journal page count exceeds supported size"
     let recordSize=pageSize+8
     var dataEnd=size
     if rollback::exact(journal,size-8,8)==magic:
         let trailer=rollback::exact(journal,size-16,16)
         let length=rollback::word(trailer,0)
         if length<1 || length>4096 || size<sector+length+20:
-            throw Error("Failure", "Invalid SQLite super-journal reference")
+            throw "Invalid SQLite super-journal reference"
         dataEnd=size-length-20
         if rollback::word(rollback::exact(journal,dataEnd,4),0)!=1073741824/pageSize+1:
-            throw Error("Failure", "Invalid SQLite super-journal sentinel")
+            throw "Invalid SQLite super-journal sentinel"
         let name=rollback::exact(journal,dataEnd+4,length)
         var sum=0
         var signedSum=0
         for octet in name:
             if octet==0:
-                throw Error("Failure", "Invalid SQLite super-journal name")
+                throw "Invalid SQLite super-journal name"
             sum+=octet
             signedSum+=octet
             if octet>=128:
@@ -99,7 +99,7 @@ private fn readJournal(journal:int)->rollback::Recovery:
             signedSum+=4294967296
         let expected=rollback::word(trailer,4)
         if name[0]!=47 || (sum!=expected && signedSum!=expected):
-            throw Error("Failure", "Invalid SQLite super-journal checksum")
+            throw "Invalid SQLite super-journal checksum"
         # The durable removal of the super-journal is the commit marker.
         if !fileExists(name.decode()):
             return cold
@@ -111,23 +111,23 @@ private fn readJournal(journal:int)->rollback::Recovery:
             # An unsynced last segment may follow the committed journal records.
             break
         if len(header)!=28 || bytesSlice(header,0,8)!=magic || rollback::word(header,16)!=pages || rollback::word(header,20)!=sector || rollback::word(header,24)!=pageSize:
-            throw Error("Failure", "Unsupported SQLite rollback journal segment")
+            throw "Unsupported SQLite rollback journal segment"
         let seed=rollback::word(header,12)
         let firstRecord=start+sector
         var count=rollback::word(header,8)
         if count==4294967295:
             if start!=0 || (dataEnd-firstRecord)%recordSize!=0:
-                throw Error("Failure", "Unsupported SQLite rollback journal trailer")
+                throw "Unsupported SQLite rollback journal trailer"
             count=(dataEnd-firstRecord)/recordSize
         let end=firstRecord+count*recordSize
         if count>pages-len(records) || end>dataEnd:
-            throw Error("Failure", "Truncated SQLite rollback journal segment")
+            throw "Truncated SQLite rollback journal segment"
         var at=firstRecord
         while at<end:
             let record=rollback::exact(journal,at,recordSize)
             let number=rollback::word(record,0)
             if number<1 || number>pages || mapHas(seen,number) || rollback::checksum(bytesSlice(record,4,pageSize),seed)!=rollback::word(record,pageSize+4):
-                throw Error("Failure", "Invalid SQLite rollback journal record")
+                throw "Invalid SQLite rollback journal record"
             seen[number]=true
             push(records,rollback::JournalPage{number:number,offset:at+4})
             at+=recordSize
@@ -137,7 +137,7 @@ private fn readJournal(journal:int)->rollback::Recovery:
         let paddingEnd=start
         if paddingEnd>dataEnd:
             if rollback::exact(journal,end,dataEnd-end)!=bytearray(dataEnd-end).freeze():
-                throw Error("Failure", "Unsupported SQLite rollback journal padding")
+                throw "Unsupported SQLite rollback journal padding"
             break
     return rollback::Recovery{pages:pages,pageSize:pageSize,original:records}
 
@@ -151,7 +151,7 @@ private fn replay(main:int,journal:int):
             header=rollback::exact(journal,entry.offset,100)
             break
     if len(header)!=100 || bytesSlice(header,0,16)!=bytesFromHex("53514c69746520666f726d6174203300") || sqlite::headerPageSize(header)!=plan.pageSize || header[18]!=header[19] || (header[18]!=1 && header[18]!=2):
-        throw Error("Failure", "SQLite rollback journal does not describe a supported database")
+        throw "SQLite rollback journal does not describe a supported database"
     for entry in plan.original:
         dbFileWrite(main,(entry.number-1)*plan.pageSize,rollback::exact(journal,entry.offset,plan.pageSize))
     dbFileTruncate(main,plan.pages*plan.pageSize)
@@ -159,11 +159,11 @@ private fn replay(main:int,journal:int):
 
 private fn restoreLocked(path:string,main:int):
     if fileExists(path+"-wal") || fileExists(path+"-shm"):
-        throw Error("Failure", "SQLite WAL sidecar present")
+        throw "SQLite WAL sidecar present"
     if fileExists(path+"-journal"):
         let journal=dbFileOpen(path+"-journal",false,false,false)
         if journal<0:
-            throw Error("Failure", "Cannot open SQLite rollback journal")
+            throw "Cannot open SQLite rollback journal"
         try:
             rollback::replay(main,journal)
             rollback::erase(path,journal)
@@ -175,9 +175,11 @@ private fn restoreLocked(path:string,main:int):
 fn recover(path:string):
     let main=dbFileOpen(path,false,false,true)
     if main<0:
-        throw Error("Failure", "SQLite rollback recovery is busy")
-    with dbFileClose(main):
+        throw "SQLite rollback recovery is busy"
+    try:
         rollback::restoreLocked(path,main)
+    finally:
+        dbFileClose(main)
 
 private fn attach(path:string,main:int)->rollback::Store:
     rollback::restoreLocked(path,main)
@@ -187,7 +189,7 @@ private fn attach(path:string,main:int)->rollback::Store:
 fn open(path:string)->rollback::Store:
     let main=dbFileOpen(path,false,false,true)
     if main<0:
-        throw Error("Failure", "SQLite rollback database is busy or cannot be opened")
+        throw "SQLite rollback database is busy or cannot be opened"
     try:
         return rollback::attach(path,main)
     catch err:
@@ -199,13 +201,13 @@ fn create(path:string)->rollback::Store:
 
 fn createSized(path:string,size:int)->rollback::Store:
     if !sqlite::validPageSize(size):
-        throw Error("Failure", "Invalid SQLite rollback database page size")
+        throw "Invalid SQLite rollback database page size"
     let main=dbFileOpen(path,true,true,true)
     if main<0:
-        throw Error("Failure", "Cannot create SQLite rollback database exclusively")
+        throw "Cannot create SQLite rollback database exclusively"
     try:
         if fileExists(path+"-journal") || fileExists(path+"-wal") || fileExists(path+"-shm"):
-            throw Error("Failure", "SQLite sidecar already exists")
+            throw "SQLite sidecar already exists"
         let state=sqlite::TreeState{tables:[]sqlite::SnapshotTable{},indexes:[]sqlite::IndexSpec{}}
         let page=bytearray(size)
         page.writeAt(0,sqlite::buildImageSized(state,size)[0])
@@ -230,8 +232,8 @@ private fn changeHeader(path:string,main:int,db:sqlite::Database,offset:int,data
     new.writeAt(92,change)
     let journal=dbFileOpen(path+"-journal",true,true,false)
     if journal<0:
-        throw Error("Failure", "Cannot create SQLite header rollback journal")
-    with dbFileClose(journal):
+        throw "Cannot create SQLite header rollback journal"
+    try:
         let seed=rollback::word(secureRandom(4),0)
         let sector=4096
         let prefix=rollback::put(1).concat(rollback::put(seed)).concat(rollback::put(db.pageCount)).concat(rollback::put(sector)).concat(rollback::put(db.pageSize))
@@ -246,45 +248,59 @@ private fn changeHeader(path:string,main:int,db:sqlite::Database,offset:int,data
         dbFileWrite(main,0,new.freeze())
         dbFileSync(main)
         rollback::erase(path,journal)
+    finally:
+        dbFileClose(journal)
 
 fn setHeaderInt(path:string,offset:int,value:int):
     if (offset!=60 && offset!=68) || value< -2147483648 || value>2147483647:
-        throw Error("Failure", "Invalid SQLite header metadata")
+        throw "Invalid SQLite header metadata"
     let store=rollback::open(path)
-    with rollback::close(store):
+    try:
         rollback::changeHeader(path,store.main,sqlite::openRollbackPager(store.main),offset,rollback::put((value+4294967296)%4294967296))
+    finally:
+        rollback::close(store)
 
 fn enterWal(path:string):
     if !dbWalEnter():
-        throw Error("Failure", "SQLite WAL operation is busy in this process")
-    with dbWalLeave():
+        throw "SQLite WAL operation is busy in this process"
+    try:
         let store=rollback::open(path)
-        with rollback::close(store):
+        try:
             rollback::changeHeader(path,store.main,sqlite::openRollbackPager(store.main),18,bytesFromHex("0202"))
+        finally:
+            rollback::close(store)
+    finally:
+        dbWalLeave()
 
 fn leaveWal(path:string):
     if !dbWalEnter():
-        throw Error("Failure", "SQLite WAL operation is busy in this process")
-    with dbWalLeave():
+        throw "SQLite WAL operation is busy in this process"
+    try:
         # Offline open holds the exclusive database lock and replays all
         # committed frames before truncating the log.
         let store=wal::open(path)
-        with wal::close(store):
+        try:
             if fileExists(path+"-shm"):
                 let shm=dbFileOpen(path+"-shm",false,false,false)
                 if shm<0:
-                    throw Error("Failure", "SQLite WAL index is busy")
-                with dbFileClose(shm):
+                    throw "SQLite WAL index is busy"
+                try:
                     if !dbWalLock(shm,128):
-                        throw Error("Failure", "SQLite WAL index is busy")
+                        throw "SQLite WAL index is busy"
                     dbFileUnlink(shm,path+"-shm")
+                finally:
+                    dbFileClose(shm)
             dbFileUnlink(store.log,path+"-wal")
             dbSyncParent(path)
             rollback::changeHeader(path,store.main,sqlite::openPager(store.main),18,bytesFromHex("0101"))
+        finally:
+            wal::close(store)
+    finally:
+        dbWalLeave()
 
 private fn ready(store:rollback::Store):
     if store.main<0 || store.pending || store.failed:
-        throw Error("Failure", "SQLite rollback store is closed, prepared or failed")
+        throw "SQLite rollback store is closed, prepared or failed"
 
 fn begin(store:rollback::Store)->wal::Transaction:
     rollback::ready(store)
@@ -298,7 +314,7 @@ fn prepare(store:rollback::Store,tx:wal::Transaction):
 private fn prepareLinked(store:rollback::Store,tx:wal::Transaction,superName:string):
     rollback::ready(store)
     if !tx.active || tx.owner!=store.identity || tx.revision!=store.revision:
-        throw Error("Failure", "SQLite rollback transaction belongs to another store or revision")
+        throw "SQLite rollback transaction belongs to another store or revision"
     let state=sqlite::TreeState{tables:tx.session.tables,indexes:tx.indexes}
     sqlite::validateReferences(state.tables,state.indexes,true)
     let db=sqlite::openRollbackPager(store.main)
@@ -327,7 +343,7 @@ private fn prepareLinked(store:rollback::Store,tx:wal::Transaction,superName:str
 private fn stageJournal(path:string,main:int,db:sqlite::Database,superName:string)->int:
     let journal=dbFileOpen(path+"-journal",true,true,false)
     if journal<0:
-        throw Error("Failure", "Cannot create SQLite rollback journal exclusively")
+        throw "Cannot create SQLite rollback journal exclusively"
     try:
         let size=db.pageSize
         let sector=4096
@@ -375,13 +391,15 @@ private fn writePages(main:int,pages:[]bytes,header:bytes):
 # uses a different page size.
 fn restoreImage(path:string,pages:[]bytes):
     let main=rollback::openBackupDestination(path)
-    with dbFileClose(main):
+    try:
         rollback::restoreBackupDestination(path,pages,main)
+    finally:
+        dbFileClose(main)
 
 fn openBackupDestination(path:string)->int:
     let main=dbFileOpen(path,false,false,true)
     if main<0:
-        throw Error("Failure", "SQLite backup destination is busy or unavailable")
+        throw "SQLite backup destination is busy or unavailable"
     return main
 
 fn restoreBackupDestination(path:string,pages:[]bytes,main:int):
@@ -390,13 +408,15 @@ fn restoreBackupDestination(path:string,pages:[]bytes,main:int):
     let old=sqlite::readPagerPage(db,1)
     let header=sqlite::backupHeader(old,pages[0],len(pages),1)
     let journal=rollback::stageJournal(path,main,db,"")
-    with dbFileClose(journal):
+    try:
         rollback::writePages(main,pages,header)
         rollback::erase(path,journal)
+    finally:
+        dbFileClose(journal)
 
 fn finish(store:rollback::Store):
     if store.main<0 || !store.pending || store.failed:
-        throw Error("Failure", "SQLite rollback store has no prepared transaction")
+        throw "SQLite rollback store has no prepared transaction"
     store.failed=true
     rollback::erase(store.path,store.journal)
     dbFileClose(store.journal)
@@ -422,20 +442,20 @@ struct Group:
 # The super-journal lives beside the main database.
 fn prepareGroup(mainPath:string,members:[]rollback::Participant)->rollback::Group:
     if !mainPath.startswith("/") || len(members)<2 || len(members)>16:
-        throw Error("Failure", "Invalid SQLite rollback transaction group")
+        throw "Invalid SQLite rollback transaction group"
     let seen:map[string]bool={}
     for member in members:
         rollback::ready(member.store)
         if !member.store.path.startswith("/") || mapHas(seen,member.store.path):
-            throw Error("Failure", "Invalid SQLite super-journal participant")
+            throw "Invalid SQLite super-journal participant"
         seen[member.store.path]=true
     let entropy=secureRandom(4)
     let name=mainPath+"-mj"+bytesSlice(entropy,0,3).hex()+"9"+bytesSlice(entropy,3,1).hex()
     if len(name.encode())>512:
-        throw Error("Failure", "SQLite super-journal path exceeds the interoperable limit")
+        throw "SQLite super-journal path exceeds the interoperable limit"
     let handle=dbFileOpen(name,true,true,false)
     if handle<0:
-        throw Error("Failure", "Cannot create SQLite super-journal")
+        throw "Cannot create SQLite super-journal"
     try:
         var at=0
         for member in members:
@@ -452,9 +472,11 @@ fn prepareGroup(mainPath:string,members:[]rollback::Participant)->rollback::Grou
         throw err
 
 fn finishGroup(group:rollback::Group):
-    with dbFileClose(group.handle):
+    try:
         dbFileUnlink(group.handle,group.path)
         dbSyncParent(group.path)
+    finally:
+        dbFileClose(group.handle)
     for member in group.members:
         rollback::finish(member.store)
 

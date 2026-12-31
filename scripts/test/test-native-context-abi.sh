@@ -17,7 +17,12 @@ boundary = re.search(r'\benum\s*\{\s*TJ_FIBER_NEW\b', s[context.end():])
 if not boundary:
     raise SystemExit('TJ fiber enum boundary not found')
 end = context.end() + boundary.start()
-Path(sys.argv[1]).write_text('typedef unsigned long long uint64_t;\n' + s[start:end] + '\nvoid smoke(TJContext *a,TJContext *b){tj_context_switch(a,b);}\n')
+# The extracted assembly uses the same parameter annotation as the full runtime.
+# Copy its canonical definition rather than silently stripping the annotation.
+unused = re.findall(r'^#define[ \t]+TJ_MAYBE_UNUSED[ \t]+[^\r\n]+$', s, re.MULTILINE)
+if len(unused) != 1:
+    raise SystemExit('expected one TJ_MAYBE_UNUSED definition')
+Path(sys.argv[1]).write_text('typedef unsigned long long uint64_t;\n' + unused[0] + '\n' + s[start:end] + '\nvoid smoke(TJContext *a,TJContext *b){tj_context_switch(a,b);}\n')
 PY
 for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu x86_64-apple-macos11 arm64-apple-macos11; do
     "${CC:-clang}" -target "$target" -ffreestanding -O2 -c "$work/context.c" -o "$work/$target.o"

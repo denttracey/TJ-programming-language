@@ -1883,14 +1883,8 @@ func (f *Function) lowerTarget(executable, retained bool) (*TargetBody, error) {
 					continue
 				}
 				args = append(args, TargetArg{"ptr", names[in.Args[0]]})
-				sig, _ := RuntimeSpec(in.Literal)
-				for i, a := range in.Args[1:] {
-					ty := "i64"
-					if strings.HasPrefix(in.Literal, "arrayPushRaw_") {
-						ty = string(types[a])
-					} else if sig.Params[i+1] == "any" || ((in.Literal == "compilerFormatSpan" || in.Literal == "compilerIRFormat") && sig.Params[i+1] == "string") {
-						ty = "ptr"
-					}
+				for _, a := range in.Args[1:] {
+					ty := string(LLVMType(types[a]))
 					args = append(args, TargetArg{ty, names[a]})
 				}
 				out.Call(string(n), string(LLVMType(in.Type())), string(target), args...)
@@ -2048,6 +2042,11 @@ func (f *Function) lowerTarget(executable, retained bool) (*TargetBody, error) {
 				out.Call("", "void", "tj_gc_poll")
 				continue
 			case MapWrite, ArrayWrite:
+				if in.Op == ArrayWrite && privateEdges[in.ID] {
+					out.Emit(canonicalComment, "; TJ static identical private array edge")
+					out.Call("", "void", "tj_gc_poll")
+					continue
+				}
 				if in.Literal == "raw" {
 					elem := ArrayElem(types[in.Args[0]])
 					accessor := Accessor(elem)
@@ -2055,11 +2054,6 @@ func (f *Function) lowerTarget(executable, retained bool) (*TargetBody, error) {
 						accessor = "ref"
 					}
 					out.Call("", "void", "tj_array_set_"+accessor+"_raw", TargetArg{"ptr", names[in.Args[0]]}, TargetArg{"i64", names[in.Args[1]]}, TargetArg{string(LLVMType(elem)), names[in.Args[2]]})
-					out.Call("", "void", "tj_gc_poll")
-					continue
-				}
-				if in.Op == ArrayWrite && privateEdges[in.ID] {
-					out.Emit(canonicalComment, "; TJ static identical private array edge")
 					out.Call("", "void", "tj_gc_poll")
 					continue
 				}

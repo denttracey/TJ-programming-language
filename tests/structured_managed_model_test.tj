@@ -75,9 +75,9 @@ fn main():
     let cases = ["valid", "missing-param-root", "missing-box-root", "wrong-root", "wrong-index", "wrong-element", "missing-array-root", "cycle-without-poll", "cycle-with-poll"]
     for i := 0; i < len(cases); i++:
         if !verifyManaged(cases[i]):
-            throw Error("Failure", "managed verifier failed " + cases[i])
+            throw "managed verifier failed " + cases[i]
     if !verifyPhi(false) || !verifyPhi(true):
-        throw Error("Failure", "phi edge verifier failed")
+        throw "phi edge verifier failed"
     if !verifyFold("constant") || !verifyFold("dynamic") || !verifyFold("escape"):
-        throw Error("Failure", "private array fold verifier failed")
+        throw "private array fold verifier failed"
     println("Structured managed roots and CFG verifier: PASS (8 negative cases)")

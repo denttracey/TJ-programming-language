@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Typed HTTP exception qualification using only a local fixture."""
+"""Typed HTTP result qualification using only a local fixture."""
 import http.server
 import os
 from pathlib import Path
@@ -11,11 +11,11 @@ import threading
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = '''import "lib/http"
 fn main():
-    try:
-        let reply = http::get(args()[0])
-        print(toString(reply.status)+":"+reply.body.hex())
-    catch error: Error:
-        print("error:"+errorMessage(error))
+    match http::getResult(arg(0)):
+        Ok(reply):
+            print(toString(reply.status)+":"+reply.body.hex())
+        Err(error):
+            print("error:"+error)
 '''
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):

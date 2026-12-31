@@ -10,7 +10,7 @@ import "lib/zipfile"
 
 fn expect(ok: bool, reason: string):
     if !ok:
-        throw Error("Assertion", reason)
+        throw reason
 
 fn vector(key: string, source: string, target: string):
     let k = bytes.fromhex(key)
@@ -23,8 +23,8 @@ fn rejectsGcm(key: bytes, nonce: bytes, sealed: bytes, aad: bytes):
     var rejected = false
     try:
         crypto::aesGcmOpen(key, nonce, sealed, aad)
-    catch error: Error:
-        rejected = errorMessage(error) == "AES-GCM authentication failed"
+    catch error: string:
+        rejected = error == "AES-GCM authentication failed"
     expect(rejected, "AES-GCM rejects modified authenticated input")
 
 fn gcmVector(key: string, target: string):
@@ -91,7 +91,7 @@ fn regexChecks():
     var invalid = false
     try:
         regex::compile("[z-a]")
-    catch error: Error:
+    catch error: string:
         invalid = true
     expect(invalid, "regex invalid classes")
 
@@ -122,8 +122,8 @@ fn lookaroundChecks():
         var rejected = false
         try:
             regex::compile(source)
-        catch error: Error:
-            rejected = errorMessage(error) == "regex lookbehind requires fixed width"
+        catch error: string:
+            rejected = error == "regex lookbehind requires fixed width"
         expect(rejected, "variable lookbehind width rejected")
 
 fn compressed(kind: string, data: bytes) -> bytes:
@@ -135,7 +135,7 @@ fn compressed(kind: string, data: bytes) -> bytes:
         return bzip::compress(data)
     if kind == "xz":
         return xz::compress(data)
-    throw Error("Failure", "unknown codec")
+    throw "unknown codec"
     return data
 
 fn decompressed(kind: string, data: bytes, limit: int) -> bytes:
@@ -147,7 +147,7 @@ fn decompressed(kind: string, data: bytes, limit: int) -> bytes:
         return bzip::decode(data, limit)
     if kind == "xz":
         return xz::decode(data, limit)
-    throw Error("Failure", "unknown codec")
+    throw "unknown codec"
     return data
 
 fn entries(kind: string, data: bytes) -> []archive::Entry:
@@ -164,8 +164,8 @@ fn conflictRejected(kind: string, items: []archive::Entry, expected: string) -> 
     var result = false
     try:
         entries(kind, archiveBytes(kind, items))
-    catch error: Error:
-        result = errorMessage(error).startswith(expected)
+    catch error: string:
+        result = error.startswith(expected)
     return result
 
 fn archiveConflicts():
@@ -192,35 +192,34 @@ fn archiveConflicts():
         expect(conflictRejected(kind, merged, "Archive paths conflict when letter case is ignored: dir"), kind + " implicit case collision")
 
 fn main():
-    let argv = args()
-    let command = argv[0]
+    let command = arg(0)
     if command == "vectors":
         cryptoVectors()
         regexChecks()
         lookaroundChecks()
         println("Native crypto and regex vectors: PASS")
     elif command == "encode":
-        writeBytes(argv[3], compressed(argv[1], readBytes(argv[2])))
+        writeBytes(arg(3), compressed(arg(1), readBytes(arg(2))))
     elif command == "decode":
-        writeBytes(argv[3], decompressed(argv[1], readBytes(argv[2]), parseInt(argv[4])))
+        writeBytes(arg(3), decompressed(arg(1), readBytes(arg(2)), parseInt(arg(4))))
     elif command == "hash":
-        let data = readBytes(argv[1])
+        let data = readBytes(arg(1))
         println(crypto::md5(data).hex(), crypto::sha256(data).hex())
     elif command == "archive-write":
-        let longName = "long-path-" + argv[4]
-        let items = []archive::Entry{archive::directory("samples"), archive::file("samples/café.bin", readBytes(argv[2])), archive::file(longName, "pax".encode())}
-        if argv[1] == "zip":
-            zipfile::write(argv[3], items)
+        let longName = "long-path-" + arg(4)
+        let items = []archive::Entry{archive::directory("samples"), archive::file("samples/café.bin", readBytes(arg(2))), archive::file(longName, "pax".encode())}
+        if arg(1) == "zip":
+            zipfile::write(arg(3), items)
         else:
-            tarfile::write(argv[3], items)
+            tarfile::write(arg(3), items)
     elif command == "archive-read":
-        let items = entries(argv[1], readBytes(argv[2]))
-        let payload = readBytes(argv[3])
+        let items = entries(arg(1), readBytes(arg(2)))
+        let payload = readBytes(arg(3))
         expect(len(items) == 3 && items[0].directory && items[0].name == "samples", "archive directory")
         expect(items[1].name == "samples/café.bin" && items[1].data == payload, "archive payload")
-        expect(items[2].name == "long-path-" + argv[4] && items[2].data.decode() == "pax", "archive long filename")
+        expect(items[2].name == "long-path-" + arg(4) && items[2].data.decode() == "pax", "archive long filename")
     elif command == "archive-conflicts":
         archiveConflicts()
         println("Archive conflict checks: PASS")
     else:
-        throw Error("Failure", "unknown qualification command")
+        throw "unknown qualification command"

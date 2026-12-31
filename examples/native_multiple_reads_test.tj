@@ -66,24 +66,24 @@ fn aliasEscape(n: int) -> []int:
     return b
 fn main():
     if two(40) != 82 || repeatIndex(40) != 84 || textPair(5) != "x5y5" || loopPair(30) != 930 || twoArrays(40) != 169:
-        throw Error("Failure", "multiple reads changed value")
+        throw "multiple reads changed value"
     if mutation(40) != 85 || dynamic(40, 1) != 82 || splitBranch(40, true) != 40 || splitBranch(40, false) != 42:
-        throw Error("Failure", "negative multiple read changed value")
+        throw "negative multiple read changed value"
     try:
         badIndex(40)
-        throw Error("Failure", "out-of-range access returned instead of raising")
+        throw "out-of-range access returned instead of raising"
     catch err:
         if toString(err) != "array index out of range":
             throw err
     let a = retainAfter(40)
     if a[1] != 42:
-        throw Error("Failure", "array escaped incorrectly")
+        throw "array escaped incorrectly"
     let b = aliasEscape(41)
     if b[1] != 43:
-        throw Error("Failure", "array alias escaped incorrectly")
+        throw "array alias escaped incorrectly"
     if chainedReads(40) != 82 || chainedText(5) != "x5y5":
-        throw Error("Failure", "alias chain changed value")
+        throw "alias chain changed value"
     let c = chainedEscape(40)
     if c[1] != 42:
-        throw Error("Failure", "alias chain escaped incorrectly")
+        throw "alias chain escaped incorrectly"
     println("Multiple array reads: PASS")

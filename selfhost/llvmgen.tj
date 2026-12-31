@@ -67,7 +67,7 @@ fn irScalarLeafLine(line: string) -> bool:
     let at = t.find(" = ")
     if at < 0 || !t.startswith("%"):
         return false
-    let rhs: string = t.slice(at + 3, len(t) - at - 3)
+    let rhs: string = substr(t, at + 3, len(t) - at - 3)
     if rhs == "alloca i64" || rhs == "alloca i1" || rhs.startswith("load i64, ptr %") || rhs.startswith("load i1, ptr %"):
         return true
     if rhs.find("ptr") >= 0:
@@ -109,42 +109,42 @@ fn irScalarRoundTrip(g: IRGen, cache: IRUseCache):
         let definition: string = g.out[i].strip()
         let at: int = definition.find(" = call ptr @tj_")
         if at >= 3 && definition.startswith("%v") && definition.endswith(")"):
-            let name: string = definition.slice(0, at)
+            let name: string = substr(definition, 0, at)
             var valid: bool = true
             var j: int = 2
             while j < len(name):
                 if !isDigit(charAt(name, j)):
                     valid = false
                 j += 1
-            let rhs: string = definition.slice(at + 3, len(definition) - at - 3)
+            let rhs: string = substr(definition, at + 3, len(definition) - at - 3)
             let root: string = g.out[i + 1].strip()
             let sep: int = root.find(" = getelementptr ptr, ptr %tj.gc.roots, i64 ")
             if valid && sep >= 0 && root.startswith("%tj.gc.r") && g.out[i + 2] == "  call void @tj_gc_poll()\n" && g.out[i + 4] == "  call void @tj_gc_poll()\n":
-                let slot: string = root.slice(0, sep)
+                let slot: string = substr(root, 0, sep)
                 if root.endswith("\n  store ptr " + name + ", ptr " + slot):
                     let use: string = g.out[i + 3].strip()
                     let u: int = use.find(" = ")
                     if u >= 2 && use.startswith("%v"):
-                        let consumer: string = use.slice(u + 3, len(use) - u - 3)
+                        let consumer: string = substr(use, u + 3, len(use) - u - 3)
                         var value: string = ""
                         let intPrefix: string = "call ptr @tj_int(i64 "
                         let floatPrefix: string = "call ptr @tj_float(double "
                         let boolPrefix: string = "call ptr @tj_bool(i32 "
                         if rhs.startswith(intPrefix) && consumer == "call i64 @tj_unbox_int(ptr " + name + ")":
-                            let arg: string = rhs.slice(len(intPrefix), len(rhs) - len(intPrefix) - 1)
+                            let arg: string = substr(rhs, len(intPrefix), len(rhs) - len(intPrefix) - 1)
                             value = "select i1 true, i64 " + arg + ", i64 " + arg
                         elif rhs.startswith(floatPrefix) && consumer == "call double @tj_unbox_float(ptr " + name + ")":
-                            let arg: string = rhs.slice(len(floatPrefix), len(rhs) - len(floatPrefix) - 1)
+                            let arg: string = substr(rhs, len(floatPrefix), len(rhs) - len(floatPrefix) - 1)
                             value = "select i1 true, double " + arg + ", double " + arg
                         elif rhs.startswith(boolPrefix) && (consumer == "call i1 @tj_unbox_bool(ptr " + name + ")" || consumer == "call i1 @tj_truth(ptr " + name + ")"):
-                            let arg: string = rhs.slice(len(boolPrefix), len(rhs) - len(boolPrefix) - 1)
+                            let arg: string = substr(rhs, len(boolPrefix), len(rhs) - len(boolPrefix) - 1)
                             value = "icmp ne i32 " + arg + ", 0"
                         if value != "":
                             irEnsureUseIndex(g, cache)
                             if irUseCount(occurrence, name) == 3:
                                 irRewriteChunk(g, cache, i, "")
                                 irRewriteChunk(g, cache, i + 1, "")
-                                irRewriteChunk(g, cache, i + 3, "  " + use.slice(0, u) + " = " + value + "\n")
+                                irRewriteChunk(g, cache, i + 3, "  " + substr(use, 0, u) + " = " + value + "\n")
         i += 1
 
 # Closed call summaries for reference-free, immutable scalar boxes. Unknown
@@ -154,7 +154,7 @@ fn irStackBoxConsumer(line: string, name: string) -> bool:
     let at: int = s.find(" = call ")
     if at < 0 || !s.endswith(")"):
         return false
-    let rhs: string = s.slice(at + 3, len(s) - at - 3)
+    let rhs: string = substr(s, at + 3, len(s) - at - 3)
     if rhs == "call i64 @tj_unbox_int(ptr " + name + ")" || rhs == "call double @tj_unbox_float(ptr " + name + ")" || rhs == "call i1 @tj_unbox_bool(ptr " + name + ")" || rhs == "call i1 @tj_truth(ptr " + name + ")":
         return true
     var prefix: string = ""
@@ -179,7 +179,7 @@ fn irStackBoxConsumer(line: string, name: string) -> bool:
         arity = 2
     if arity == 0:
         return false
-    let args: []string = split(rhs.slice(len(prefix), len(rhs) - len(prefix) - 1), ", ")
+    let args: []string = split(substr(rhs, len(prefix), len(rhs) - len(prefix) - 1), ", ")
     if len(args) != arity:
         return false
     var j: int = 1
@@ -201,12 +201,12 @@ fn irStackBoxes(g: IRGen, cache: IRUseCache):
         let definition: string = g.out[i].strip()
         let at: int = definition.find(" = call ptr @tj_")
         if at >= 3 && definition.startswith("%v") && definition.endswith(")"):
-            let name: string = definition.slice(0, at)
-            let rhs: string = definition.slice(at + 3, len(definition) - at - 3)
+            let name: string = substr(definition, 0, at)
+            let rhs: string = substr(definition, at + 3, len(definition) - at - 3)
             let root: string = g.out[i + 1].strip()
             let sep: int = root.find(" = getelementptr ptr, ptr %tj.gc.roots, i64 ")
             if sep >= 0 && root.startswith("%tj.gc.r"):
-                let slot: string = root.slice(0, sep)
+                let slot: string = substr(root, 0, sep)
                 if root.endswith("\n  store ptr " + name + ", ptr " + slot):
                     var prefix: string = ""
                     var kind: string = ""
@@ -237,7 +237,7 @@ fn irStackBoxes(g: IRGen, cache: IRUseCache):
                             irEnsureUseIndex(g, cache)
                             if irUseCount(occurrence, name) == 3:
                                 g.out[g.entryIndex] = g.out[g.entryIndex] + "  " + name + " = alloca [64 x i8], align 16\n"
-                                irRewriteChunk(g, cache, i, "  call void @tj_scalar_stack_" + kind + "(ptr " + name + ", " + typ + " " + rhs.slice(len(prefix), len(rhs) - len(prefix)) + "\n")
+                                irRewriteChunk(g, cache, i, "  call void @tj_scalar_stack_" + kind + "(ptr " + name + ", " + typ + " " + substr(rhs, len(prefix), len(rhs) - len(prefix)) + "\n")
                                 irRewriteChunk(g, cache, i + 1, "")
                                 count += 1
         i += 1
@@ -262,7 +262,7 @@ fn irRootMirror(chunk: string, value: string) -> bool:
     let at: int = s.find(" = getelementptr ptr, ptr %tj.gc.roots, i64 ")
     if at < 0 || !s.startswith("%tj.gc.r"):
         return false
-    let slot: string = s.slice(0, at)
+    let slot: string = substr(s, 0, at)
     return s.endswith("\n  store ptr " + value + ", ptr " + slot)
 
 # Track transitive copies through private single-assignment local slots.
@@ -286,7 +286,7 @@ fn irFreshArrayAliases(g: IRGen, occurrence: map[string]int, start: int, initial
         let prefix: string = "store ptr " + value + ", ptr "
         if !store.startswith(prefix):
             break
-        let slot: string = store.slice(len(prefix), len(store) - len(prefix))
+        let slot: string = substr(store, len(prefix), len(store) - len(prefix))
         if pos + 1 >= len(g.out) || !slot.startswith("%v") || g.out[g.entryIndex].find("\n  " + slot + " = alloca ptr\n") < 0 || irUseCount(occurrence, value) != 4 || !irRootMirror(g.out[pos + 1], value):
             return IRArrayAliasPath{value: "", nextIndex: 0, erase: erase, ok: false}
         if irUseCount(occurrence, slot) > 2:
@@ -304,7 +304,7 @@ fn irFreshArrayAliases(g: IRGen, occurrence: map[string]int, start: int, initial
             let suffix: string = " = call ptr @tj_null()"
             if !d.startswith("%v") || !d.endswith(suffix):
                 break
-            let name: string = d.slice(0, len(d) - len(suffix))
+            let name: string = substr(d, 0, len(d) - len(suffix))
             if irUseCount(occurrence, name) != 2 || !irRootMirror(g.out[pos + 1], name) || g.out[pos + 2] != "  call void @tj_gc_poll()\n":
                 return IRArrayAliasPath{value: "", nextIndex: 0, erase: erase, ok: false}
             pos += 3
@@ -315,7 +315,7 @@ fn irFreshArrayAliases(g: IRGen, occurrence: map[string]int, start: int, initial
         let suffix: string = " = load ptr, ptr " + slot
         if !load.startswith("%v") || !load.endswith(suffix):
             return IRArrayAliasPath{value: "", nextIndex: 0, erase: erase, ok: false}
-        let next: string = load.slice(0, len(load) - len(suffix))
+        let next: string = substr(load, 0, len(load) - len(suffix))
         if !irRootMirror(g.out[pos + 1], next):
             return IRArrayAliasPath{value: "", nextIndex: 0, erase: erase, ok: false}
         push(erase, pos)
@@ -332,7 +332,7 @@ fn irFreshArrayBuffer(g: IRGen, occurrence: map[string]int, i: int, n: int, base
     let suffix: string = ", i32 0, i32 0"
     if !base.startswith("%v") || !prev.startswith(bp) || !prev.endswith(suffix):
         return ""
-    let buf: string = prev.slice(len(bp), len(prev) - len(bp) - len(suffix))
+    let buf: string = substr(prev, len(bp), len(prev) - len(bp) - len(suffix))
     if !buf.startswith("%v") || g.out[g.entryIndex].find("\n  " + buf + " = alloca " + arrayType + "\n") < 0:
         return ""
     let first: int = i - 1 - 3 * n
@@ -343,13 +343,13 @@ fn irFreshArrayBuffer(g: IRGen, occurrence: map[string]int, i: int, n: int, base
         let pos: int = first + 3 * j
         let gep: string = g.out[pos].strip()
         let sep: int = gep.find(" = ")
-        if sep < 0 || !gep.startswith("%v") || irUseCount(occurrence, gep.slice(0, sep)) != 2 || gep.slice(sep + 3, len(gep) - sep - 3) != "getelementptr inbounds " + arrayType + ", ptr " + buf + ", i32 0, i32 " + intToString(j):
+        if sep < 0 || !gep.startswith("%v") || irUseCount(occurrence, substr(gep, 0, sep)) != 2 || substr(gep, sep + 3, len(gep) - sep - 3) != "getelementptr inbounds " + arrayType + ", ptr " + buf + ", i32 0, i32 " + intToString(j):
             return ""
         let store: string = g.out[pos + 1].strip()
-        let dest: string = ", ptr " + gep.slice(0, sep)
+        let dest: string = ", ptr " + substr(gep, 0, sep)
         if !store.startswith("store ptr ") || !store.endswith(dest):
             return ""
-        let value: string = store.slice(len("store ptr "), len(store) - len("store ptr ") - len(dest))
+        let value: string = substr(store, len("store ptr "), len(store) - len("store ptr ") - len(dest))
         if !irRootMirror(g.out[pos + 2], value):
             return ""
         j += 1
@@ -360,11 +360,11 @@ fn irFreshArrayReplacement(g: IRGen, consumerPos: int, arr: string, key: string,
     let u: int = use.find(" = ")
     if u < 3 || !use.startswith("%v"):
         return ""
-    let result: string = use.slice(0, u)
-    let call: string = use.slice(u + 3, len(use) - u - 3)
+    let result: string = substr(use, 0, u)
+    let call: string = substr(use, u + 3, len(use) - u - 3)
     let tail: string = "(ptr " + arr + ", ptr " + key + ")"
-    let gep: string = "%tj.sroa." + result.slice(1, len(result) - 1)
-    let value: string = "%tj.sroa.value." + result.slice(1, len(result) - 1)
+    let gep: string = "%tj.sroa." + substr(result, 1, len(result) - 1)
+    let value: string = "%tj.sroa.value." + substr(result, 1, len(result) - 1)
     let prefix: string = "  " + gep + " = getelementptr ptr, ptr " + base + ", i64 " + intToString(index) + "\n"
     if call == "call ptr @tj_index" + tail:
         if consumerPos + 1 >= len(g.out) || !irRootMirror(g.out[consumerPos + 1], result):
@@ -391,7 +391,7 @@ fn irArrayMutationScalarLine(chunk: string) -> bool:
     let at: int = d.find(" = ")
     if at < 3 || !d.startswith("%v"):
         return false
-    let op: string = d.slice(at + 3, len(d) - at - 3)
+    let op: string = substr(d, at + 3, len(d) - at - 3)
     return op.startswith("load i64, ptr ") || op.startswith("add i64 ") || op.startswith("sub i64 ") || op.startswith("mul i64 ") || op.startswith("and i64 ") || op.startswith("or i64 ") || op.startswith("xor i64 ")
 
 # A private single-assignment slot may feed multiple adjacent audited reads.
@@ -403,7 +403,7 @@ fn irReplaceRepeatedArrayReads(g: IRGen, cache: IRUseCache, occurrence: map[stri
     let store: string = g.out[start].strip()
     if !store.startswith(prefix):
         return false
-    let slot: string = store.slice(len(prefix), len(store) - len(prefix))
+    let slot: string = substr(store, len(prefix), len(store) - len(prefix))
     if !slot.startswith("%v") || g.out[g.entryIndex].find("\n  " + slot + " = alloca ptr\n") < 0 || !irRootMirror(g.out[start + 1], arr):
         return false
     let count: int = irUseCount(occurrence, slot) - 1
@@ -427,7 +427,7 @@ fn irReplaceRepeatedArrayReads(g: IRGen, cache: IRUseCache, occurrence: map[stri
             let nullSuffix: string = " = call ptr @tj_null()"
             if !d.startswith("%v") || !d.endswith(nullSuffix):
                 break
-            let name: string = d.slice(0, len(d) - len(nullSuffix))
+            let name: string = substr(d, 0, len(d) - len(nullSuffix))
             if irUseCount(occurrence, name) != 2 || !irRootMirror(g.out[pos + 1], name) || g.out[pos + 2] != "  call void @tj_gc_poll()\n":
                 return false
             pos += 3
@@ -438,7 +438,7 @@ fn irReplaceRepeatedArrayReads(g: IRGen, cache: IRUseCache, occurrence: map[stri
         let suffix: string = " = load ptr, ptr " + slot
         if !load.startswith("%v") || !load.endswith(suffix):
             return false
-        let alias: string = load.slice(0, len(load) - len(suffix))
+        let alias: string = substr(load, 0, len(load) - len(suffix))
         if irUseCount(occurrence, alias) != 3 || !irRootMirror(g.out[pos + 1], alias):
             return false
         let kp: int = pos + 2
@@ -447,8 +447,8 @@ fn irReplaceRepeatedArrayReads(g: IRGen, cache: IRUseCache, occurrence: map[stri
         let k: int = kd.find(keyPrefix)
         if k < 3 || !kd.startswith("%v") || !kd.endswith(")"):
             return false
-        let key: string = kd.slice(0, k)
-        let index: int = irSmallArrayNumber(kd.slice(k + len(keyPrefix), len(kd) - k - len(keyPrefix) - 1))
+        let key: string = substr(kd, 0, k)
+        let index: int = irSmallArrayNumber(substr(kd, k + len(keyPrefix), len(kd) - k - len(keyPrefix) - 1))
         if index < 0 || index >= n || irUseCount(occurrence, key) != 3 || !irRootMirror(g.out[kp + 1], key) || g.out[kp + 2] != "  call void @tj_gc_poll()\n":
             return false
         var cp: int = kp + 3
@@ -462,8 +462,8 @@ fn irReplaceRepeatedArrayReads(g: IRGen, cache: IRUseCache, occurrence: map[stri
             let marker: string = " = call ptr @tj_int(i64 "
             let at: int = d.find(marker)
             if at >= 3 && d.startswith("%v") && d.endswith(")"):
-                let name: string = d.slice(0, at)
-                let literal: string = d.slice(at + len(marker), len(d) - at - len(marker) - 1)
+                let name: string = substr(d, 0, at)
+                let literal: string = substr(d, at + len(marker), len(d) - at - len(marker) - 1)
                 var valid: bool = len(literal) > 0
                 var digit: int = 0
                 if literal.startswith("%v"):
@@ -488,12 +488,12 @@ fn irReplaceRepeatedArrayReads(g: IRGen, cache: IRUseCache, occurrence: map[stri
         if writeValue != "":
             let use: string = g.out[cp].strip()
             let u: int = use.find(" = ")
-            if u < 3 || !use.startswith("%v") || use.slice(u + 3, len(use) - u - 3) != "call ptr @tj_setindex(ptr " + alias + ", ptr " + key + ", ptr " + writeValue + ")":
+            if u < 3 || !use.startswith("%v") || substr(use, u + 3, len(use) - u - 3) != "call ptr @tj_setindex(ptr " + alias + ", ptr " + key + ", ptr " + writeValue + ")":
                 return false
-            let result: string = use.slice(0, u)
+            let result: string = substr(use, 0, u)
             if cp + 1 >= len(g.out) || !irRootMirror(g.out[cp + 1], result):
                 return false
-            let gep: string = "%tj.sroa." + result.slice(1, len(result) - 1)
+            let gep: string = "%tj.sroa." + substr(result, 1, len(result) - 1)
             replacement = "  " + gep + " = getelementptr ptr, ptr " + base + ", i64 " + intToString(index) + "\n  store ptr " + writeValue + ", ptr " + gep + "\n  " + result + " = call ptr @tj_null()\n"
             next += 1
         else:
@@ -531,8 +531,8 @@ fn irReplaceFreshArrayRead(g: IRGen, cache: IRUseCache):
         let definition: string = g.out[i].strip()
         let at: int = definition.find(arrPrefix)
         if at >= 3 && definition.startswith("%v") && definition.endswith(")"):
-            let arr: string = definition.slice(0, at)
-            let args: []string = split(definition.slice(at + len(arrPrefix), len(definition) - at - len(arrPrefix) - 1), ", ptr ")
+            let arr: string = substr(definition, 0, at)
+            let args: []string = split(substr(definition, at + len(arrPrefix), len(definition) - at - len(arrPrefix) - 1), ", ptr ")
             if len(args) == 2:
                 let n: int = irSmallArrayNumber(args[0])
                 let base: string = args[1]
@@ -551,8 +551,8 @@ fn irReplaceFreshArrayRead(g: IRGen, cache: IRUseCache):
                         let kd: string = g.out[keyPos].strip()
                         let k: int = kd.find(keyPrefix)
                         if k >= 3 && kd.startswith("%v") && kd.endswith(")"):
-                            let key: string = kd.slice(0, k)
-                            let index: int = irSmallArrayNumber(kd.slice(k + len(keyPrefix), len(kd) - k - len(keyPrefix) - 1))
+                            let key: string = substr(kd, 0, k)
+                            let index: int = irSmallArrayNumber(substr(kd, k + len(keyPrefix), len(kd) - k - len(keyPrefix) - 1))
                             if index >= 0 && index < n && irRootMirror(g.out[keyPos + 1], key) && g.out[keyPos + 2] == "  call void @tj_gc_poll()\n":
                                 let replacement: string = irFreshArrayReplacement(g, keyPos + 3, path.value, key, base, index)
                                 if replacement != "":
@@ -576,7 +576,7 @@ fn irRootDestination(line: string) -> string:
     let at: int = line.find(", ptr ")
     if at < 0:
         return ""
-    let tail: string = line.slice(at + 6, len(line) - at - 6)
+    let tail: string = substr(line, at + 6, len(line) - at - 6)
     if tail.find(", ptr ") >= 0:
         return ""
     return tail
@@ -588,7 +588,7 @@ fn irPrefixAdjust(counts: map[string]int, name: string, delta: int):
     if len(name) > 2 && name.startswith("%v"):
         var k: int = 3
         while k <= len(name) && isDigit(charAt(name, k - 1)):
-            let p: string = name.slice(0, k)
+            let p: string = substr(name, 0, k)
             counts[p] = irUseCount(counts, p) + delta
             k += 1
 
@@ -614,7 +614,7 @@ fn irIndexAdjust(cache: IRUseCache, body: string, delta: int, initial: bool):
                 break
             j += 1
         if j > 0:
-            let name: string = "%" + tail.slice(0, j)
+            let name: string = "%" + substr(tail, 0, j)
             if wantExact || initial:
                 let old: int = irUseCount(exact, name)
                 if initial && old == 0 && wantPrefix && name.startswith("%v"):
@@ -666,7 +666,7 @@ fn irCompactLocalRoots(g: IRGen, cache: IRUseCache):
     while i < len(header):
         let line: string = header[i].strip()
         if line.endswith(" = alloca ptr"):
-            let name: string = line.slice(0, len(line) - len(" = alloca ptr"))
+            let name: string = substr(line, 0, len(line) - len(" = alloca ptr"))
             push(localNames, name)
             locals[name] = 1
             uses[name] = 0
@@ -719,7 +719,7 @@ fn irCompactLocalRoots(g: IRGen, cache: IRUseCache):
                             slots[d] = index + 1
                 if !shared:
                     count += 1
-                g.out[i] = "  " + line.slice(0, at) + gep + intToString(index) + line.slice(newline, len(line) - newline) + "\n"
+                g.out[i] = "  " + substr(line, 0, at) + gep + intToString(index) + substr(line, newline, len(line) - newline) + "\n"
         i += 1
     g.gcCount = count
 
@@ -762,7 +762,7 @@ fn irLocalRootLiveness(g: IRGen, cache: IRUseCache):
             if s.endswith(":"):
                 if blocks[bi].end < 0:
                     return
-                let name: string = s.slice(0, len(s) - 1)
+                let name: string = substr(s, 0, len(s) - 1)
                 if irUseCount(names, name) > 0:
                     return
                 push(blocks, IRRootBlock{start: i + 1, end: -1, targetA: "", targetB: "", succA: -1, succB: -1})
@@ -772,7 +772,7 @@ fn irLocalRootLiveness(g: IRGen, cache: IRUseCache):
                 if blocks[bi].end >= 0:
                     return
                 if s.startswith("br label %"):
-                    blocks[bi].targetA = s.slice(len("br label %"), len(s) - len("br label %"))
+                    blocks[bi].targetA = substr(s, len("br label %"), len(s) - len("br label %"))
                     blocks[bi].end = i
                 elif s.startswith("br i1 "):
                     let p: []string = split(s, ", label %")
@@ -839,7 +839,7 @@ fn irLocalRootLiveness(g: IRGen, cache: IRUseCache):
         push(nextUse, -1)
         let at: int = s.find(gep)
         if at >= 0 && s.startswith("%tj.gc.r"):
-            let key: string = s.slice(at + len(gep), len(s) - at - len(gep))
+            let key: string = substr(s, at + len(gep), len(s) - at - len(gep))
             physical[key] = irUseCount(physical, key) + 1
         if s.startswith("store ptr ") || s.find(" = load ptr, ptr ") >= 0:
             let d: string = irRootDestination(s)
@@ -876,7 +876,7 @@ fn irLocalRootLiveness(g: IRGen, cache: IRUseCache):
     while h < len(header):
         let decl: string = header[h].strip()
         if decl.endswith(" = alloca ptr"):
-            let local: string = decl.slice(0, len(decl) - len(" = alloca ptr"))
+            let local: string = substr(decl, 0, len(decl) - len(" = alloca ptr"))
             let destination: string = ", ptr " + local
             var uses: int = 0
             var stores: int = 0
@@ -899,10 +899,10 @@ fn irLocalRootLiveness(g: IRGen, cache: IRUseCache):
                         if at < 0 || !r.startswith("%tj.gc.r"):
                             valid = false
                         else:
-                            let key: string = r.slice(at + len(gep), len(r) - at - len(gep))
+                            let key: string = substr(r, at + len(gep), len(r) - at - len(gep))
                             let n: int = parseInt(key)
-                            let value: string = s.slice(len("store ptr "), len(s) - len("store ptr ") - len(destination))
-                            if n < 0 || intToString(n) != key || clean[i + 2] != "store ptr " + value + ", ptr " + r.slice(0, at) || (slot >= 0 && slot != n):
+                            let value: string = substr(s, len("store ptr "), len(s) - len("store ptr ") - len(destination))
+                            if n < 0 || intToString(n) != key || clean[i + 2] != "store ptr " + value + ", ptr " + substr(r, 0, at) || (slot >= 0 && slot != n):
                                 valid = false
                             else:
                                 slot = n
@@ -1231,7 +1231,7 @@ fn prependString(first: string, rest: []string) -> []string:
 
 # Only side-effect-free scalar conditions take the unboxed fast path.
 fn irParallelGuardName(name: string) -> string:
-    if name=="tj_monotonic_millis_raw":
+    if name=="tj_monotonic_millis_raw" || name=="tj_len_raw" || name=="tj_sequence_len_raw" || name=="tj_buffer_length_raw" || name=="tj_buffer_reserve_raw" || name=="tj_buffer_append_raw" || name=="tj_buffer_consume_raw" || name=="tj_buffer_read_at_raw" || name=="tj_buffer_write_at_raw" || name=="tj_map_has_int_raw" || name=="tj_map_get_int_raw" || name=="tj_map_get_string_int_raw":
         return ""
     if name=="":
         return ""
@@ -1243,7 +1243,7 @@ fn irParallelGuardName(name: string) -> string:
         return ""
     if name == "tj_parse_int_checked":
         return ""
-    if name == "tj_array_int_fixed" || name == "tj_array_float_fixed" || name == "tj_array_bool_fixed" || name == "tj_array_index_int_raw" || name == "tj_array_index_float_raw" || name == "tj_array_index_bool_raw" || name == "tj_array_set_int_raw" || name == "tj_array_set_float_raw" || name == "tj_array_set_bool_raw" || name == "tj_array_push_int_raw" || name == "tj_array_push_float_raw" || name == "tj_array_push_bool_raw" || name == "tj_check_array_bounds" || name == "tj_map_get" || name == "tj_map_has" || name == "tj_map_keys" || name == "tj_iteration_sequence" || name == "tj_sequence_len" || name == "tj_map_int" || name == "tj_map_int_i64" || name == "tj_compiler_epoch" || name == "tj_compiler_start_workers" || name == "tj_sync_atomic_create" || name == "tj_sync_atomic_load" || name == "tj_sync_atomic_add" || name == "tj_sync_atomic_store" || name == "tj_sync_atomic_destroy" || name == "tj_set_args" || name == "tj_int" || name == "tj_float" || name == "tj_bool" || name == "tj_null" || name == "tj_string" || name == "tj_array_fixed" || name == "tj_struct_fixed" || name == "tj_unbox_int" || name == "tj_unbox_float" || name == "tj_has_error" || name == "tj_drop" || name == "tj_map_fixed" || name == "tj_map_fixed_fresh" || name == "tj_object_is" || name == "tj_int_string" || name == "tj_monotonic_millis" || name == "tj_unix_seconds" || name == "tj_throw" || name == "tj_take_error" || name == "tj_substr" || name == "tj_ord" || name == "tj_is_digit" || name == "tj_is_letter" || name == "tj_is_space" || name == "tj_bytes_fromhex" || name == "tj_bytes_encode" || name == "tj_bytes_decode" || name == "tj_bytes_slice" || name == "tj_bytes_concat" || name == "tj_bytes_find" || name == "tj_bytes_startswith" || name == "tj_bytes_endswith" || name == "tj_bytes_count" || name == "tj_hex_to_text" || name == "tj_sha1_hex":
+    if name == "tj_array_int_fixed" || name == "tj_array_float_fixed" || name == "tj_array_bool_fixed" || name == "tj_array_index_int_raw" || name == "tj_array_index_float_raw" || name == "tj_array_index_bool_raw" || name == "tj_array_set_int_raw" || name == "tj_array_set_float_raw" || name == "tj_array_set_bool_raw" || name == "tj_array_push_int_raw" || name == "tj_array_push_float_raw" || name == "tj_array_push_bool_raw" || name == "tj_check_array_bounds" || name == "tj_map_get" || name == "tj_map_has" || name == "tj_map_keys" || name == "tj_iteration_sequence" || name == "tj_sequence_len" || name == "tj_map_int" || name == "tj_map_int_i64" || name == "tj_compiler_epoch" || name == "tj_compiler_start_workers" || name == "tj_sync_atomic_create" || name == "tj_sync_atomic_load" || name == "tj_sync_atomic_add" || name == "tj_sync_atomic_store" || name == "tj_sync_atomic_destroy" || name == "tj_set_args" || name == "tj_int" || name == "tj_float" || name == "tj_bool" || name == "tj_null" || name == "tj_string" || name == "tj_array_fixed" || name == "tj_struct_fixed" || name == "tj_unbox_int" || name == "tj_unbox_float" || name == "tj_has_error" || name == "tj_drop" || name == "tj_map_fixed" || name == "tj_map_fixed_fresh" || name == "tj_object_is" || name == "tj_int_string" || name == "tj_monotonic_millis" || name == "tj_unix_seconds" || name == "tj_to_int" || name == "tj_throw" || name == "tj_take_error" || name == "tj_substr" || name == "tj_ord" || name == "tj_is_digit" || name == "tj_is_letter" || name == "tj_is_space" || name == "tj_bytes_fromhex" || name == "tj_bytes_encode" || name == "tj_bytes_decode" || name == "tj_bytes_slice" || name == "tj_bytes_concat" || name == "tj_bytes_find" || name == "tj_bytes_startswith" || name == "tj_bytes_endswith" || name == "tj_bytes_count" || name == "tj_hex_to_text" || name == "tj_sha1_hex":
         return ""
     return name
 
@@ -1335,6 +1335,8 @@ fn irOptimizeRender(context: IRRenderContext, f: SIRFunction, scratch: SIRRootSc
     if sirExtendedGraph(f):
         if context.options.aggregate && context.options.privateObjects && sirHasManagedRoots(f) && getEnv("TJ_COMPILER_NATIVE_AGGREGATE_ABI")=="1" && getEnv("TJ_COMPILER_NATIVE_AGGREGATE_REFS")=="1":
             optimized=sirReplacePrivateObjects(f,context.privateAccessors)
+        if context.options.aggregate && context.options.privateObjects && sirHasManagedRoots(optimized):
+            optimized=sirPromoteTracedArrays(optimized)
         if context.options.liveness && sirHasManagedRoots(optimized):
             return sirShortenRootsScratch(optimized,scratch,last)
         return optimized
@@ -2756,6 +2758,28 @@ fn irWriteRetainedDecls(out:[]string,index:IRFinalIndex,parallel:bool,compiler:b
         irWriteDeclRecords(out,[["tj_compiler_packed_fill_raw","i64","ptr","i64","i64"]])
     if mapHas(index.symbols,"tj_monotonic_millis_raw"):
         irWriteDeclRecords(out,[["tj_monotonic_millis_raw","i64"]])
+    if mapHas(index.symbols,"tj_len_raw"):
+        irWriteDeclRecords(out,[["tj_len_raw","i64","ptr"]])
+    if mapHas(index.symbols,"tj_sequence_len_raw"):
+        irWriteDeclRecords(out,[["tj_sequence_len_raw","i64","ptr"]])
+    if mapHas(index.symbols,"tj_buffer_length_raw"):
+        irWriteDeclRecords(out,[["tj_buffer_length_raw","i64","ptr"]])
+    if mapHas(index.symbols,"tj_buffer_reserve_raw"):
+        irWriteDeclRecords(out,[["tj_buffer_reserve_raw","ptr","ptr","i64"]])
+    if mapHas(index.symbols,"tj_buffer_append_raw"):
+        irWriteDeclRecords(out,[["tj_buffer_append_raw","ptr","ptr","i64"]])
+    if mapHas(index.symbols,"tj_buffer_consume_raw"):
+        irWriteDeclRecords(out,[["tj_buffer_consume_raw","ptr","ptr","i64"]])
+    if mapHas(index.symbols,"tj_buffer_read_at_raw"):
+        irWriteDeclRecords(out,[["tj_buffer_read_at_raw","ptr","ptr","i64","i64"]])
+    if mapHas(index.symbols,"tj_buffer_write_at_raw"):
+        irWriteDeclRecords(out,[["tj_buffer_write_at_raw","ptr","ptr","i64","ptr"]])
+    if mapHas(index.symbols,"tj_map_has_int_raw"):
+        irWriteDeclRecords(out,[["tj_map_has_int_raw","ptr","ptr","i64"]])
+    if mapHas(index.symbols,"tj_map_get_int_raw"):
+        irWriteDeclRecords(out,[["tj_map_get_int_raw","i64","ptr","i64","i64"]])
+    if mapHas(index.symbols,"tj_map_get_string_int_raw"):
+        irWriteDeclRecords(out,[["tj_map_get_string_int_raw","i64","ptr","ptr","i64"]])
     if mapHas(index.symbols,"tj_array_int_fixed"):
         irWriteDeclRecords(out,[["tj_array_int_fixed","ptr","i32","ptr"]])
     if mapHas(index.symbols,"tj_array_index_ref_raw"):
@@ -2833,7 +2857,7 @@ fn irFinalTargetBody(plan:SIRDirectPlan,header:string,index:IRFinalIndex,f:IRFin
         if kind==12:
             let original=fields[first+2]
             if c>=f.callStop || compilerPackedGet(positions,c)!=f.start+2+i || names[compilerPackedGet(targets,c)]!=original:
-                throw Error("Failure", "retained call metadata mismatch")
+                throw "retained call metadata mismatch"
             if scalarPoll && original=="tj_gc_poll":
                 c+=1
                 offset=next
@@ -2855,13 +2879,13 @@ fn irFinalTargetBody(plan:SIRDirectPlan,header:string,index:IRFinalIndex,f:IRFin
                 if id>0:
                     policy=compilerPackedGet(policies,id)
             if policy==3:
-                target="tj_parallel_"+target.slice(3, len(target)-3)
+                target="tj_parallel_"+substr(target,3,len(target)-3)
             if policy==2:
                 push(out,"  call void @tj_rt_lock()")
             if format:
                 if direct && len(out)>0:
                     if !compilerIRStream(output,out,1):
-                        throw Error("Failure", "cannot stream pending SSA lines")
+                        throw "cannot stream pending SSA lines"
                     compilerArrayTruncate(out,0)
                 let line=sirTargetFormatSpanTo(kind,fields,first,last,target,edges,scratch,direct)
                 if line!="":
@@ -2893,7 +2917,7 @@ fn irFinalTargetBody(plan:SIRDirectPlan,header:string,index:IRFinalIndex,f:IRFin
             if format:
                 if direct && len(out)>0:
                     if !compilerIRStream(output,out,1):
-                        throw Error("Failure", "cannot stream pending SSA lines")
+                        throw "cannot stream pending SSA lines"
                     compilerArrayTruncate(out,0)
                 let line=sirTargetFormatSpanTo(kind,fields,first,last,"",edges,scratch,direct)
                 if line!="":
@@ -2903,7 +2927,7 @@ fn irFinalTargetBody(plan:SIRDirectPlan,header:string,index:IRFinalIndex,f:IRFin
         offset=next
         i+=1
     if c!=f.callStop || site!=len(sites):
-        throw Error("Failure", "retained instruction coverage mismatch")
+        throw "retained instruction coverage mismatch"
     if len(sites)>0:
         let ret=f.resultLLVM
         let main=index.names[f.symbol]=="main"
@@ -3000,10 +3024,10 @@ fn irPromoteRetainedBoxes(plan:SIRDirectPlan,offsets:map[string]int,states:[]int
         sirTargetDecode(old,compilerPackedGet(old.targetStarts,pos),compilerPackedGet(old.targetStarts,pos+1),fields)
         if kind==12:
             if ci>=len(oldCalls.targets) || compilerPackedGet(oldCalls.words,ci*3)!=pos:
-                throw Error("Failure", "retained stack box call index mismatch")
+                throw "retained stack box call index mismatch"
             var target=fields[2]
             if len(fields)==5 && fields[1]=="ptr" && mapHas(eligible,fields[0]) && (target=="tj_int" || target=="tj_float" || target=="tj_bool"):
-                target="tj_scalar_stack_"+target.slice(3, len(target)-3)
+                target="tj_scalar_stack_"+substr(target,3,len(target)-3)
                 sirTargetEmit(plan,12,["","void",target,"ptr",fields[0],fields[3],fields[4]])
                 promoted+=1
             else:
@@ -3017,7 +3041,7 @@ fn irPromoteRetainedBoxes(plan:SIRDirectPlan,offsets:map[string]int,states:[]int
             sirTargetEmit(plan,kind,fields)
         pos+=1
     if promoted!=count || ci!=len(oldCalls.targets):
-        throw Error("Failure", "retained stack box definition mismatch")
+        throw "retained stack box definition mismatch"
     for phi in oldPhis:
         push(plan.phis,SIRPhiSite{position:phi.position+count,result:phi.result,llvmType:phi.llvmType,values:phi.values,predecessors:phi.predecessors})
     plan.targetIntern={}

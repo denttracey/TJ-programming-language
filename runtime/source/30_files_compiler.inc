@@ -919,10 +919,20 @@ V *tj_iteration_sequence(V *v) {
         return v;
     return tj_throw(tj_string("iteration requires a map or sequence"));
 }
+static int tj_is_sequence(V *v) {
+    return v && (v->tag == A || v->tag == S || v->tag == Y || v->tag == Z);
+}
 V *tj_sequence_len(V *v) {
-    if (!v || (v->tag != A && v->tag != S && v->tag != Y && v->tag != Z))
+    if (!tj_is_sequence(v))
         return tj_throw(tj_string("sequence required"));
     return tj_parallel_len(v);
+}
+long long tj_sequence_len_raw(V *v) {
+    if (!tj_is_sequence(v)) {
+        tj_throw(tj_string("sequence required"));
+        return 0;
+    }
+    return tj_len_raw(v);
 }
 V *tj_as_bytes(V *x) {
     if (!x || x->tag != Y)
@@ -2472,12 +2482,9 @@ V *tj_parallel_buffer_freeze(V *a) {
     return value;
 }
 V *tj_parallel_buffer_length(V *a) {
-    if (!tj_parallel_mode || tj_immutable_value(a))
-        return tj_buffer_length(a);
-    tj_object_read_enter(a);
-    V *value = tj_buffer_length(a);
-    tj_object_read_leave(a);
-    return value;
+    if (!a || a->tag != Z)
+        return tj_buffer_error();
+    return tj_int(tj_len_raw(a));
 }
 V *tj_parallel_buffer_reserve_op(V *a, V *b) {
     if (!tj_parallel_mode)
@@ -2498,6 +2505,14 @@ V *tj_parallel_buffer_append(V *a, V *b) {
 V *tj_parallel_buffer_extend(V *a, V *b) {
     if (!tj_parallel_mode)
         return tj_buffer_extend(a, b);
+    /* Immutable bytes cannot be mutated by another task. Only the
+     * destination needs protection; private destinations take no lock. */
+    if (b && b->tag == Y) {
+        tj_object_enter(a);
+        V *value = tj_buffer_extend(a, b);
+        tj_object_leave(a);
+        return value;
+    }
     tj_object_pair_enter(a, b);
     V *value = tj_buffer_extend(a, b);
     tj_object_pair_leave(a, b);
@@ -2506,6 +2521,12 @@ V *tj_parallel_buffer_extend(V *a, V *b) {
 V *tj_parallel_buffer_writeAt(V *a, V *b, V *c) {
     if (!tj_parallel_mode)
         return tj_buffer_writeAt(a, b, c);
+    if (c && c->tag == Y) {
+        tj_object_enter(a);
+        V *value = tj_buffer_writeAt(a, b, c);
+        tj_object_leave(a);
+        return value;
+    }
     tj_object_pair_enter(a, c);
     V *value = tj_buffer_writeAt(a, b, c);
     tj_object_pair_leave(a, c);
@@ -2534,6 +2555,35 @@ V *tj_parallel_buffer_clear(V *a) {
     V *value = tj_buffer_clear(a);
     tj_object_leave(a);
     return value;
+}
+/* The boxed API remains the dynamic boundary. These scalar operands are
+ * borrowed by the validated buffer helpers and are never retained or rooted. */
+long long tj_buffer_length_raw(V *a) {
+    if (!a || a->tag != Z) {
+        tj_buffer_error();
+        return 0;
+    }
+    return tj_len_raw(a);
+}
+V *tj_buffer_reserve_raw(V *a, long long n) {
+    V v = {.tag = I, .x.i = n};
+    return tj_parallel_buffer_reserve_op(a, &v);
+}
+V *tj_buffer_append_raw(V *a, long long n) {
+    V v = {.tag = I, .x.i = n};
+    return tj_parallel_buffer_append(a, &v);
+}
+V *tj_buffer_consume_raw(V *a, long long n) {
+    V v = {.tag = I, .x.i = n};
+    return tj_parallel_buffer_consume(a, &v);
+}
+V *tj_buffer_read_at_raw(V *a, long long off, long long n) {
+    V o = {.tag = I, .x.i = off}, v = {.tag = I, .x.i = n};
+    return tj_parallel_buffer_readAt(a, &o, &v);
+}
+V *tj_buffer_write_at_raw(V *a, long long off, V *value) {
+    V o = {.tag = I, .x.i = off};
+    return tj_parallel_buffer_writeAt(a, &o, value);
 }
 V *tj_parallel_bytes_hex(V *a) {
     if (!tj_parallel_mode || tj_immutable_value(a))

@@ -4502,19 +4502,18 @@ static int eq(V *a, V *b) {
         return a == b;
     }
 }
-V *tj_error_value(V *code, V *message) {
+V *tj_raise_library_error(V *code, V *message) {
     if (!code || code->tag != S || !message || message->tag != S)
-        return tj_throw(tj_string("Error expects a code and message"));
+        return tj_throw(tj_string("raiseError expects a code and message"));
     V *error = make(TJ_ERROR_VALUE);
     error->x.error.code = code;
     error->x.error.message = message;
-    return error;
+    return tj_throw(error);
 }
 
 static V *tj_builtin_error(const char *code, const char *message) {
-    V *value = tj_error_value(tj_string_copy(code, strlen(code)),
-                              tj_string_copy(message, strlen(message)));
-    return tj_throw(value);
+    return tj_raise_library_error(tj_string_copy(code, strlen(code)),
+                                  tj_string_copy(message, strlen(message)));
 }
 
 V *tj_error_code(V *error) {
@@ -4856,6 +4855,19 @@ V *tj_map_has(V *map, V *key) {
         tj_object_read_leave(map);
     return tj_bool(found);
 }
+/* Lookup only: stack keys/fallbacks must never enter a retaining operation. */
+V *tj_map_has_int_raw(V *map, long long key) {
+    V k = {.tag = I, .x.i = key};
+    return tj_map_has(map, &k);
+}
+long long tj_map_get_string_int_raw(V *map, V *key, long long fallback) {
+    V f = {.tag = I, .x.i = fallback};
+    return tj_unbox_int(tj_map_get(map, key, &f));
+}
+long long tj_map_get_int_raw(V *map, long long key, long long fallback) {
+    V k = {.tag = I, .x.i = key};
+    return tj_map_get_string_int_raw(map, &k, fallback);
+}
 static inline int map_put_mode(Map *m, V *k, V *x, int fresh) {
     int i = map_lookup(m, k);
     if (i >= 0) {
@@ -4907,7 +4919,8 @@ static V *tj_array_new_storage(int n, int kind) {
     size_t stride = tj_array_stride(kind);
     if (n < 0 || (size_t)n > SIZE_MAX / stride)
         abort();
-    if (tj_compiler_r6_vectors && tj_compact_values && n > 0 && n <= 32) {
+    if ((tj_compiler_r6_vectors || (!tj_compiler_process && kind == N)) && tj_compact_values &&
+        n > 0 && n <= 32) {
         V *v = tj_vector_inline(A, (size_t)n * stride);
         v->x.a.n = v->x.a.cap = n;
         v->x.a.kind = kind;
@@ -5189,8 +5202,8 @@ V *tj_struct_fixed(char *t, int n, V **items) {
 }
 /* A compiler-proven raw field uses a native operand rather than a heap V.
  * The 64-bit native ABI pack is caller-owned scratch, never retained. The
- * immutable name table and mutable atomic scalar payload share one allocation;
- * references live exclusively in the separately traced pointer array. */
+ * compact precise-GC layout coallocates the reference slots, scalar payload
+ * and immutable names. The conservative fallback keeps scalars atomic. */
 typedef struct {
     const char *name;
     V *reference;
@@ -5205,6 +5218,8 @@ _Static_assert(sizeof(TJDirectField) == 4 * sizeof(void *) && sizeof(void *) == 
                "direct field ABI requires 64-bit slots");
 _Static_assert(offsetof(TJDirectField, scalar) == 16 && offsetof(TJDirectField, tag) == 24,
                "direct field ABI layout");
+_Static_assert(_Alignof(TJScalarField) <= _Alignof(V *) && sizeof(V) % _Alignof(TJScalarField) == 0,
+               "inline scalar field alignment");
 V *tj_struct_direct(char *t, int n, const TJDirectField *items) {
     if (n <= 0 || n > 256 || !items)
         abort();
@@ -5219,12 +5234,19 @@ V *tj_struct_direct(char *t, int n, const TJDirectField *items) {
             abort();
         total += z;
     }
-    V *v = make(O);
+    int inline_fields = tj_compact_values && tj_gc_precise && !tj_compiler_cache_enabled;
+    V *v = inline_fields ? tj_struct_inline_at(n, total) : make(O);
     Obj *obj = &v->x.o;
-    obj->n = n;
-    obj->vals = tj_heap_calloc((size_t)n, sizeof(V *));
-    tj_gc_track_edges(obj->vals);
-    obj->scalars = tj_heap_atomic(total);
+    if (inline_fields) {
+        /* The precise layout scans only the reference slots, not the scalar tail. */
+        memset(obj->vals, 0, (size_t)n * sizeof(V *));
+        obj->scalars = (TJScalarField *)(obj->vals + n);
+    } else {
+        obj->n = n;
+        obj->vals = tj_heap_calloc((size_t)n, sizeof(V *));
+        tj_gc_track_edges(obj->vals);
+        obj->scalars = tj_heap_atomic(total);
+    }
     if (!obj->vals || !obj->scalars)
         abort();
     obj->names = (char **)(obj->scalars + n);
@@ -5526,16 +5548,21 @@ V *tj_input(V *prompt) {
     tj_libc_free(j.line);
     return result;
 }
-V *tj_len(V *v) {
+/* Read the length without allocating. Callers provide the existing object
+ * guard for mutable containers; the result is a scalar snapshot. */
+static long long tj_len_count(V *v) {
     if (v->tag == Y || v->tag == Z)
-        return tj_int(v->x.bytes.n);
+        return (long long)v->x.bytes.n;
     if (v->tag == S)
-        return tj_int(tj_text_count(v));
+        return (long long)tj_text_count(v);
     if (v->tag == A)
-        return tj_int(v->x.a.n);
+        return v->x.a.n;
     if (v->tag == M)
-        return tj_int(v->x.m.n);
-    return tj_int(0);
+        return v->x.m.n;
+    return 0;
+}
+V *tj_len(V *v) {
+    return tj_int(tj_len_count(v));
 }
 V *tj_str_upper(V *v);
 V *tj_upper(V *v) {
@@ -12725,8 +12752,10 @@ static V *tj_array_push_raw(V *a, V *scalar) {
     if (tj_parallel_mode)
         tj_object_enter(a);
     V *result;
-    if (a->x.a.kind == scalar->tag) {
-        /* Matching scalar storage cannot retain the unmanaged argument. */
+    if (a->x.a.kind == scalar->tag ||
+        (tj_unboxed_arrays && !a->x.a.n && !a->x.a.cap && !a->x.a.kind)) {
+        /* Matching scalar storage, or the empty-vector transition in
+         * tj_push, cannot retain the unmanaged argument. */
         result = tj_push(a, scalar);
     } else {
         V *box = scalar->tag == I   ? tj_int(scalar->x.i)
@@ -12759,14 +12788,19 @@ V *tj_parallel_setfield(V *a, char *b, V *c) {
     tj_object_leave(a);
     return value;
 }
-V *tj_parallel_len(V *a) {
-    if (!tj_parallel_mode || tj_immutable_value(a) ||
+/* Only mutable containers have a length that can change. Keep their read
+ * guard, but do not hold it across boxing or allocator publication. */
+TJ_LTO_INLINE long long tj_len_raw(V *a) {
+    if (!tj_parallel_mode || (a->tag != A && a->tag != M && a->tag != Z) || tj_immutable_value(a) ||
         (tj_compiler_r5_fast && !tj_parallel_trace_enabled && tj_object_private(a)))
-        return tj_len(a);
+        return tj_len_count(a);
     tj_object_read_enter(a);
-    V *value = tj_len(a);
+    long long count = tj_len_count(a);
     tj_object_read_leave(a);
-    return value;
+    return count;
+}
+V *tj_parallel_len(V *a) {
+    return tj_int(tj_len_raw(a));
 }
 
 /* Text values are immutable and their cached length excludes the terminating
@@ -15521,10 +15555,20 @@ V *tj_iteration_sequence(V *v) {
         return v;
     return tj_throw(tj_string("iteration requires a map or sequence"));
 }
+static int tj_is_sequence(V *v) {
+    return v && (v->tag == A || v->tag == S || v->tag == Y || v->tag == Z);
+}
 V *tj_sequence_len(V *v) {
-    if (!v || (v->tag != A && v->tag != S && v->tag != Y && v->tag != Z))
+    if (!tj_is_sequence(v))
         return tj_throw(tj_string("sequence required"));
     return tj_parallel_len(v);
+}
+long long tj_sequence_len_raw(V *v) {
+    if (!tj_is_sequence(v)) {
+        tj_throw(tj_string("sequence required"));
+        return 0;
+    }
+    return tj_len_raw(v);
 }
 V *tj_as_bytes(V *x) {
     if (!x || x->tag != Y)
@@ -17074,12 +17118,9 @@ V *tj_parallel_buffer_freeze(V *a) {
     return value;
 }
 V *tj_parallel_buffer_length(V *a) {
-    if (!tj_parallel_mode || tj_immutable_value(a))
-        return tj_buffer_length(a);
-    tj_object_read_enter(a);
-    V *value = tj_buffer_length(a);
-    tj_object_read_leave(a);
-    return value;
+    if (!a || a->tag != Z)
+        return tj_buffer_error();
+    return tj_int(tj_len_raw(a));
 }
 V *tj_parallel_buffer_reserve_op(V *a, V *b) {
     if (!tj_parallel_mode)
@@ -17100,6 +17141,14 @@ V *tj_parallel_buffer_append(V *a, V *b) {
 V *tj_parallel_buffer_extend(V *a, V *b) {
     if (!tj_parallel_mode)
         return tj_buffer_extend(a, b);
+    /* Immutable bytes cannot be mutated by another task. Only the
+     * destination needs protection; private destinations take no lock. */
+    if (b && b->tag == Y) {
+        tj_object_enter(a);
+        V *value = tj_buffer_extend(a, b);
+        tj_object_leave(a);
+        return value;
+    }
     tj_object_pair_enter(a, b);
     V *value = tj_buffer_extend(a, b);
     tj_object_pair_leave(a, b);
@@ -17108,6 +17157,12 @@ V *tj_parallel_buffer_extend(V *a, V *b) {
 V *tj_parallel_buffer_writeAt(V *a, V *b, V *c) {
     if (!tj_parallel_mode)
         return tj_buffer_writeAt(a, b, c);
+    if (c && c->tag == Y) {
+        tj_object_enter(a);
+        V *value = tj_buffer_writeAt(a, b, c);
+        tj_object_leave(a);
+        return value;
+    }
     tj_object_pair_enter(a, c);
     V *value = tj_buffer_writeAt(a, b, c);
     tj_object_pair_leave(a, c);
@@ -17136,6 +17191,35 @@ V *tj_parallel_buffer_clear(V *a) {
     V *value = tj_buffer_clear(a);
     tj_object_leave(a);
     return value;
+}
+/* The boxed API remains the dynamic boundary. These scalar operands are
+ * borrowed by the validated buffer helpers and are never retained or rooted. */
+long long tj_buffer_length_raw(V *a) {
+    if (!a || a->tag != Z) {
+        tj_buffer_error();
+        return 0;
+    }
+    return tj_len_raw(a);
+}
+V *tj_buffer_reserve_raw(V *a, long long n) {
+    V v = {.tag = I, .x.i = n};
+    return tj_parallel_buffer_reserve_op(a, &v);
+}
+V *tj_buffer_append_raw(V *a, long long n) {
+    V v = {.tag = I, .x.i = n};
+    return tj_parallel_buffer_append(a, &v);
+}
+V *tj_buffer_consume_raw(V *a, long long n) {
+    V v = {.tag = I, .x.i = n};
+    return tj_parallel_buffer_consume(a, &v);
+}
+V *tj_buffer_read_at_raw(V *a, long long off, long long n) {
+    V o = {.tag = I, .x.i = off}, v = {.tag = I, .x.i = n};
+    return tj_parallel_buffer_readAt(a, &o, &v);
+}
+V *tj_buffer_write_at_raw(V *a, long long off, V *value) {
+    V o = {.tag = I, .x.i = off};
+    return tj_parallel_buffer_writeAt(a, &o, value);
 }
 V *tj_parallel_bytes_hex(V *a) {
     if (!tj_parallel_mode || tj_immutable_value(a))
@@ -26606,6 +26690,9 @@ V *tj_parse_int_checked(V *x) {
                           : tj_builtin_error("InvalidInteger", "invalid decimal integer");
     return tj_int(n);
 }
+V *tj_to_int(V *x) {
+    return tj_parse_int_checked(x);
+}
 /* Missing and malformed map values are distinct from a valid zero. Check
  * under the map's read guard, then release it before allocating an error. */
 long long tj_map_int_i64(V *map, V *key) {
@@ -29014,6 +29101,11 @@ V *tj_args(void) {
         tj_push(a, tj_string(tj_argv[i]));
     return a;
 }
+V *tj_arg(V *index) {
+    if (!index || index->tag != I || index->x.i < 0 || index->x.i >= (long long)tj_argc - 1)
+        return tj_string("");
+    return tj_string(tj_argv[index->x.i + 1]);
+}
 _Bool tj_has_error(void);
 void tj_report_error(void);
 V *tj_exit(V *status) {
@@ -29191,21 +29283,15 @@ V *tj_run_process_env(V *program, V *arguments, V *env) {
    calls until the nearest generated try/catch checks tj_has_error(). */
 static _Thread_local V *tj_pending_error = NULL;
 V *tj_throw(V *value) {
-    if (!value)
-        value = tj_string("unknown error");
-    if (value->tag == S)
-        value = tj_error_value(tj_string("RuntimeError"), value);
-    tj_pending_error = value;
-    tj_gc_error_root = value;
+    tj_pending_error = value ? value : tj_string("unknown error");
+    tj_gc_error_root = tj_pending_error;
     return tj_null();
 }
 _Bool tj_has_error(void) {
     return tj_pending_error != NULL;
 }
 V *tj_take_error(void) {
-    V *value = tj_pending_error;
-    if (!value)
-        value = tj_error_value(tj_string("RuntimeError"), tj_string("unknown error"));
+    V *value = tj_pending_error ? tj_pending_error : tj_string("unknown error");
     tj_pending_error = NULL;
     tj_gc_error_root = NULL;
     return value;

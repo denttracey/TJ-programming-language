@@ -54,13 +54,12 @@ fn socket(stream: tcp::Stream, reader: http::Reader, request: http::Request):
             Invalid(code,message):
                 ws::sendClose(stream,code,tcp::deadline(5000))
 fn main():
-    let argv = args()
-    let port = parseInt(argv[0])
+    let port = parseInt(arg(0))
     var count = 0
-    if len(argv)>1:
-        count=parseInt(argv[1])
+    if len(args())>1:
+        count=parseInt(arg(1))
     if count<0 || count>1000000:
-        throw Error("Failure", "request count out of range")
+        throw "request count out of range"
     let router = web::router()
     web::add(router,"GET","/",fnref[http::Request,http::Response](hello))
     web::add(router,"GET","/health",fnref[http::Request,http::Response](health))
@@ -73,24 +72,28 @@ fn main():
     web::addStream(router,"/socket",fnref[tcp::Stream,http::Reader,http::Request,void](socket))
     web::useFilter(router,fnref[http::Request,http::Response,http::Response](webfeatures::securityHeaders))
     let listener = tcp::listenLocal(port)
-    with tcp::closeListener(listener):
+    try:
         println("Listening on 127.0.0.1:",listener.port)
         var maxRequests = 100
         if count>0:
             maxRequests=1
-        if len(argv)>2:
-            maxRequests=parseInt(argv[2])
+        if len(args())>2:
+            maxRequests=parseInt(arg(2))
         var concurrency = 16
         var timeoutMs = 5000
-        if len(argv)>3:
-            concurrency=parseInt(argv[3])
-        if len(argv)>4:
-            timeoutMs=parseInt(argv[4])
-        if len(argv)==8:
-            let context = tls::serverContext(argv[5],argv[6],argv[7])
-            with tls::closeContext(context):
+        if len(args())>3:
+            concurrency=parseInt(arg(3))
+        if len(args())>4:
+            timeoutMs=parseInt(arg(4))
+        if len(args())==8:
+            let context = tls::serverContext(arg(5),arg(6),arg(7))
+            try:
                 web::serveTLSContext(listener,router,count,concurrency,timeoutMs,maxRequests,context)
-        elif len(argv)==7:
-            web::serveTLS(listener,router,count,concurrency,timeoutMs,maxRequests,argv[5],argv[6])
+            finally:
+                tls::closeContext(context)
+        elif len(args())==7:
+            web::serveTLS(listener,router,count,concurrency,timeoutMs,maxRequests,arg(5),arg(6))
         else:
             web::serve(listener,router,count,concurrency,timeoutMs,maxRequests)
+    finally:
+        tcp::closeListener(listener)

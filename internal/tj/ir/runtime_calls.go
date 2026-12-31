@@ -181,8 +181,55 @@ func (f *Function) ExtendedGraph() bool {
 	return false
 }
 
+// RawMapCall selects a non-retaining scalar lookup for statically typed maps.
+func RawMapCall(name string, t Type) string {
+	if name == "mapHas" && MapKey(t) == Int {
+		return "mapHasInt"
+	}
+	if name == "mapGet" && MapElem(t) == Int {
+		if MapKey(t) == Int {
+			return "mapGetInt"
+		}
+		if MapKey(t) == String {
+			return "mapGetStringInt"
+		}
+	}
+	return ""
+}
+func RawScalarCall(name string) bool {
+	switch name {
+	case "bytearray.length", "bytearray.reserve", "bytearray.append", "bytearray.consume", "bytearray.readAt", "bytearray.writeAt", "mapInt":
+		return true
+	}
+	return false
+}
 func RawPackedSpec(name string) (string, Type) {
 	switch name {
+	case "bytearray.length":
+		return "tj_buffer_length_raw", Int
+	case "bytearray.reserve":
+		return "tj_buffer_reserve_raw", BoxType(Bool)
+	case "bytearray.append":
+		return "tj_buffer_append_raw", BoxType(Bool)
+	case "bytearray.consume":
+		return "tj_buffer_consume_raw", BoxType(Bool)
+	case "bytearray.readAt":
+		return "tj_buffer_read_at_raw", Bytes
+	case "bytearray.writeAt":
+		return "tj_buffer_write_at_raw", BoxType(Bool)
+	case "mapInt":
+		return "tj_map_int_i64", Int
+	case "mapHasInt":
+		return "tj_map_has_int_raw", BoxType(Bool)
+	case "mapGetInt":
+		return "tj_map_get_int_raw", Int
+	case "mapGetStringInt":
+		return "tj_map_get_string_int_raw", Int
+
+	case "len":
+		return "tj_len_raw", Int
+	case "sequenceLen":
+		return "tj_sequence_len_raw", Int
 	case "arrayPushRaw_int":
 		return "tj_array_push_int_raw", Unit
 	case "arrayPushRaw_float":
@@ -239,10 +286,30 @@ func VerifyRawPacked(name string, result Type, args []Type) bool {
 	if name == "monotonicMillis" {
 		return result == Int && len(args) == 0
 	}
+	if len(args) > 0 {
+		switch name {
+		case "mapHasInt":
+			return result == BoxType(Bool) && len(args) == 2 && MapKey(args[0]) == Int && MapElem(args[0]) != "" && args[1] == Int
+		case "mapGetInt":
+			return result == Int && len(args) == 3 && MapKey(args[0]) == Int && MapElem(args[0]) == Int && args[1] == Int && args[2] == Int
+		case "mapGetStringInt":
+			return result == Int && len(args) == 3 && MapKey(args[0]) == String && MapElem(args[0]) == Int && args[1] == String && args[2] == Int
+		}
+	}
 	target, typ := RawPackedSpec(name)
 	sig, ok := RuntimeSpec(name)
 	if target == "" || !ok || result != typ || len(args) != len(sig.Params) || len(args) == 0 || !ManagedType(args[0]) {
 		return false
+	}
+	if RawScalarCall(name) {
+		storage := make([]Type, len(args))
+		for i, t := range args {
+			if RuntimeType(sig.Params[i]) == Int && t != Int {
+				return false
+			}
+			storage[i] = StorageType(t)
+		}
+		return VerifyRuntimeCall(name, StorageType(RuntimeType(sig.Result)), storage)
 	}
 	if name == "compilerFormatSpan" || name == "compilerIRFormat" {
 		return ArrayElem(args[0]) == String && args[1] == Int && args[2] == Int && args[3] == String && args[4] == String

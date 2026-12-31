@@ -134,33 +134,33 @@ fn worker(n: int) -> int:
         if callForward(i % 8):
             sum += 1
         if !callFloat(2.5) || !callBool(true):
-            throw Error("Failure", "scalar box result changed")
+            throw "scalar box result changed"
         if i % 8 == 0:
             taskYield()
         i += 1
     return sum
 fn main():
     if !callRecursive(7) || callRecursive(8) || callUnsafeRecursive(7) != 7 || callAliasRetain(7) != 7:
-        throw Error("Failure", "recursive escape changed result")
+        throw "recursive escape changed result"
     if !callDeep(7) || callDeep(8):
-        throw Error("Failure", "deep forwarding changed result")
+        throw "deep forwarding changed result"
     if !callInt(7) || callInt(0) || !callForward(7) || callForward(8):
-        throw Error("Failure", "integer escape summary changed result")
+        throw "integer escape summary changed result"
     if !callFloat(2.5) || callFloat(3.5) || !callBool(true) || callBool(false):
-        throw Error("Failure", "float or bool escape summary changed result")
+        throw "float or bool escape summary changed result"
     if !callRetain(7) || !callUnknown(7) || !callCycle(0) || !callAlias(7) || callReturned(7) != 7 || !callString():
-        throw Error("Failure", "conservative escape fallback changed result")
+        throw "conservative escape fallback changed result"
     let key1: any = 7
     let key2: any = 8
     let values: map[any]int = {key1: 31, key2: 41}
     let aliasValues: map[any]any = {key1: key1, key2: key2}
     let pair = callMixed(17, 7)
     if pair[0] != 17 || callMixed(17, 8)[0] != 0 || callFresh(7) != true || callFresh(0) != false:
-        throw Error("Failure", "per-parameter summary or fresh result changed")
+        throw "per-parameter summary or fresh result changed"
     if callLookup(values, 7) != 31 || callLookup(values, 8) != 41 || callLookupAlias(aliasValues, 7) != 7 || callPublish(7) != 7:
-        throw Error("Failure", "map lookup or task publication changed")
+        throw "map lookup or task publication changed"
     let a = spawn(worker, 32)
     let b = spawn(worker, 40)
     if join(a) != 4 || join(b) != 5:
-        throw Error("Failure", "concurrent escape summary changed result")
+        throw "concurrent escape summary changed result"
     println("Interprocedural scalar escape: PASS")

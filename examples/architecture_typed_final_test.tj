@@ -28,13 +28,13 @@ fn managedWorker(values:[]int)->int:
     return len(values)
 
 fn fail()->string:
-    throw Error("Failure", "managed throw")
+    throw "managed throw"
 
 fn caught()->string:
     try:
         return fail()
-    catch err: Error:
-        return errorMessage(err)
+    catch err:string:
+        return err
 
 fn identity(a:any,b:any)->bool:
     return a==b

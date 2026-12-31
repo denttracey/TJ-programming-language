@@ -2283,6 +2283,9 @@ func LLVMIRWithConfig(p *Program, cfg CompilerConfig) (string, error) {
 							sf = sf.ReplacePrivateObjects(privateAccessors).PromotePrivateFields().PromoteCFGArrays()
 						}
 					}
+					if extended && cfg.ScalarReplace && cfg.PrivateObjects && sf.HasManagedRoots() {
+						sf = sf.PromoteTracedArrays()
+					}
 					// The bounded virtual interpreter explicitly supports selected runtime
 					// operations on real rooted references. Keep other extended-graph
 					// optimizations disabled; an unsupported operation retains the old graph.
@@ -2637,7 +2640,7 @@ func parallelRuntimeSymbol(name string) bool {
 		return false
 	}
 	switch name {
-	case "tj_struct_direct", "tj_field_set_int_raw", "tj_field_set_float_raw", "tj_field_set_bool_raw", "tj_array_int_fixed", "tj_array_float_fixed", "tj_array_bool_fixed", "tj_array_index_ref_raw", "tj_array_set_ref_raw", "tj_array_index_int_raw", "tj_array_index_float_raw", "tj_array_index_bool_raw", "tj_array_set_int_raw", "tj_array_set_float_raw", "tj_array_set_bool_raw", "tj_array_push_int_raw", "tj_array_push_float_raw", "tj_array_push_bool_raw", "tj_check_array_bounds", "tj_map_get", "tj_map_has", "tj_map_keys", "tj_iteration_sequence", "tj_sequence_len", "tj_map_int", "tj_map_int_i64", "tj_compiler_epoch", "tj_compiler_start_workers", "tj_sync_atomic_create", "tj_sync_atomic_load", "tj_sync_atomic_add", "tj_sync_atomic_store", "tj_sync_atomic_destroy", "tj_set_args", "tj_int", "tj_float", "tj_bool", "tj_null", "tj_string", "tj_array_fixed", "tj_struct_fixed", "tj_unbox_int", "tj_unbox_float", "tj_has_error", "tj_drop", "tj_map_fixed", "tj_map_fixed_fresh", "tj_object_is", "tj_int_string", "tj_monotonic_millis", "tj_monotonic_millis_raw", "tj_unix_seconds", "tj_parse_int_checked", "tj_throw", "tj_take_error", "tj_substr", "tj_ord", "tj_is_digit", "tj_is_letter", "tj_is_space", "tj_bytes_fromhex", "tj_bytes_encode", "tj_bytes_decode", "tj_bytes_slice", "tj_bytes_concat", "tj_bytes_find", "tj_bytes_startswith", "tj_bytes_endswith", "tj_bytes_count", "tj_hex_to_text", "tj_sha1_hex":
+	case "tj_len_raw", "tj_sequence_len_raw", "tj_buffer_length_raw", "tj_buffer_reserve_raw", "tj_buffer_append_raw", "tj_buffer_consume_raw", "tj_buffer_read_at_raw", "tj_buffer_write_at_raw", "tj_map_has_int_raw", "tj_map_get_int_raw", "tj_map_get_string_int_raw", "tj_struct_direct", "tj_field_set_int_raw", "tj_field_set_float_raw", "tj_field_set_bool_raw", "tj_array_int_fixed", "tj_array_float_fixed", "tj_array_bool_fixed", "tj_array_index_ref_raw", "tj_array_set_ref_raw", "tj_array_index_int_raw", "tj_array_index_float_raw", "tj_array_index_bool_raw", "tj_array_set_int_raw", "tj_array_set_float_raw", "tj_array_set_bool_raw", "tj_array_push_int_raw", "tj_array_push_float_raw", "tj_array_push_bool_raw", "tj_check_array_bounds", "tj_map_get", "tj_map_has", "tj_map_keys", "tj_iteration_sequence", "tj_sequence_len", "tj_map_int", "tj_map_int_i64", "tj_compiler_epoch", "tj_compiler_start_workers", "tj_sync_atomic_create", "tj_sync_atomic_load", "tj_sync_atomic_add", "tj_sync_atomic_store", "tj_sync_atomic_destroy", "tj_set_args", "tj_int", "tj_float", "tj_bool", "tj_null", "tj_string", "tj_array_fixed", "tj_struct_fixed", "tj_unbox_int", "tj_unbox_float", "tj_has_error", "tj_drop", "tj_map_fixed", "tj_map_fixed_fresh", "tj_object_is", "tj_int_string", "tj_monotonic_millis", "tj_monotonic_millis_raw", "tj_unix_seconds", "tj_to_int", "tj_parse_int_checked", "tj_throw", "tj_take_error", "tj_substr", "tj_ord", "tj_is_digit", "tj_is_letter", "tj_is_space", "tj_bytes_fromhex", "tj_bytes_encode", "tj_bytes_decode", "tj_bytes_slice", "tj_bytes_concat", "tj_bytes_find", "tj_bytes_startswith", "tj_bytes_endswith", "tj_bytes_count", "tj_hex_to_text", "tj_sha1_hex":
 		return false
 	}
 	return true

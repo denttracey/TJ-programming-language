@@ -36,13 +36,13 @@ fn unwrap[T](value: T?) -> T:
         Some(x):
             return x
         None:
-            throw Error("Failure", "missing")
+            throw "missing"
 fn unwrapOther[T](value: Option[T]) -> T:
     match value:
         Some(x):
             return x
         None:
-            throw Error("Failure", "missing")
+            throw "missing"
 
 fn main():
     let record = makeRecord[string]("x")
@@ -50,11 +50,11 @@ fn main():
     let box = Box[string]("initial")
     let numbers = Box[int](7)
     if record.T != 42 || record.other != "kept" || identity(m["answer"][0]) != 42 || select(m,"answer") != 42:
-        throw Error("Failure", "generic reference or nested inference")
+        throw "generic reference or nested inference"
     if box.get("ok") != "ok" || numbers.get(9) != 9 || left[string]("recursive",7)!="recursive":
-        throw Error("Failure", "method scope or recursion")
+        throw "method scope or recursion"
     let a: Option[int] = Option[int].Some(42)
     let b: string? = Option[string].Some("ok")
     if unwrap(a)!=42 || unwrapOther(b)!="ok":
-        throw Error("Failure", "nullable inference")
+        throw "nullable inference"
     println("Architecture II generic scopes: PASS")

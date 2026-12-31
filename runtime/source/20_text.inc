@@ -383,8 +383,10 @@ static V *tj_array_push_raw(V *a, V *scalar) {
     if (tj_parallel_mode)
         tj_object_enter(a);
     V *result;
-    if (a->x.a.kind == scalar->tag) {
-        /* Matching scalar storage cannot retain the unmanaged argument. */
+    if (a->x.a.kind == scalar->tag ||
+        (tj_unboxed_arrays && !a->x.a.n && !a->x.a.cap && !a->x.a.kind)) {
+        /* Matching scalar storage, or the empty-vector transition in
+         * tj_push, cannot retain the unmanaged argument. */
         result = tj_push(a, scalar);
     } else {
         V *box = scalar->tag == I   ? tj_int(scalar->x.i)
@@ -417,14 +419,19 @@ V *tj_parallel_setfield(V *a, char *b, V *c) {
     tj_object_leave(a);
     return value;
 }
-V *tj_parallel_len(V *a) {
-    if (!tj_parallel_mode || tj_immutable_value(a) ||
+/* Only mutable containers have a length that can change. Keep their read
+ * guard, but do not hold it across boxing or allocator publication. */
+TJ_LTO_INLINE long long tj_len_raw(V *a) {
+    if (!tj_parallel_mode || (a->tag != A && a->tag != M && a->tag != Z) || tj_immutable_value(a) ||
         (tj_compiler_r5_fast && !tj_parallel_trace_enabled && tj_object_private(a)))
-        return tj_len(a);
+        return tj_len_count(a);
     tj_object_read_enter(a);
-    V *value = tj_len(a);
+    long long count = tj_len_count(a);
     tj_object_read_leave(a);
-    return value;
+    return count;
+}
+V *tj_parallel_len(V *a) {
+    return tj_int(tj_len_raw(a));
 }
 
 /* Text values are immutable and their cached length excludes the terminating

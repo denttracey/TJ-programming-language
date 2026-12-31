@@ -1108,19 +1108,18 @@ static int eq(V *a, V *b) {
         return a == b;
     }
 }
-V *tj_error_value(V *code, V *message) {
+V *tj_raise_library_error(V *code, V *message) {
     if (!code || code->tag != S || !message || message->tag != S)
-        return tj_throw(tj_string("Error expects a code and message"));
+        return tj_throw(tj_string("raiseError expects a code and message"));
     V *error = make(TJ_ERROR_VALUE);
     error->x.error.code = code;
     error->x.error.message = message;
-    return error;
+    return tj_throw(error);
 }
 
 static V *tj_builtin_error(const char *code, const char *message) {
-    V *value = tj_error_value(tj_string_copy(code, strlen(code)),
-                              tj_string_copy(message, strlen(message)));
-    return tj_throw(value);
+    return tj_raise_library_error(tj_string_copy(code, strlen(code)),
+                                  tj_string_copy(message, strlen(message)));
 }
 
 V *tj_error_code(V *error) {
@@ -1462,6 +1461,19 @@ V *tj_map_has(V *map, V *key) {
         tj_object_read_leave(map);
     return tj_bool(found);
 }
+/* Lookup only: stack keys/fallbacks must never enter a retaining operation. */
+V *tj_map_has_int_raw(V *map, long long key) {
+    V k = {.tag = I, .x.i = key};
+    return tj_map_has(map, &k);
+}
+long long tj_map_get_string_int_raw(V *map, V *key, long long fallback) {
+    V f = {.tag = I, .x.i = fallback};
+    return tj_unbox_int(tj_map_get(map, key, &f));
+}
+long long tj_map_get_int_raw(V *map, long long key, long long fallback) {
+    V k = {.tag = I, .x.i = key};
+    return tj_map_get_string_int_raw(map, &k, fallback);
+}
 static inline int map_put_mode(Map *m, V *k, V *x, int fresh) {
     int i = map_lookup(m, k);
     if (i >= 0) {
@@ -1513,7 +1525,8 @@ static V *tj_array_new_storage(int n, int kind) {
     size_t stride = tj_array_stride(kind);
     if (n < 0 || (size_t)n > SIZE_MAX / stride)
         abort();
-    if (tj_compiler_r6_vectors && tj_compact_values && n > 0 && n <= 32) {
+    if ((tj_compiler_r6_vectors || (!tj_compiler_process && kind == N)) && tj_compact_values &&
+        n > 0 && n <= 32) {
         V *v = tj_vector_inline(A, (size_t)n * stride);
         v->x.a.n = v->x.a.cap = n;
         v->x.a.kind = kind;
@@ -1795,8 +1808,8 @@ V *tj_struct_fixed(char *t, int n, V **items) {
 }
 /* A compiler-proven raw field uses a native operand rather than a heap V.
  * The 64-bit native ABI pack is caller-owned scratch, never retained. The
- * immutable name table and mutable atomic scalar payload share one allocation;
- * references live exclusively in the separately traced pointer array. */
+ * compact precise-GC layout coallocates the reference slots, scalar payload
+ * and immutable names. The conservative fallback keeps scalars atomic. */
 typedef struct {
     const char *name;
     V *reference;
@@ -1811,6 +1824,8 @@ _Static_assert(sizeof(TJDirectField) == 4 * sizeof(void *) && sizeof(void *) == 
                "direct field ABI requires 64-bit slots");
 _Static_assert(offsetof(TJDirectField, scalar) == 16 && offsetof(TJDirectField, tag) == 24,
                "direct field ABI layout");
+_Static_assert(_Alignof(TJScalarField) <= _Alignof(V *) && sizeof(V) % _Alignof(TJScalarField) == 0,
+               "inline scalar field alignment");
 V *tj_struct_direct(char *t, int n, const TJDirectField *items) {
     if (n <= 0 || n > 256 || !items)
         abort();
@@ -1825,12 +1840,19 @@ V *tj_struct_direct(char *t, int n, const TJDirectField *items) {
             abort();
         total += z;
     }
-    V *v = make(O);
+    int inline_fields = tj_compact_values && tj_gc_precise && !tj_compiler_cache_enabled;
+    V *v = inline_fields ? tj_struct_inline_at(n, total) : make(O);
     Obj *obj = &v->x.o;
-    obj->n = n;
-    obj->vals = tj_heap_calloc((size_t)n, sizeof(V *));
-    tj_gc_track_edges(obj->vals);
-    obj->scalars = tj_heap_atomic(total);
+    if (inline_fields) {
+        /* The precise layout scans only the reference slots, not the scalar tail. */
+        memset(obj->vals, 0, (size_t)n * sizeof(V *));
+        obj->scalars = (TJScalarField *)(obj->vals + n);
+    } else {
+        obj->n = n;
+        obj->vals = tj_heap_calloc((size_t)n, sizeof(V *));
+        tj_gc_track_edges(obj->vals);
+        obj->scalars = tj_heap_atomic(total);
+    }
     if (!obj->vals || !obj->scalars)
         abort();
     obj->names = (char **)(obj->scalars + n);
@@ -2132,16 +2154,21 @@ V *tj_input(V *prompt) {
     tj_libc_free(j.line);
     return result;
 }
-V *tj_len(V *v) {
+/* Read the length without allocating. Callers provide the existing object
+ * guard for mutable containers; the result is a scalar snapshot. */
+static long long tj_len_count(V *v) {
     if (v->tag == Y || v->tag == Z)
-        return tj_int(v->x.bytes.n);
+        return (long long)v->x.bytes.n;
     if (v->tag == S)
-        return tj_int(tj_text_count(v));
+        return (long long)tj_text_count(v);
     if (v->tag == A)
-        return tj_int(v->x.a.n);
+        return v->x.a.n;
     if (v->tag == M)
-        return tj_int(v->x.m.n);
-    return tj_int(0);
+        return v->x.m.n;
+    return 0;
+}
+V *tj_len(V *v) {
+    return tj_int(tj_len_count(v));
 }
 V *tj_str_upper(V *v);
 V *tj_upper(V *v) {

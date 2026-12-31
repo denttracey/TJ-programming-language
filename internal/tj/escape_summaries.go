@@ -107,7 +107,7 @@ func escapeRuntimeArg(c escapeSignature, i int) bool {
 		return c.result == "double" && len(c.args) == 1 && i == 0
 	case "tj_unbox_bool", "tj_truth":
 		return c.result == "i1" && len(c.args) == 1 && i == 0
-	case "tj_parse_int_checked", "tj_len":
+	case "tj_to_int", "tj_parse_int_checked", "tj_len":
 		return c.result == "ptr" && len(c.args) == 1 && i == 0
 	case "tj_binary", "tj_binary_opcode":
 		return c.result == "ptr" && len(c.args) == 3 && (i == 1 || i == 2)

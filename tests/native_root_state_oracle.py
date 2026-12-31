@@ -26,13 +26,13 @@ fn main():
         if line=="":
             continue
         let parts=split(line,";")
-        let n=parseInt(parts[0])
-        let width=parseInt(parts[1])
+        let n=toInt(parts[0])
+        let width=toInt(parts[1])
         let expected=parts[2]=="1"
         let slots=[]int{}
         let params=[]string{}
         for item in split(parts[3],","):
-            push(slots,parseInt(item))
+            push(slots,toInt(item))
             push(params,"string")
         let f=sirNew("oracle",params,"i64",sirEmptyRegistry())
         var b=1
@@ -45,17 +45,17 @@ fn main():
             let block=split(parts[4+b],":")
             for item in split(block[0],","):
                 if item!="":
-                    sirEmitCode(f,b,"void",sirOpRootClear(),"",[parseInt(item)])
+                    sirEmitCode(f,b,"void",sirOpRootClear(),"",[toInt(item)])
             let targets=[]int{}
             for item in split(block[1],","):
-                push(targets,parseInt(item))
+                push(targets,toInt(item))
             var kind="br"
             if len(targets)==2:
                 kind="cond"
             f.blocks[b].end=SIRTerminator{kind:kind,value:-1,targets:targets}
             b+=1
         if sirVerifyPhysicalRootLayout(f,SIRRootLayout{slots:slots,count:width})!=expected:
-            throw Error("Failure", "independent root oracle case "+intToString(count))
+            throw "independent root oracle case "+intToString(count)
         count+=1
     println("Root-state oracle: "+intToString(count)+" PASS")
 '''

@@ -2,6 +2,11 @@
 #include "../runtime/tj_runtime.c"
 static void require(int ok,const char *message){if(!ok){fprintf(stderr,"generational GC: %s\n",message);exit(1);}}
 static TJHeap *header(void *p){return (TJHeap*)p-1;}
+/* Inline slots are an interior pointer, never an independently allocated
+ * heap block. The remembered owner is the array header in compact mode. */
+static TJHeap *array_storage_header(V *a){
+ return header(tj_vector_is_inline(a,a->x.a.data)?(void*)a:a->x.a.data);
+}
 static void verify_generations(void){
  size_t bytes=0,young=0,remembered=0,expected=0,heap_count=0,expected_young=0,expected_bytes=0;
  for(unsigned shard=0;shard<TJ_HEAP_SHARDS;shard++){
@@ -38,8 +43,8 @@ int main(int argc,char **argv){
  roots[0]=arr;roots[1]=map;roots[2]=obj;roots[3]=key;roots[5]=zero;
  void **raw=tj_heap_calloc(1,sizeof(void*));roots[4]=raw;
  for(unsigned i=0;i<tj_gc_promotion_age+2;i++)collect();
- require(tj_gc_old(header(arr))&&tj_gc_old(header(arr->x.a.a)),"promotion did not occur");
- require(!atomic_load(&header(arr->x.a.a)->h.remembered)&&!atomic_load(&header(map->x.m.v)->h.remembered)&&!atomic_load(&header(obj->x.o.vals)->h.remembered),"clean old buffers still dirty");
+ require(tj_gc_old(header(arr))&&tj_gc_old(array_storage_header(arr)),"promotion did not occur");
+ require(!atomic_load(&array_storage_header(arr)->h.remembered)&&!atomic_load(&header(map->x.m.v)->h.remembered)&&!atomic_load(&header(obj->x.o.vals)->h.remembered),"clean old buffers still dirty");
  /* Dead nursery head and old primary successor must unlink separately.
   * Exercise exactly the shape that a nursery-only sweep must preserve. */
  size_t old_count=tj_heap_count;void *dead_head=tj_heap_malloc(37);uintptr_t dead_head_addr=(uintptr_t)dead_head;
@@ -47,7 +52,7 @@ int main(int argc,char **argv){
  V *a=tj_string("array child"),*b=tj_string("map child"),*c=tj_string("object child");
  tj_setindex(arr,zero,a);tj_setindex(map,key,b);tj_setfield(obj,"value",c);
  *raw=tj_string("untracked child");
- require(atomic_load(&header(arr->x.a.a)->h.remembered)&&atomic_load(&header(map->x.m.v)->h.remembered)&&atomic_load(&header(obj->x.o.vals)->h.remembered),"old store not remembered");
+ require(atomic_load(&array_storage_header(arr)->h.remembered)&&atomic_load(&header(map->x.m.v)->h.remembered)&&atomic_load(&header(obj->x.o.vals)->h.remembered),"old store not remembered");
  V *dead=tj_int(989);uintptr_t dead_address=(uintptr_t)dead;
  collect();require(tj_gc_minor,"minor not selected");
  require(!indexed((void*)dead_address),"dead nursery object not reclaimed");

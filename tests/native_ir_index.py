@@ -33,7 +33,7 @@ CODE = '''struct IRGen:\n    out: []string\n    entryIndex: int\n\n''' + extract
      'irScalarRoundTrip', 'irStackBoxConsumer', 'irStackBoxes')) + r'''
 fn expect(counts: map[string]int, name: string, value: int):
     if irUseCount(counts, name) != value:
-        throw Error("Failure", "index mismatch " + name + " got " + intToString(irUseCount(counts, name)))
+        throw "index mismatch " + name + " got " + intToString(irUseCount(counts, name))
 fn check(mode: int):
     let exact: bool = mode != 1
     let prefixes: bool = mode != 2
@@ -80,17 +80,17 @@ fn checkScalar(stack: bool, escape: bool):
     let body: string = joinStrings(g.out, "")
     if escape:
         if body.find("%v1 = call ptr @tj_int(") < 0 || body.find("store ptr %v1, ptr %shared") < 0:
-            throw Error("Failure", "escaping scalar was rewritten")
+            throw "escaping scalar was rewritten"
     else:
         if body.find("%v1 = call ptr @tj_int(") >= 0 || body.find("%v10 = add i64 1, 2") < 0:
-            throw Error("Failure", "unrelated identifier blocked scalar rewrite")
+            throw "unrelated identifier blocked scalar rewrite"
         if stack && body.find("call void @tj_scalar_stack_int(ptr %v1, i64 7)") < 0:
-            throw Error("Failure", "expected stack promotion")
+            throw "expected stack promotion"
         if !stack && body.find("%v2 = select i1 true, i64 7, i64 7") < 0:
-            throw Error("Failure", "expected scalar roundtrip elimination")
+            throw "expected scalar roundtrip elimination"
     let polls: []string = split(body, "call void @tj_gc_poll()")
     if len(polls) != 3:
-        throw Error("Failure", "GC polls changed")
+        throw "GC polls changed"
 fn main():
     checkScalar(false, false)
     checkScalar(false, true)

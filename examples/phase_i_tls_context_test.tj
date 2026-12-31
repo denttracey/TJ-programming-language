@@ -1,15 +1,18 @@
 import "lib/tcp"
 import "lib/tls"
 fn main():
-    let argv = args()
-    let context = tls::clientContext("localhost",argv[1],argv[2],argv[3])
-    with tls::closeContext(context):
+    let context = tls::clientContext("localhost",arg(1),arg(2),arg(3))
+    try:
         var i = 0
         while i<2:
-            let stream = tls::connectContext(context,"localhost",parseInt(argv[0]),5000)
-            with tcp::close(stream):
+            let stream = tls::connectContext(context,"localhost",parseInt(arg(0)),5000)
+            try:
                 println(tls::resumed(stream))
                 tcp::sendAll(stream,"ping".encode(),tcp::deadline(5000))
                 if tcp::receiveExact(stream,4,tcp::deadline(5000)).decode()!="pong":
-                    throw Error("Failure", "TLS echo mismatch")
+                    throw "TLS echo mismatch"
+            finally:
+                tcp::close(stream)
             i+=1
+    finally:
+        tls::closeContext(context)

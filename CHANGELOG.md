@@ -13,11 +13,21 @@ The promotion gate passed 310/310 strict `-O3` emissions on rebuilt Stage 2. All
 ## API contract preview
 
 - Add scoped `with` cleanup, opaque `Task` handles, and a typed bounded mailbox for native workers.
-- Use checked exceptions for binary and archive writes and give integer failures typed error codes. Use `parseInt` as the checked decimal parser.
+- Use checked exceptions for binary and archive writes and give integer failures typed error codes. Deprecate `toInt` in favor of `parseInt`.
 - Document `args()` and migrate the Archive and Torrent examples to preserve empty arguments. Add Unicode-scalar `string.slice(start, count)`.
 
-- Migrate libraries, examples, compiler sources and test fixtures to `args()`, `string.slice`, `parseInt` and typed exceptions. Remove the duplicate legacy builtins and the duplicate Result-returning HTTP and BitTorrent operations.
-- Use scoped `with` for single-call cleanup throughout the source tree.
+## Allocation-sources preview
+
+- Return strict native length and sequence-length results directly as i64 in both compilers, eliminating temporary integer boxes while preserving checked sequence errors and shared read guards.
+- Move boxed length allocation outside the object read guard. Avoid a temporary scalar box when an empty boxed array can transition to unboxed storage on its first typed append.
+- Add focused allocation-count, representation, GC and scheduler regressions and a required qualification gate. Keep the collection policy, publication barriers and ordinary integer/byte-cache contract unchanged. See the scoped Linux counter comparison in [benchmarks](docs/BENCHMARKS.md#r561-api-contracts-allocation-sources-preview-linux-observation); this is not isolated release performance evidence.
+
+## Allocation-lifetimes preview
+
+- Strict typed buffer operations use native integer lengths, byte values and offsets; integer-key membership and integer-valued map defaults/results use non-retaining scalar calls. Dynamic and retaining boundaries still use managed values.
+- Default raw reference indices eliminate temporary index boxes; small ordinary reference arrays coallocate their traced slots. Verified bounded private arrays with constant in-range accesses can become independent traced root slots even in extended typed graphs.
+- Fresh loop-local roots can die after the last proven use; other loop-local and cross-block proofs remain separately controlled. Immutable byte sources no longer take copy locks; the mutable destination and both mutable operands retain their existing guards.
+- See [focused verification](docs/TESTING.md#additional-focused-qualification). This is a development preview, not isolated benchmark or release qualification evidence.
 
 # Phase 6 R56 compiler and native aggregate ABI preview
 

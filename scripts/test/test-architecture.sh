@@ -6,6 +6,7 @@ python3 scripts/bootstrap/generate-builtins.py --check
 python3 tests/native_language_semantics.py "$@"
 python3 tests/native_elif_only.py "$@"
 python3 tests/native_language_safety.py "$@"
+python3 tests/native_allocation_sources.py "$@"
 python3 scripts/bootstrap/generate-unicode.py --check
 python3 tests/native_language_core.py "$@"
 python3 tests/native_typed_results.py "$@"

@@ -1,7 +1,6 @@
 import "lib/bittorrent"
 fn main():
-    let argv = args()
-    let result = btHttpTrackerAnnounce("http://127.0.0.1:" + argv[0] + "/announce", "37a6be7cc60aae45e6fc7e669b32663a296e4efd", "2d544a3030312d31323334353637383930313233", 6881, 0, 0, 100)
+    let result = btHttpTrackerAnnounce("http://127.0.0.1:" + arg(0) + "/announce", "37a6be7cc60aae45e6fc7e669b32663a296e4efd", "2d544a3030312d31323334353637383930313233", 6881, 0, 0, 100)
     if result.ok == true:
         exit(1)
     println(result.error)

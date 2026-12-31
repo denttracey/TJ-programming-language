@@ -5,8 +5,8 @@ fn clicked(event: gui::Event):
 
 fn main():
     if !gui::open("TJ event qualification",320,180):
-        throw Error("Failure", "native GUI unavailable")
-    with gui::close():
+        throw "native GUI unavailable"
+    try:
         let layout=gui::column(12,12,280,8)
         let button=gui::button(layout,"Click")
         let callbacks=gui::dispatcher()
@@ -26,7 +26,9 @@ fn main():
                 Closed:
                     running=false
                 Failed:
-                    throw Error("Failure", "native GUI event failure")
+                    throw "native GUI event failure"
         if running || clicks!=2:
-            throw Error("Failure", "GUI event count or close failure")
+            throw "GUI event count or close failure"
         println("Native GUI events: PASS")
+    finally:
+        gui::close()

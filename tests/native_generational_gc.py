@@ -14,10 +14,11 @@ with tempfile.TemporaryDirectory() as work:
         for age in ('1','2','4'):
             for elide in ('0','1'):
                 for tlab in ('0','1'):
-                    env=dict(base,TJ_GC_MODE='generational',TJ_GC_PROMOTION_AGE=age,TJ_GC_BARRIER_ELIDE=elide,TJ_GC_WORKERS='4',TJ_GC_MAJOR_INTERVAL='64',TJ_DISABLE_TLAB=tlab)
-                    r=subprocess.run([unit,mode],env=env,check=True,text=True,capture_output=True,timeout=60)
-                    assert 'Generational graph invariants: PASS' in r.stdout,r.stdout+r.stderr
-    print('Generational graph oracle: PASS (24 configurations)',flush=True)
+                    for compact in ('0','1'):
+                        env=dict(base,TJ_GC_MODE='generational',TJ_GC_PROMOTION_AGE=age,TJ_GC_BARRIER_ELIDE=elide,TJ_GC_WORKERS='4',TJ_GC_MAJOR_INTERVAL='64',TJ_DISABLE_TLAB=tlab,TJ_COMPACT_VALUES=compact)
+                        r=subprocess.run([unit,mode],env=env,text=True,capture_output=True,timeout=60)
+                        assert r.returncode==0 and 'Generational graph invariants: PASS' in r.stdout,(mode,age,elide,tlab,compact,r.stdout,r.stderr)
+    print('Generational graph oracle: PASS (48 configurations)',flush=True)
     runs=0
     for compiler in compilers:
         binary=str(Path(work)/'fixture')

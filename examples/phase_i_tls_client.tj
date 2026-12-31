@@ -1,13 +1,14 @@
 import "lib/tls"
 import "lib/tcp"
 fn main():
-    let argv = args()
     if !tls::available():
-        throw Error("Failure", "OpenSSL 3 unavailable")
-    let stream = tls::connect("127.0.0.1",parseInt(argv[0]),argv[1],argv[2],5000)
-    with tcp::close(stream):
+        throw "OpenSSL 3 unavailable"
+    let stream = tls::connect("127.0.0.1",parseInt(arg(0)),arg(1),arg(2),5000)
+    try:
         let data = bytesFromHex("007f80ff544a")
         tcp::sendAll(stream,data,tcp::deadline(5000))
         if tcp::receiveExact(stream,len(data),tcp::deadline(5000))!=data:
-            throw Error("Failure", "TLS binary roundtrip failed")
+            throw "TLS binary roundtrip failed"
         println("TLS PASS")
+    finally:
+        tcp::close(stream)

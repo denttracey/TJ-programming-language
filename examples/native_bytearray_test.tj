@@ -4,7 +4,6 @@ fn makeSession() -> map[string]any:
     return session
 
 fn main():
-    let argv = args()
     let session = makeSession()
     let rx = asBytearray(session["rx"])
     let payload = asBytes(session["block"])
@@ -13,7 +12,7 @@ fn main():
     rx.append(255)
     let alias = asBytearray(session["rx"])
     if alias.hex() != "00017f80ffff" || alias.length() != 6:
-        throw Error("Failure", "map reference or binary payload lost")
+        throw "map reference or binary payload lost"
     let snapshot = bytes(rx)
     let boxedRx: any = rx
     let boxedPayload: any = payload
@@ -26,30 +25,30 @@ fn main():
         let junk = bytearray(128)
         junk.writeAt(10, payload)
         if junk.readAt(10, 5) != payload:
-            throw Error("Failure", "binary range lost")
+            throw "binary range lost"
         i += 1
     if len(rx) != 1286 || snapshot.hex() != "00017f80ffff" || asBytes(values[1]) != payload:
-        throw Error("Failure", "alias or immutable snapshot corrupted")
+        throw "alias or immutable snapshot corrupted"
     rx.consume(6)
     if rx.readAt(0, 5) != payload || len(rx) != 1280:
-        throw Error("Failure", "consume failed")
+        throw "consume failed"
     rx.clear()
     if rx.length() != 0:
-        throw Error("Failure", "clear failed")
+        throw "clear failed"
     let piece = bytearray(10)
     piece.writeAt(5, payload)
     piece.writeAt(0, payload)
     if sha1Bytes(piece) != sha1Bytes(payload.concat(payload)):
-        throw Error("Failure", "piece hash mismatch")
-    if !writeFileBytesAt(argv[0], 0, piece, 10):
-        throw Error("Failure", "direct binary write failed")
-    if readFileBytesAt(argv[0], 0, 10) != bytes(piece):
-        throw Error("Failure", "direct binary read failed")
+        throw "piece hash mismatch"
+    if !writeFileBytesAt(arg(0), 0, piece, 10):
+        throw "direct binary write failed"
+    if readFileBytesAt(arg(0), 0, 10) != bytes(piece):
+        throw "direct binary read failed"
     let duplicated = bytearray()
     duplicated.extend(payload)
     duplicated.extend(duplicated)
     if duplicated.hex() != "00017f80ff00017f80ff":
-        throw Error("Failure", "duplicated append failed")
+        throw "duplicated append failed"
     var bad: any = "not bytes"
     var caught = false
     try:
@@ -57,12 +56,12 @@ fn main():
     catch err:
         caught = true
     if !caught:
-        throw Error("Failure", "invalid cast accepted")
+        throw "invalid cast accepted"
     caught = false
     try:
         piece.writeAt(8, payload)
     catch err:
         caught = true
     if !caught:
-        throw Error("Failure", "out-of-range write accepted")
+        throw "out-of-range write accepted"
     println("Native bytearray: PASS")

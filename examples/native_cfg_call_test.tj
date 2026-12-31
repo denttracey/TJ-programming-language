@@ -84,12 +84,12 @@ fn main():
         println("FAIL")
         exit(1)
     if deadEffect(6) != 6 || phiKnown(true, 8) != 9 || phiKnown(false, 8) != 9 || preserveDivision(9) != 4 || cloneBudget(10) != 51:
-        throw Error("Failure", "effect, phi, trap or clone budget changed values")
+        throw "effect, phi, trap or clone budget changed values"
     if privateCFGArray(41) != 41:
-        throw Error("Failure", "private array replacement changed output")
+        throw "private array replacement changed output"
     let first = spawn(cfgWorker, 5)
     let second = spawn(cfgWorker, 6)
     if join(first) != 64 || join(second) != 73:
-        throw Error("Failure", "CFG task output changed")
+        throw "CFG task output changed"
     println("CFG call optimization: PASS")
 

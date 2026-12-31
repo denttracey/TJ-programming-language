@@ -8,7 +8,7 @@ fn encodePerson(value: model::Person) -> json::Document:
 
 private fn encodeValue0(value: model::Person, depth: int) -> json::Document:
     if depth>=64:
-        throw Error("Failure", "derived JSON depth limit")
+        throw "derived JSON depth limit"
     let members: []json::Member = []json::Member{}
     push(members,json::Member{key:"name",value:json::fromString(value.name)})
     push(members,json::Member{key:"active",value:json::fromBool(value.active)})
@@ -20,7 +20,7 @@ private fn encodeValue0(value: model::Person, depth: int) -> json::Document:
 
 private fn encodeValue1(value: model::Address, depth: int) -> json::Document:
     if depth>=64:
-        throw Error("Failure", "derived JSON depth limit")
+        throw "derived JSON depth limit"
     let members: []json::Member = []json::Member{}
     push(members,json::Member{key:"city",value:json::fromString(value.city)})
     push(members,json::Member{key:"postal",value:json::fromInt(value.postal)})
@@ -28,9 +28,9 @@ private fn encodeValue1(value: model::Address, depth: int) -> json::Document:
 
 private fn encodeValue2(value: []string, depth: int) -> json::Document:
     if depth>=64:
-        throw Error("Failure", "derived JSON depth limit")
+        throw "derived JSON depth limit"
     if len(value)>4096:
-        throw Error("Failure", "derived JSON array limit")
+        throw "derived JSON array limit"
     let items: []json::Document = []json::Document{}
     for item in value:
         push(items,json::fromString(item))
@@ -38,9 +38,9 @@ private fn encodeValue2(value: []string, depth: int) -> json::Document:
 
 private fn encodeValue3(value: map[string]int, depth: int) -> json::Document:
     if depth>=64:
-        throw Error("Failure", "derived JSON depth limit")
+        throw "derived JSON depth limit"
     if len(value)>4096:
-        throw Error("Failure", "derived JSON map limit")
+        throw "derived JSON map limit"
     let members: []json::Member = []json::Member{}
     for key in value:
         push(members,json::Member{key:key,value:json::fromInt(value[key])})
@@ -48,7 +48,7 @@ private fn encodeValue3(value: map[string]int, depth: int) -> json::Document:
 
 private fn encodeValue4(value: Option[string], depth: int) -> json::Document:
     if depth>=64:
-        throw Error("Failure", "derived JSON depth limit")
+        throw "derived JSON depth limit"
     match value:
         Some(item):
             return json::fromString(item)

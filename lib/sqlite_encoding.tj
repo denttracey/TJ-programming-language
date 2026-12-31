@@ -63,7 +63,7 @@ fn decode(data:bytes,encoding:int)->bytes:
     if encoding==1:
         return data
     if (encoding!=2 && encoding!=3) || len(data)%2!=0:
-        throw Error("Failure", "Invalid SQLite UTF-16 text")
+        throw "Invalid SQLite UTF-16 text"
     let little=encoding==2
     let out=bytearray()
     var i=0
@@ -72,14 +72,14 @@ fn decode(data:bytes,encoding:int)->bytes:
         i+=2
         if code>=55296 && code<56320:
             if i>=len(data):
-                throw Error("Failure", "Truncated SQLite UTF-16 surrogate")
+                throw "Truncated SQLite UTF-16 surrogate"
             let second=sqlite_encoding::unit(data,i,little)
             if second<56320 || second>=57344:
-                throw Error("Failure", "Invalid SQLite UTF-16 surrogate")
+                throw "Invalid SQLite UTF-16 surrogate"
             code=65536+(code-55296)*1024+second-56320
             i+=2
         elif code>=56320 && code<57344:
-            throw Error("Failure", "Invalid SQLite UTF-16 surrogate")
+            throw "Invalid SQLite UTF-16 surrogate"
         sqlite_encoding::appendUtf8(out,code)
     return out.freeze()
 
@@ -87,7 +87,7 @@ fn encode(data:bytes,encoding:int)->bytes:
     if encoding==1:
         return data
     if encoding!=2 && encoding!=3:
-        throw Error("Failure", "Unsupported SQLite text encoding")
+        throw "Unsupported SQLite text encoding"
     let little=encoding==2
     let out=bytearray()
     var i=0
@@ -106,16 +106,16 @@ fn encode(data:bytes,encoding:int)->bytes:
             code=lead-240
             count=3
         elif lead>=128:
-            throw Error("Failure", "Invalid SQLite UTF-8 text")
+            throw "Invalid SQLite UTF-8 text"
         var j=0
         while j<count:
             if i>=len(data) || data[i]<128 || data[i]>=192:
-                throw Error("Failure", "Truncated SQLite UTF-8 scalar")
+                throw "Truncated SQLite UTF-8 scalar"
             code=code*64+data[i]-128
             i+=1
             j+=1
         if (count==2 && code<2048) || (count==3 && code<65536) || code>1114111 || (code>=55296 && code<57344):
-            throw Error("Failure", "Invalid SQLite UTF-8 scalar")
+            throw "Invalid SQLite UTF-8 scalar"
         if code>=65536:
             code-=65536
             sqlite_encoding::appendUnit(out,55296+code/1024,little)

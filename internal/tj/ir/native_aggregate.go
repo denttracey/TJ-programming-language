@@ -250,7 +250,9 @@ func NativeAggregateClones(candidates []*Function, signatures map[string]Signatu
 			case Root, Box, Const, Add, Sub, Mul, Neg, Not, Eq, Ne, Lt, Le, Gt, Ge, FieldRead, Poll, ObjectNew, ScalarObjectNew:
 			case FieldWrite, ScalarFieldWrite:
 				ok = ok && len(mutations) > 0
-			case RuntimeCall:
+			case RuntimeCall, RawPacked:
+				// The managed input is rooted, and len's raw ABI returns the
+				// same scalar without creating a boxed result.
 				ok = ok && hasRefs && in.Literal == "len" && len(mutations) == 0
 			case Unbox, Widen, ArrayRead:
 				ok = ok && hasRefs && len(mutations) == 0

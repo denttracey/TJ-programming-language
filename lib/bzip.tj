@@ -44,7 +44,7 @@ private fn symbols(input: binary::BitReader, n: int) -> bzip::Symbols:
     let groups = binary::readBits(input, 3)
     let count = binary::readBits(input, 15)
     if groups < 2 || groups > 6 || count == 0 || count > 18002:
-        throw Error("Failure", "invalid bzip2 Huffman group count")
+        throw "invalid bzip2 Huffman group count"
     let mtf = bzip::order(groups)
     let selectors = []int{}
     while len(selectors) < count:
@@ -52,7 +52,7 @@ private fn symbols(input: binary::BitReader, n: int) -> bzip::Symbols:
         while binary::readBits(input, 1) != 0:
             at += 1
             if at >= groups:
-                throw Error("Failure", "invalid bzip2 table selector")
+                throw "invalid bzip2 table selector"
         push(selectors, archiveMoveToFront(mtf, at, true))
     let trees = []deflate::Tree{}
     while len(trees) < groups:
@@ -60,11 +60,11 @@ private fn symbols(input: binary::BitReader, n: int) -> bzip::Symbols:
         var width = binary::readBits(input, 5)
         while len(widths) < n:
             if width < 1 || width > 20:
-                throw Error("Failure", "invalid bzip2 Huffman width")
+                throw "invalid bzip2 Huffman width"
             while binary::readBits(input, 1) != 0:
                 width += 1 - 2 * binary::readBits(input, 1)
                 if width < 1 || width > 20:
-                    throw Error("Failure", "invalid bzip2 Huffman width")
+                    throw "invalid bzip2 Huffman width"
             push(widths, width)
         push(trees, deflate::treeForOrder(widths, 20, true))
     return bzip::Symbols{input: input, selectors: selectors, trees: trees, count: 0}
@@ -72,7 +72,7 @@ private fn symbols(input: binary::BitReader, n: int) -> bzip::Symbols:
 private fn readSymbol(symbols: bzip::Symbols) -> int:
     let group = symbols.count / 50
     if group >= len(symbols.selectors):
-        throw Error("Failure", "bzip2 Huffman selector list exhausted")
+        throw "bzip2 Huffman selector list exhausted"
     symbols.count += 1
     return deflate::symbol(symbols.input, symbols.trees[symbols.selectors[group]])
 
@@ -80,7 +80,7 @@ private fn decodeColumn(input: binary::BitReader, blockLimit: int) -> bytes:
     let values = bzip::alphabet(input)
     let count = len(values)
     if count == 0:
-        throw Error("Failure", "empty bzip2 alphabet")
+        throw "empty bzip2 alphabet"
     let mtf = bzip::order(count)
     let symbols = bzip::symbols(input, count + 2)
     let out = bytearray()
@@ -92,7 +92,7 @@ private fn decodeColumn(input: binary::BitReader, blockLimit: int) -> bytes:
             while symbol < 2:
                 run += (symbol + 1) * place
                 if run > blockLimit - len(out):
-                    throw Error("Failure", "bzip2 zero run exceeds block")
+                    throw "bzip2 zero run exceeds block"
                 place *= 2
                 symbol = bzip::readSymbol(symbols)
             let value = values[mtf[0]]
@@ -101,7 +101,7 @@ private fn decodeColumn(input: binary::BitReader, blockLimit: int) -> bytes:
                 run -= 1
         else:
             if symbol > count || len(out) == blockLimit:
-                throw Error("Failure", "invalid bzip2 move-to-front symbol")
+                throw "invalid bzip2 move-to-front symbol"
             out.append(values[archiveMoveToFront(mtf, symbol - 1, true)])
             symbol = bzip::readSymbol(symbols)
     return out.freeze()
@@ -109,7 +109,7 @@ private fn decodeColumn(input: binary::BitReader, blockLimit: int) -> bytes:
 private fn unsort(column: bytes, primary: int, limit: int, cancel: int) -> bytes:
     let count = len(column)
     if primary >= count:
-        throw Error("Failure", "invalid bzip2 primary index")
+        throw "invalid bzip2 primary index"
     let positions = binary::zeros(256)
     for value in column:
         positions[value] += 1
@@ -141,7 +141,7 @@ private fn unsort(column: bytes, primary: int, limit: int, cancel: int) -> bytes
         cursor = links[cursor]
         if copies == 4:
             if value > limit - len(out):
-                throw Error("Failure", "bzip2 decompression limit")
+                throw "bzip2 decompression limit"
             var repeat = value
             while repeat > 0:
                 out.append(previous)
@@ -150,7 +150,7 @@ private fn unsort(column: bytes, primary: int, limit: int, cancel: int) -> bytes
             copies = 0
         else:
             if len(out) == limit:
-                throw Error("Failure", "bzip2 decompression limit")
+                throw "bzip2 decompression limit"
             out.append(value)
             if value == previous:
                 copies += 1
@@ -159,12 +159,12 @@ private fn unsort(column: bytes, primary: int, limit: int, cancel: int) -> bytes
                 copies = 1
         i += 1
     if copies == 4:
-        throw Error("Failure", "truncated bzip2 run")
+        throw "truncated bzip2 run"
     return out.freeze()
 
 fn decode(data: bytes, limit: int) -> bytes:
     if limit < 0 || limit > 67108864 || len(data) < 4:
-        throw Error("Failure", "invalid bzip2 input or limit")
+        throw "invalid bzip2 input or limit"
     let output = bytearray()
     bzip::decodeTo(data, false, archiveio::emptyReader(), output, archiveio::writer(-1, -1, -1), limit)
     return output.freeze()
@@ -178,7 +178,7 @@ private fn decodeTo(data: bytes, file: bool, stream: archiveio::Reader, memory: 
     if file:
         end = stream.size
     if end < 4:
-        throw Error("Failure", "invalid bzip2 input")
+        throw "invalid bzip2 input"
     var pos = 0
     var total = 0
     while pos < end:
@@ -192,7 +192,7 @@ private fn decodeTo(data: bytes, file: bool, stream: archiveio::Reader, memory: 
             input = binary::reader(data, pos + 4, end, true)
         let blockLimit = (header[3] - 48) * 100000
         if header[0] != 66 || header[1] != 90 || header[2] != 104 || blockLimit < 100000 || blockLimit > 900000:
-            throw Error("Failure", "invalid bzip2 stream header")
+            throw "invalid bzip2 stream header"
         var sum = 0
         var done = false
         while !done:
@@ -201,16 +201,16 @@ private fn decodeTo(data: bytes, file: bool, stream: archiveio::Reader, memory: 
             let check = binary::readBits(input, 32)
             if markerA == 1536581 && markerB == 3690640:
                 if check != sum || input.word != 0:
-                    throw Error("Failure", "bzip2 stream checksum or padding mismatch")
+                    throw "bzip2 stream checksum or padding mismatch"
                 done = true
             elif markerA == 3227993 && markerB == 2511705:
                 if binary::readBits(input, 1) != 0:
-                    throw Error("Failure", "unsupported randomized bzip2 block")
+                    throw "unsupported randomized bzip2 block"
                 let primary = binary::readBits(input, 24)
                 let column = bzip::decodeColumn(input, blockLimit)
                 let block = bzip::unsort(column, primary, limit - total, stream.cancel)
                 if archiveBzipCRC(block) != check:
-                    throw Error("Failure", "bzip2 block checksum mismatch")
+                    throw "bzip2 block checksum mismatch"
                 sum = bzip::combine(xor, sum, check)
                 total += len(block)
                 if file:
@@ -218,7 +218,7 @@ private fn decodeTo(data: bytes, file: bool, stream: archiveio::Reader, memory: 
                 else:
                     memory.extend(block)
             else:
-                throw Error("Failure", "invalid bzip2 block marker")
+                throw "invalid bzip2 block marker"
         pos = input.pos
 
 fn decompress(data: bytes) -> bytes:
@@ -413,7 +413,7 @@ fn compressLevel(data: bytes, level: int) -> bytes:
     elif level == 1:
         blockSize = 8192
     if len(data) > 16777216:
-        throw Error("Failure", "bzip2 input limit")
+        throw "bzip2 input limit"
     let out = binary::writer(true)
     out.out.extend("BZh1".encode())
     let xor = binary::xorTable()

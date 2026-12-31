@@ -100,5 +100,5 @@ fn checkLiveReturn()->bool:
 
 fn main():
     if !checkDiamond(false) || !checkDiamond(true) || !checkWide() || !checkLiveReturn():
-        throw Error("Failure", "CFG root interference")
+        throw "CFG root interference"
     println("CFG root interference: PASS")

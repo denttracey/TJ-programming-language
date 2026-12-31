@@ -7,9 +7,9 @@ with tempfile.TemporaryDirectory() as tmp:
     source=root/'sha.tj'
     lines=['fn main():']
     for n in sizes:
-        expr='bytes.fromhex("")' if n==0 else f'readFileBytesAt(args()[0], 0, {n})'
+        expr='bytes.fromhex("")' if n==0 else f'readFileBytesAt(arg(0), 0, {n})'
         lines.append(f'    if sha1Bytes({expr}) != "{hashlib.sha1(data[:n]).hexdigest()}":')
-        lines.append(f'        throw Error("Failure", "SHA-1 mismatch at {n} bytes")')
+        lines.append(f'        throw "SHA-1 mismatch at {n} bytes"')
     lines.append('    println("SHA-1 reference vectors: PASS")');source.write_text('\n'.join(lines)+'\n')
     for i,compiler in enumerate(sys.argv[1:]):
         exe=root/f'program{i}'; env=dict(os.environ,TJ_GC_MIN_BYTES='268435456');subprocess.run([os.path.abspath(compiler),'build',str(source),'-o',str(exe)],check=True,env=env)

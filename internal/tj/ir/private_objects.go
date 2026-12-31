@@ -218,8 +218,8 @@ func (s *virtualState) execute(f *Function, params []virtualRef, depth int) (vir
 			r = virtualRef{virtualBox, args[0].id}
 		case Null:
 			r = virtualRef{virtualNull, 0}
-		case StringNew, Widen, RuntimeCall, Unbox:
-			if knob.CompilerNativeAggregateRefs.Get() != "1" || (in.Op == RuntimeCall && in.Literal != "len") {
+		case StringNew, Widen, RuntimeCall, RawPacked, Unbox:
+			if knob.CompilerNativeAggregateRefs.Get() != "1" || ((in.Op == RuntimeCall || in.Op == RawPacked) && in.Literal != "len") {
 				return bad, false
 			}
 			ids := []ValueID{}

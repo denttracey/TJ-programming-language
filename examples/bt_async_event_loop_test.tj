@@ -1,8 +1,7 @@
 import "lib/bt_async"
 
 fn main():
-    let argv = args()
-    let port = parseInt(argv[0])
+    let port = parseInt(arg(0))
     let infoHash = "0123456789012345678901234567890123456789"
     let peerId = "2d544a303030312d313233343536373839303132"
     var peer = btPeerConnect("127.0.0.1", port, infoHash, peerId)

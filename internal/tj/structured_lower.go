@@ -133,7 +133,7 @@ func rawArraysEnabled() bool {
 }
 func rawIndexArray(elem ir.Type) bool {
 	mode := knob.CompilerRawRefIndex.Get()
-	return rawArraysEnabled() && (ir.ScalarType(elem) || (ir.ManagedType(elem) && (mode == "1" || (mode != "0" && knob.CompilerInternals.Get() == "1"))))
+	return rawArraysEnabled() && (ir.ScalarType(elem) || (ir.ManagedType(elem) && mode != "0"))
 }
 func rawTypedArray(elem ir.Type) bool {
 	return rawArraysEnabled() && ir.ScalarType(elem)
@@ -242,12 +242,12 @@ func (g *structuredBuilder) runtimeCall(name string, es []Expr, bindings map[str
 	if !ir.RuntimeVariadic(name) && len(es) != len(sig.Params) {
 		return 0, "", false
 	}
-	if target, raw := ir.RawPackedSpec(name); target != "" && ((name != "compilerFormatSpan" && name != "compilerIRFormat") || knob.CompilerRawFormatSpan.Get() != "0") && ((name != "compilerPackedPush" && name != "compilerPackedSet") || knob.CompilerRawWrites.Get() != "0") {
+	if target, raw := ir.RawPackedSpec(name); target != "" && name != "len" && name != "sequenceLen" && ((name != "compilerFormatSpan" && name != "compilerIRFormat") || knob.CompilerRawFormatSpan.Get() != "0") && ((name != "compilerPackedPush" && name != "compilerPackedSet") || knob.CompilerRawWrites.Get() != "0") {
 		args := []ir.ValueID{}
 		types := []ir.Type{}
 		for i, e := range es {
 			want := ir.Type("")
-			if name == "compilerFormatSpan" || name == "compilerIRFormat" {
+			if ir.RawScalarCall(name) || name == "compilerFormatSpan" || name == "compilerIRFormat" {
 				want = ir.RuntimeType(sig.Params[i])
 			} else if i > 0 && sig.Params[i] != "any" {
 				want = ir.Int
@@ -286,19 +286,42 @@ func (g *structuredBuilder) runtimeCall(name string, es []Expr, bindings map[str
 	}
 	args := make([]ir.ValueID, 0, len(es))
 	types := make([]ir.Type, 0, len(es))
+	rawMap := ""
 	for i, e := range es {
 		want := ir.RuntimeOperandType(name, types, i)
 		v, t, ok := g.exprAs(e, bindings, block, depth+1, want)
 		if !ok || !ir.ValueType(t) {
 			return 0, "", false
 		}
-		args = append(args, g.storage(*block, v, t))
-		types = append(types, ir.StorageType(t))
+		if i == 0 {
+			rawMap = ir.RawMapCall(name, t)
+		}
+		if rawMap != "" {
+			args = append(args, v)
+			types = append(types, t)
+		} else {
+			args = append(args, g.storage(*block, v, t))
+			types = append(types, ir.StorageType(t))
+		}
+	}
+	if rawMap != "" {
+		_, raw := ir.RawPackedSpec(rawMap)
+		if !ir.VerifyRawPacked(rawMap, raw, types) {
+			return 0, "", false
+		}
+		v := g.read(*block, raw, ir.RawPacked, rawMap, args...)
+		if raw == ir.BoxType(ir.Bool) {
+			return g.f.Emit(*block, ir.Bool, ir.Unbox, "", v), ir.Bool, true
+		}
+		return v, raw, true
 	}
 	rt = ir.RuntimeResult(name, types)
 	boxed := ir.StorageType(rt)
 	if !ir.VerifyRuntimeCall(name, boxed, types) {
 		return 0, "", false
+	}
+	if (name == "len" || name == "sequenceLen") && ir.VerifyRawPacked(name, rt, types) {
+		return g.read(*block, rt, ir.RawPacked, name, args...), rt, true
 	}
 	v := g.read(*block, boxed, ir.RuntimeCall, name, args...)
 	if ir.ScalarType(rt) {
@@ -699,8 +722,24 @@ func (g *structuredBuilder) expr(e Expr, bindings map[string]scalarBinding, bloc
 						if !ok {
 							return bad()
 						}
-						args = append(args, g.storage(*block, v, vt))
-						types = append(types, ir.StorageType(vt))
+						if ir.RawScalarCall(key) {
+							args = append(args, v)
+							types = append(types, vt)
+						} else {
+							args = append(args, g.storage(*block, v, vt))
+							types = append(types, ir.StorageType(vt))
+						}
+					}
+					if ir.RawScalarCall(key) {
+						_, raw := ir.RawPackedSpec(key)
+						if !ir.VerifyRawPacked(key, raw, types) {
+							return bad()
+						}
+						v := g.read(*block, raw, ir.RawPacked, key, args...)
+						if raw == ir.BoxType(ir.Bool) {
+							return f.Emit(*block, ir.Bool, ir.Unbox, "", v), ir.Bool, true
+						}
+						return v, raw, true
 					}
 					rt := ir.RuntimeType(spec.Result)
 					boxed := ir.StorageType(rt)

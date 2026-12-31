@@ -69,17 +69,17 @@ fn callWorker(x: int) -> int:
 
 fn main():
     if constantCall() != 43 || specializedCall(5) != 60 || inlineCall(4, 3) != 13:
-        throw Error("Failure", "call optimization changed values")
+        throw "call optimization changed values"
     if aliasCall(5) != 7 || nestedCall(2) != 87 || privateBoxCall(41) != 41:
-        throw Error("Failure", "alias or private boxing changed values")
+        throw "alias or private boxing changed values"
     if recursiveCall(9) != 9 || divisionCall(9) != 4 || preserveEffect(5) != 11:
-        throw Error("Failure", "fallback changed values")
+        throw "fallback changed values"
     if branchAlias(5, true) != 5 || branchAlias(5, false) != 6:
-        throw Error("Failure", "branch alias changed values")
+        throw "branch alias changed values"
     if !phiAlias(true, true) || phiAlias(true, false) || phiAlias(false, true) || budgetCall(3) != 150:
-        throw Error("Failure", "phi or inline budget changed values")
+        throw "phi or inline budget changed values"
     let first = spawn(callWorker, 2)
     let second = spawn(callWorker, 3)
     if join(first) != 116 || join(second) != 171:
-        throw Error("Failure", "optimized task result changed")
+        throw "optimized task result changed"
     println("Scalar call optimization: PASS")

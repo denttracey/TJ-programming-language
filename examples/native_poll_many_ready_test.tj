@@ -4,12 +4,12 @@ fn waitData(fd: int) -> int:
     let saved = []string{"live"}
     let events = tcpPollMany([]int{fd, -1}, []int{1, 1}, 5000)
     if len(events) != 2 || events[0] % 2 != 1 || events[1] != 0 || saved[0] != "live":
-        throw Error("Failure", "readable socket event missing")
+        throw "readable socket event missing"
     if tcpRecvHex(fd, 1) != "5a":
-        throw Error("Failure", "readable socket data mismatch")
+        throw "readable socket data mismatch"
     let writable = tcpPollMany([]int{fd}, []int{2}, 5000)
     if len(writable) != 1 || writable[0] != 2:
-        throw Error("Failure", "writable socket event missing")
+        throw "writable socket event missing"
     return 17
 fn doWork(n: int) -> int:
     var i = 0
@@ -21,11 +21,10 @@ fn doWork(n: int) -> int:
         taskYield()
     return sum
 fn main():
-    let argv = args()
-    let fd = parseInt(argv[0])
+    let fd = parseInt(arg(0))
     let waiter = spawn(waitData, fd)
     let worker = spawn(doWork, 100)
     if join(worker) != 4950 || join(waiter) != 17:
-        throw Error("Failure", "poll readiness integration failed")
+        throw "poll readiness integration failed"
     tcpClose(fd)
     println("Parked multi-poll real read/write readiness: PASS")

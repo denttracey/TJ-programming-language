@@ -79,7 +79,7 @@ if __name__=='__main__':
                             assert json.loads((tmp/'sessions').read_bytes())[0]['principal']=='alice'
                             assert all((tmp/name).stat().st_mode&0o777==0o600 for name in ('upload','gzip','sessions'))
                 print(f'{cc} {profile}: callable, generated serializer, JSON/chunk/multipart/session/auth/gzip matrix PASS',flush=True)
-            probe=tmp/'private-probe.tj';probe.write_text('fn main():\n    let path = args()[0]\n    var rejectedRead = false\n    var rejectedWrite = false\n    try:\n        privateFileRead(path)\n    catch err:\n        rejectedRead=true\n    try:\n        privateFileReplace(path,"bad".encode())\n    catch err:\n        rejectedWrite=true\n    if !rejectedRead || !rejectedWrite:\n        throw Error("Failure", "unsafe storage accepted")\n    println("unsafe storage rejected")\n')
+            probe=tmp/'private-probe.tj';probe.write_text('fn main():\n    let path = arg(0)\n    var rejectedRead = false\n    var rejectedWrite = false\n    try:\n        privateFileRead(path)\n    catch err:\n        rejectedRead=true\n    try:\n        privateFileReplace(path,"bad".encode())\n    catch err:\n        rejectedWrite=true\n    if !rejectedRead || !rejectedWrite:\n        throw "unsafe storage accepted"\n    println("unsafe storage rejected")\n')
             storage=tmp/'private-probe';build(cc,probe,storage)
             original=tmp/'unsafe';original.write_bytes(b'unchanged');original.chmod(0o644)
             link=tmp/'link';link.symlink_to(original);hardlink=tmp/'hardlink';hardlink.hardlink_to(original)

@@ -5,7 +5,7 @@ import "lib/binary"
 
 private fn padded(data: bytes, little: bool) -> bytes:
     if len(data) > 16777216:
-        throw Error("Failure", "digest input limit")
+        throw "digest input limit"
     let result = bytearray()
     result.extend(data)
     result.append(128)
@@ -141,7 +141,7 @@ private fn sha256Block(state: crypto::SHA256, source: bytes, offset: int):
 
 fn updateSHA256(state: crypto::SHA256, data: bytes):
     if state.finished || len(data) > 1152921504606846975 - state.length:
-        throw Error("Failure", "Invalid SHA-256 stream state or length.")
+        throw "Invalid SHA-256 stream state or length."
     state.length += len(data)
     var offset = 0
     let missing = 64 - len(state.pending)
@@ -158,7 +158,7 @@ fn updateSHA256(state: crypto::SHA256, data: bytes):
 
 fn finishSHA256(state: crypto::SHA256) -> bytes:
     if state.finished:
-        throw Error("Failure", "SHA-256 stream already finalized.")
+        throw "SHA-256 stream already finalized."
     state.finished = true
     let tail = bytearray()
     tail.extend(state.pending)
@@ -269,7 +269,7 @@ private fn inverseSubByte(value: int) -> int:
 
 private fn expand(key: bytes) -> crypto::AESKey:
     if len(key) != 16 && len(key) != 24 && len(key) != 32:
-        throw Error("Failure", "AES key must be 16, 24, or 32 bytes")
+        throw "AES key must be 16, 24, or 32 bytes"
     let rounds = len(key) / 4 + 6
     let expanded = binary::zeros(16 * (rounds + 1))
     var i = 0
@@ -352,7 +352,7 @@ private fn mix(state: []int, inverse: bool):
 
 private fn cryptBlock(key: crypto::AESKey, block: bytes, inverse: bool) -> bytes:
     if len(block) != 16:
-        throw Error("Failure", "AES block must be 16 bytes")
+        throw "AES block must be 16 bytes"
     let state = binary::zeros(16)
     let scratch = binary::zeros(16)
     var i = 0
@@ -477,7 +477,7 @@ private fn counterCrypt(key: crypto::AESKey, nonce: bytes, data: bytes) -> bytes
 
 private fn gcmBounds(nonce: bytes, aad: bytes, length: int):
     if len(nonce) != 12 || len(aad) > 16777216 || length < 0 || length > 16777216:
-        throw Error("Failure", "invalid AES-GCM nonce or input length")
+        throw "invalid AES-GCM nonce or input length"
 
 # Ciphertext is followed by the complete 16-byte tag. The caller supplies
 # a fresh 12-byte nonce for every encryption with the same key. This code has
@@ -502,5 +502,5 @@ fn aesGcmOpen(key: bytes, nonce: bytes, sealed: bytes, aad: bytes) -> bytes:
         difference += crypto::xor8(tag[i], sealed[length + i])
         i += 1
     if difference != 0:
-        throw Error("Failure", "AES-GCM authentication failed")
+        throw "AES-GCM authentication failed"
     return crypto::counterCrypt(expanded, nonce, ciphertext)

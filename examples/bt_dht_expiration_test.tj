@@ -1,6 +1,5 @@
 import "lib/bt_dht_routing"
 fn main():
-    let argv = args()
     let local = "0000000000000000000000000000000000000000"
     let a = "8000000000000000000000000000000000000000"
     let b = "4000000000000000000000000000000000000000"
@@ -16,9 +15,9 @@ fn main():
         exit(1)
     let newer = btNetU32(now - 1) + a + addr
     let older = btNetU32(now - 100) + b + addr2
-    if !writeFileHex(argv[0], older + newer + old + future):
+    if !writeFileHex(arg(0), older + newer + old + future):
         exit(2)
-    let loaded = btDhtRoutingTimedLoad(argv[0], local, 6, now)
+    let loaded = btDhtRoutingTimedLoad(arg(0), local, 6, now)
     if loaded != older + newer:
         exit(3)
     let refreshed = btDhtRoutingTimedInsert(loaded, local, b, addr2, 6, now)
@@ -37,7 +36,7 @@ fn main():
     var n = 1
     while n <= 8:
         let id = "80000000000000000000000000000000" + btNetU32(n)
-        let endpoint = "7f000001" + (btNetU32(7000 + n)).slice(4, 4)
+        let endpoint = "7f000001" + substr(btNetU32(7000 + n), 4, 4)
         full = btDhtRoutingTimedInsert(full, local, id, endpoint, 6, now - 10)
         n += 1
     let extra = "80000000000000000000000000000000" + btNetU32(9)
@@ -48,15 +47,15 @@ fn main():
         exit(10)
     # A new seen set and bucket table start empty. Duplicate IDs, duplicate
     # endpoints, invalid contacts, and a ninth member must not be admitted.
-    let duplicateId = btNetU32(now) + full.slice(8, 40) + "7f0000011b60"
-    let duplicateAddress = btNetU32(now) + extra + full.slice(48, 12)
+    let duplicateId = btNetU32(now) + substr(full, 8, 40) + "7f0000011b60"
+    let duplicateAddress = btNetU32(now) + extra + substr(full, 48, 12)
     let ninth = btNetU32(now) + extra + "7f0000011b59"
-    if !writeFileHex(argv[0], full + duplicateId + duplicateAddress + ninth + old + future):
+    if !writeFileHex(arg(0), full + duplicateId + duplicateAddress + ninth + old + future):
         exit(11)
-    if btDhtRoutingTimedLoad(argv[0], local, 6, now) != full:
+    if btDhtRoutingTimedLoad(arg(0), local, 6, now) != full:
         exit(12)
     let valid6 = btNetU32(now) + a + addr6
     let duplicate6 = btNetU32(now) + b + addr6
-    if !writeFileHex(argv[0], valid6 + duplicate6) || btDhtRoutingTimedLoad(argv[0], local, 18, now) != valid6:
+    if !writeFileHex(arg(0), valid6 + duplicate6) || btDhtRoutingTimedLoad(arg(0), local, 18, now) != valid6:
         exit(13)
     println("DHT contact expiration and timestamp preservation: PASS")

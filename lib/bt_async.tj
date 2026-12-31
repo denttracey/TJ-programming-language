@@ -139,9 +139,9 @@ fn btEventLoopDrain(peerIndex: int, buffers: map[string]string) -> int:
         validEnd = consumed
         count += 1
     if count > 0:
-        buffers[eventKey] = toString(buffers[eventKey]) + buffer.slice(0, validEnd)
+        buffers[eventKey] = toString(buffers[eventKey]) + substr(buffer, 0, validEnd)
     if consumed > 0:
-        buffers[rxKey] = buffer.slice(consumed, len(buffer) - consumed)
+        buffers[rxKey] = substr(buffer, consumed, len(buffer) - consumed)
     return count
 
 fn btEventLoopReadReady(fd: int, peerIndex: int, buffers: map[string]string) -> int:
@@ -211,8 +211,8 @@ fn btEventLoopPop(buffers: map[string]string, peerIndex: int) -> string:
     let frameBytes = (length + 4) * 2
     if len(queue) < frameBytes:
         return ""
-    let frame = queue.slice(0, frameBytes)
-    buffers[key] = queue.slice(frameBytes, len(queue) - frameBytes)
+    let frame = substr(queue, 0, frameBytes)
+    buffers[key] = substr(queue, frameBytes, len(queue) - frameBytes)
     return frame
 
 fn btEventLoopBuffersCreate(fds: []int) -> map[string]string:

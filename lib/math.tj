@@ -28,309 +28,309 @@ fn nan() -> float64:
 fn fabs(x: float64) -> float64:
     try:
         return mathNativeUnary(0,x)
-    catch err: Error:
-        math::raiseMath("fabs",errorMessage(err))
+    catch err: string:
+        math::raiseMath("fabs",err)
     throw math::MathError.Domain("fabs")
 
 fn sqrt(x: float64) -> float64:
     try:
         return mathNativeUnary(1,x)
-    catch err: Error:
-        math::raiseMath("sqrt",errorMessage(err))
+    catch err: string:
+        math::raiseMath("sqrt",err)
     throw math::MathError.Domain("sqrt")
 
 fn cbrt(x: float64) -> float64:
     try:
         return mathNativeUnary(2,x)
-    catch err: Error:
-        math::raiseMath("cbrt",errorMessage(err))
+    catch err: string:
+        math::raiseMath("cbrt",err)
     throw math::MathError.Domain("cbrt")
 
 fn exp(x: float64) -> float64:
     try:
         return mathNativeUnary(3,x)
-    catch err: Error:
-        math::raiseMath("exp",errorMessage(err))
+    catch err: string:
+        math::raiseMath("exp",err)
     throw math::MathError.Domain("exp")
 
 fn expm1(x: float64) -> float64:
     try:
         return mathNativeUnary(4,x)
-    catch err: Error:
-        math::raiseMath("expm1",errorMessage(err))
+    catch err: string:
+        math::raiseMath("expm1",err)
     throw math::MathError.Domain("expm1")
 
 fn log(x: float64) -> float64:
     try:
         return mathNativeUnary(5,x)
-    catch err: Error:
-        math::raiseMath("log",errorMessage(err))
+    catch err: string:
+        math::raiseMath("log",err)
     throw math::MathError.Domain("log")
 
 fn log2(x: float64) -> float64:
     try:
         return mathNativeUnary(6,x)
-    catch err: Error:
-        math::raiseMath("log2",errorMessage(err))
+    catch err: string:
+        math::raiseMath("log2",err)
     throw math::MathError.Domain("log2")
 
 fn log10(x: float64) -> float64:
     try:
         return mathNativeUnary(7,x)
-    catch err: Error:
-        math::raiseMath("log10",errorMessage(err))
+    catch err: string:
+        math::raiseMath("log10",err)
     throw math::MathError.Domain("log10")
 
 fn log1p(x: float64) -> float64:
     try:
         return mathNativeUnary(8,x)
-    catch err: Error:
-        math::raiseMath("log1p",errorMessage(err))
+    catch err: string:
+        math::raiseMath("log1p",err)
     throw math::MathError.Domain("log1p")
 
 fn sin(x: float64) -> float64:
     try:
         return mathNativeUnary(9,x)
-    catch err: Error:
-        math::raiseMath("sin",errorMessage(err))
+    catch err: string:
+        math::raiseMath("sin",err)
     throw math::MathError.Domain("sin")
 
 fn cos(x: float64) -> float64:
     try:
         return mathNativeUnary(10,x)
-    catch err: Error:
-        math::raiseMath("cos",errorMessage(err))
+    catch err: string:
+        math::raiseMath("cos",err)
     throw math::MathError.Domain("cos")
 
 fn tan(x: float64) -> float64:
     try:
         return mathNativeUnary(11,x)
-    catch err: Error:
-        math::raiseMath("tan",errorMessage(err))
+    catch err: string:
+        math::raiseMath("tan",err)
     throw math::MathError.Domain("tan")
 
 fn asin(x: float64) -> float64:
     try:
         return mathNativeUnary(12,x)
-    catch err: Error:
-        math::raiseMath("asin",errorMessage(err))
+    catch err: string:
+        math::raiseMath("asin",err)
     throw math::MathError.Domain("asin")
 
 fn acos(x: float64) -> float64:
     try:
         return mathNativeUnary(13,x)
-    catch err: Error:
-        math::raiseMath("acos",errorMessage(err))
+    catch err: string:
+        math::raiseMath("acos",err)
     throw math::MathError.Domain("acos")
 
 fn atan(x: float64) -> float64:
     try:
         return mathNativeUnary(14,x)
-    catch err: Error:
-        math::raiseMath("atan",errorMessage(err))
+    catch err: string:
+        math::raiseMath("atan",err)
     throw math::MathError.Domain("atan")
 
 fn sinh(x: float64) -> float64:
     try:
         return mathNativeUnary(15,x)
-    catch err: Error:
-        math::raiseMath("sinh",errorMessage(err))
+    catch err: string:
+        math::raiseMath("sinh",err)
     throw math::MathError.Domain("sinh")
 
 fn cosh(x: float64) -> float64:
     try:
         return mathNativeUnary(16,x)
-    catch err: Error:
-        math::raiseMath("cosh",errorMessage(err))
+    catch err: string:
+        math::raiseMath("cosh",err)
     throw math::MathError.Domain("cosh")
 
 fn tanh(x: float64) -> float64:
     try:
         return mathNativeUnary(17,x)
-    catch err: Error:
-        math::raiseMath("tanh",errorMessage(err))
+    catch err: string:
+        math::raiseMath("tanh",err)
     throw math::MathError.Domain("tanh")
 
 fn asinh(x: float64) -> float64:
     try:
         return mathNativeUnary(18,x)
-    catch err: Error:
-        math::raiseMath("asinh",errorMessage(err))
+    catch err: string:
+        math::raiseMath("asinh",err)
     throw math::MathError.Domain("asinh")
 
 fn acosh(x: float64) -> float64:
     try:
         return mathNativeUnary(19,x)
-    catch err: Error:
-        math::raiseMath("acosh",errorMessage(err))
+    catch err: string:
+        math::raiseMath("acosh",err)
     throw math::MathError.Domain("acosh")
 
 fn atanh(x: float64) -> float64:
     try:
         return mathNativeUnary(20,x)
-    catch err: Error:
-        math::raiseMath("atanh",errorMessage(err))
+    catch err: string:
+        math::raiseMath("atanh",err)
     throw math::MathError.Domain("atanh")
 
 fn gamma(x: float64) -> float64:
     try:
         return mathNativeUnary(21,x)
-    catch err: Error:
-        math::raiseMath("gamma",errorMessage(err))
+    catch err: string:
+        math::raiseMath("gamma",err)
     throw math::MathError.Domain("gamma")
 
 fn lgamma(x: float64) -> float64:
     try:
         return mathNativeUnary(22,x)
-    catch err: Error:
-        math::raiseMath("lgamma",errorMessage(err))
+    catch err: string:
+        math::raiseMath("lgamma",err)
     throw math::MathError.Domain("lgamma")
 
 fn erf(x: float64) -> float64:
     try:
         return mathNativeUnary(23,x)
-    catch err: Error:
-        math::raiseMath("erf",errorMessage(err))
+    catch err: string:
+        math::raiseMath("erf",err)
     throw math::MathError.Domain("erf")
 
 fn erfc(x: float64) -> float64:
     try:
         return mathNativeUnary(24,x)
-    catch err: Error:
-        math::raiseMath("erfc",errorMessage(err))
+    catch err: string:
+        math::raiseMath("erfc",err)
     throw math::MathError.Domain("erfc")
 
 fn pow(x: float64, y: float64) -> float64:
     try:
         return mathNativeBinary(0,x,y)
-    catch err: Error:
-        math::raiseMath("pow",errorMessage(err))
+    catch err: string:
+        math::raiseMath("pow",err)
     throw math::MathError.Domain("pow")
 
 fn atan2(x: float64, y: float64) -> float64:
     try:
         return mathNativeBinary(1,x,y)
-    catch err: Error:
-        math::raiseMath("atan2",errorMessage(err))
+    catch err: string:
+        math::raiseMath("atan2",err)
     throw math::MathError.Domain("atan2")
 
 fn hypot(x: float64, y: float64) -> float64:
     try:
         return mathNativeBinary(2,x,y)
-    catch err: Error:
-        math::raiseMath("hypot",errorMessage(err))
+    catch err: string:
+        math::raiseMath("hypot",err)
     throw math::MathError.Domain("hypot")
 
 fn fmod(x: float64, y: float64) -> float64:
     try:
         return mathNativeBinary(3,x,y)
-    catch err: Error:
-        math::raiseMath("fmod",errorMessage(err))
+    catch err: string:
+        math::raiseMath("fmod",err)
     throw math::MathError.Domain("fmod")
 
 fn remainder(x: float64, y: float64) -> float64:
     try:
         return mathNativeBinary(4,x,y)
-    catch err: Error:
-        math::raiseMath("remainder",errorMessage(err))
+    catch err: string:
+        math::raiseMath("remainder",err)
     throw math::MathError.Domain("remainder")
 
 fn copysign(x: float64, y: float64) -> float64:
     try:
         return mathNativeBinary(5,x,y)
-    catch err: Error:
-        math::raiseMath("copysign",errorMessage(err))
+    catch err: string:
+        math::raiseMath("copysign",err)
     throw math::MathError.Domain("copysign")
 
 fn nextafter(x: float64, y: float64) -> float64:
     try:
         return mathNativeBinary(6,x,y)
-    catch err: Error:
-        math::raiseMath("nextafter",errorMessage(err))
+    catch err: string:
+        math::raiseMath("nextafter",err)
     throw math::MathError.Domain("nextafter")
 
 fn min(x: float64, y: float64) -> float64:
     try:
         return mathNativeBinary(7,x,y)
-    catch err: Error:
-        math::raiseMath("min",errorMessage(err))
+    catch err: string:
+        math::raiseMath("min",err)
     throw math::MathError.Domain("min")
 
 fn max(x: float64, y: float64) -> float64:
     try:
         return mathNativeBinary(8,x,y)
-    catch err: Error:
-        math::raiseMath("max",errorMessage(err))
+    catch err: string:
+        math::raiseMath("max",err)
     throw math::MathError.Domain("max")
 
 fn ceil(x: float64) -> int:
     try:
         return mathNativeRound(0,x)
-    catch err: Error:
-        math::raiseMath("ceil",errorMessage(err))
+    catch err: string:
+        math::raiseMath("ceil",err)
     throw math::MathError.Domain("ceil")
 
 fn floor(x: float64) -> int:
     try:
         return mathNativeRound(1,x)
-    catch err: Error:
-        math::raiseMath("floor",errorMessage(err))
+    catch err: string:
+        math::raiseMath("floor",err)
     throw math::MathError.Domain("floor")
 
 fn trunc(x: float64) -> int:
     try:
         return mathNativeRound(2,x)
-    catch err: Error:
-        math::raiseMath("trunc",errorMessage(err))
+    catch err: string:
+        math::raiseMath("trunc",err)
     throw math::MathError.Domain("trunc")
 
 fn round(x: float64) -> int:
     try:
         return mathNativeRound(3,x)
-    catch err: Error:
-        math::raiseMath("round",errorMessage(err))
+    catch err: string:
+        math::raiseMath("round",err)
     throw math::MathError.Domain("round")
 
 fn isfinite(x: float64) -> bool:
     try:
         return mathNativePredicate(0,x)
-    catch err: Error:
-        math::raiseMath("isfinite",errorMessage(err))
+    catch err: string:
+        math::raiseMath("isfinite",err)
     throw math::MathError.Domain("isfinite")
 
 fn isnan(x: float64) -> bool:
     try:
         return mathNativePredicate(1,x)
-    catch err: Error:
-        math::raiseMath("isnan",errorMessage(err))
+    catch err: string:
+        math::raiseMath("isnan",err)
     throw math::MathError.Domain("isnan")
 
 fn isinf(x: float64) -> bool:
     try:
         return mathNativePredicate(2,x)
-    catch err: Error:
-        math::raiseMath("isinf",errorMessage(err))
+    catch err: string:
+        math::raiseMath("isinf",err)
     throw math::MathError.Domain("isinf")
 
 fn signbit(x: float64) -> bool:
     try:
         return mathNativePredicate(3,x)
-    catch err: Error:
-        math::raiseMath("signbit",errorMessage(err))
+    catch err: string:
+        math::raiseMath("signbit",err)
     throw math::MathError.Domain("signbit")
 
 fn gcd(n: int, k: int) -> int:
     try:
         return mathNativeInteger(0,n,k)
-    catch err: Error:
-        math::raiseMath("gcd",errorMessage(err))
+    catch err: string:
+        math::raiseMath("gcd",err)
     throw math::MathError.Domain("gcd")
 
 fn lcm(n: int, k: int) -> int:
     try:
         return mathNativeInteger(1,n,k)
-    catch err: Error:
-        math::raiseMath("lcm",errorMessage(err))
+    catch err: string:
+        math::raiseMath("lcm",err)
     throw math::MathError.Domain("lcm")
 
 fn factorial(n: int) -> int:
@@ -361,15 +361,15 @@ fn isqrt(n: int) -> int:
 fn comb(n: int, k: int) -> int:
     try:
         return mathNativeInteger(4,n,k)
-    catch err: Error:
-        math::raiseMath("comb",errorMessage(err))
+    catch err: string:
+        math::raiseMath("comb",err)
     throw math::MathError.Domain("comb")
 
 fn perm(n: int, k: int) -> int:
     try:
         return mathNativeInteger(5,n,k)
-    catch err: Error:
-        math::raiseMath("perm",errorMessage(err))
+    catch err: string:
+        math::raiseMath("perm",err)
     throw math::MathError.Domain("perm")
 
 fn abs(n: int) -> int:
@@ -382,36 +382,36 @@ fn abs(n: int) -> int:
 fn exp2(x: float64) -> float64:
     try:
         return mathNativeUnary(31,x)
-    catch err: Error:
-        math::raiseMath("exp2",errorMessage(err))
+    catch err: string:
+        math::raiseMath("exp2",err)
     throw math::MathError.Domain("exp2")
 
 fn ulp(x: float64) -> float64:
     try:
         return mathNativeUnary(28,x)
-    catch err: Error:
-        math::raiseMath("ulp",errorMessage(err))
+    catch err: string:
+        math::raiseMath("ulp",err)
     throw math::MathError.Domain("ulp")
 
 fn ldexp(x: float64, n: int) -> float64:
     try:
         return mathNativeLdexp(x,n)
-    catch err: Error:
-        math::raiseMath("ldexp",errorMessage(err))
+    catch err: string:
+        math::raiseMath("ldexp",err)
     throw math::MathError.Domain("ldexp")
 
 fn fma(x: float64, y: float64, z: float64) -> float64:
     try:
         return mathNativeFma(x,y,z)
-    catch err: Error:
-        math::raiseMath("fma",errorMessage(err))
+    catch err: string:
+        math::raiseMath("fma",err)
     throw math::MathError.Domain("fma")
 
 fn fsum(items: []float64) -> float64:
     try:
         return mathNativeFsum(items)
-    catch err: Error:
-        math::raiseMath("fsum",errorMessage(err))
+    catch err: string:
+        math::raiseMath("fsum",err)
     throw math::MathError.Domain("fsum")
 
 fn modf(x: float64) -> (float64,float64):

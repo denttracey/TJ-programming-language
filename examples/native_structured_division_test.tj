@@ -24,60 +24,60 @@ fn boxedRemainder(a: int, b: int) -> int:
 fn main():
     let min = -9223372036854775807 - 1
     if quotient(-17, 5) != -3 || remainder(-17, 5) != -2:
-        throw Error("Failure", "signed division changed")
+        throw "signed division changed"
     if quotient(min, -1) != min || remainder(min, -1) != 0:
-        throw Error("Failure", "division overflow changed")
+        throw "division overflow changed"
     if compoundQuotient(min, -1) != min || compoundRemainder(min, -1) != 0:
-        throw Error("Failure", "compound overflow changed")
+        throw "compound overflow changed"
     if boxedQuotient(min, -1) != min || boxedRemainder(min, -1) != 0:
-        throw Error("Failure", "boxed division changed")
+        throw "boxed division changed"
     try:
         println(quotient(17, 0))
-        throw Error("Failure", "zero divisor did not throw")
+        throw "zero divisor did not throw"
     catch err:
         if toString(err) != "division by zero":
             throw err
     try:
         println(remainder(17, 0))
-        throw Error("Failure", "zero divisor did not throw")
+        throw "zero divisor did not throw"
     catch err:
         if toString(err) != "division by zero":
             throw err
     try:
         println(compoundQuotient(17, 0))
-        throw Error("Failure", "zero divisor did not throw")
+        throw "zero divisor did not throw"
     catch err:
         if toString(err) != "division by zero":
             throw err
     try:
         println(compoundRemainder(17, 0))
-        throw Error("Failure", "zero divisor did not throw")
+        throw "zero divisor did not throw"
     catch err:
         if toString(err) != "division by zero":
             throw err
     try:
         println(boxedQuotient(17, 0))
-        throw Error("Failure", "zero divisor did not throw")
+        throw "zero divisor did not throw"
     catch err:
         if toString(err) != "division by zero":
             throw err
     try:
         println(boxedRemainder(17, 0))
-        throw Error("Failure", "zero divisor did not throw")
+        throw "zero divisor did not throw"
     catch err:
         if toString(err) != "division by zero":
             throw err
     try:
         println(17 / 0)
-        throw Error("Failure", "constant zero divisor did not throw")
+        throw "constant zero divisor did not throw"
     catch err:
         if toString(err) != "division by zero":
             throw err
     if compoundMultiply(-7, 3) != -21:
-        throw Error("Failure", "compound multiplication changed")
+        throw "compound multiplication changed"
     if floatQuotient(7.5, 2.5) != 3.0:
-        throw Error("Failure", "float division changed")
+        throw "float division changed"
     let nan = floatQuotient(0.0, 0.0)
     if nan == nan:
-        throw Error("Failure", "float NaN changed")
+        throw "float NaN changed"
     println("Native division: PASS")

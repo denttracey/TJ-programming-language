@@ -16,15 +16,15 @@ fn reader(handle: int, cancel: int) -> archiveio::Reader:
 
 fn cancelled(flag: int):
     if flag >= 0 && atomicLoad(flag) != 0:
-        throw Error("Failure", "Archive operation cancelled.")
+        throw "Archive operation cancelled."
 
 fn read(input: archiveio::Reader, offset: int, length: int) -> bytes:
     archiveio::cancelled(input.cancel)
     if offset < 0 || length < 0 || offset > input.size || length > input.size - offset || length > 65560:
-        throw Error("Failure", "Truncated archive or invalid read size.")
+        throw "Truncated archive or invalid read size."
     let data = dbFileRead(input.handle, offset, length)
     if len(data) != length:
-        throw Error("Failure", "Archive input changed during reading.")
+        throw "Archive input changed during reading."
     return data
 
 # Metadata reads are usually close together for small TAR members. Bound
@@ -32,7 +32,7 @@ fn read(input: archiveio::Reader, offset: int, length: int) -> bytes:
 fn metadata(input: archiveio::Reader, offset: int, length: int) -> bytes:
     archiveio::cancelled(input.cancel)
     if offset < 0 || length < 0 || offset > input.size || length > input.size - offset || length > 8192:
-        throw Error("Failure", "Truncated archive metadata or invalid read size.")
+        throw "Truncated archive metadata or invalid read size."
     if offset < input.base || offset - input.base > len(input.buffer) - length:
         var count = input.size - offset
         if count > 8192:
@@ -91,5 +91,5 @@ fn copy(input: archiveio::Reader, offset: int, size: int, output: archiveio::Wri
 fn startOutput(path: string) -> int:
     let handle = dbFileOpen(path, true, true, false)
     if handle < 0:
-        throw Error("Failure", "Cannot create archive output. Check permissions or choose a new name.")
+        throw "Cannot create archive output. Check permissions or choose a new name."
     return handle

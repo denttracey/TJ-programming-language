@@ -12,5 +12,5 @@ fn main():
         total += pick(i) + lookup(a, i % 2)
         i += 1
     if total != 5001650000:
-        throw Error("Failure", "allocation benchmark checksum failed")
+        throw "allocation benchmark checksum failed"
     println(total)

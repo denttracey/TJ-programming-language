@@ -77,42 +77,42 @@ MODEL='''fn main():
     let id=astInstanceTypeID(ast,base,4,owner,[astTypeID(ast,"[]map[string]int")])
     let args=compilerPackedGet(ast.typeArguments,id-1)
     if astTypeKind(ast,id)!=4 || astEdgeLen(ast,args)!=1:
-        throw Error("Failure", "generic instance shape")
+        throw "generic instance shape"
     let arr=astEdgeGet(ast,args,0)
     if astTypeKind(ast,arr)!=1 || astTypeKind(ast,astTypeElement(ast,arr))!=2 || astTypeID(ast,base)!=id:
-        throw Error("Failure", "nested type identity")
+        throw "nested type identity"
     let tuple=astInstanceTypeID(ast,"opaque_tuple",6,"Tuple",[astTypeID(ast,"int"),id])
     let call=astInstanceTypeID(ast,"opaque_callable",5,"Callable",[id,astTypeID(ast,"string")])
     let sum=astInstanceTypeID(ast,"opaque_sum",7,"Result",[id,astTypeID(ast,"string")])
     if astTypeKind(ast,tuple)!=6 || astTypeKind(ast,call)!=5 || astTypeKind(ast,sum)!=7:
-        throw Error("Failure", "type kind")
+        throw "type kind"
     if astEdgeGet(ast,compilerPackedGet(ast.typeArguments,tuple-1),1)!=id || astEdgeGet(ast,compilerPackedGet(ast.typeArguments,call-1),0)!=id || astEdgeGet(ast,compilerPackedGet(ast.typeArguments,sum-1),0)!=id:
-        throw Error("Failure", "shared child ID")
+        throw "shared child ID"
     let voidOwner="__tj_local_callable_type_0_void"
     let voidCall=astInstanceTypeID(ast,"opaque_void",5,voidOwner,[11])
     if astEdgeGet(ast,compilerPackedGet(ast.typeArguments,voidCall-1),0)!=11 || astTypeKind(ast,astTypeID(ast,base+"_arguments"))!=3:
-        throw Error("Failure", "ABI spelling classification")
+        throw "ABI spelling classification"
     let alias=astInstanceTypeID(ast,"opaque_alias",4,owner,[arr])
     if alias!=id || astTypeID(ast,"opaque_alias")!=id:
-        throw Error("Failure", "structural alias identity")
+        throw "structural alias identity"
     # Owner identity lives in the instance interning key, not a duplicate column.
     let otherOwner="__tj_local_ns_4_beta_Box"
     let distinct=astInstanceTypeID(ast,"opaque_beta",4,otherOwner,[arr])
     if distinct==id || astTypeID(ast,"opaque_beta")!=distinct:
-        throw Error("Failure", "distinct owner identity")
+        throw "distinct owner identity"
     let otherAlias=astInstanceTypeID(ast,"opaque_beta_alias",4,otherOwner,[arr])
     if otherAlias!=distinct || astTypeID(ast,"opaque_beta_alias")!=distinct:
-        throw Error("Failure", "distinct owner alias identity")
+        throw "distinct owner alias identity"
     let reversed=astInstanceTypeID(ast,"opaque_tuple_reversed",6,"Tuple",[id,astTypeID(ast,"int")])
     if reversed==tuple || astEdgeGet(ast,compilerPackedGet(ast.typeArguments,reversed-1),0)!=id:
-        throw Error("Failure", "ordered argument identity")
+        throw "ordered argument identity"
     let encoded="__tj_local_template_5_Tuple_696e74_696e74"
     let decoded=astTypeID(ast,encoded)
     if getEnv("TJ_COMPILER_TYPE_DECODE")=="1":
         if astTypeKind(ast,decoded)!=6:
-            throw Error("Failure", "legacy explicit decoding")
+            throw "legacy explicit decoding"
     elif astTypeKind(ast,decoded)!=3:
-        throw Error("Failure", "implicit ABI decoding")
+        throw "implicit ABI decoding"
     println("Structural generic type model: PASS")
 '''
 def run(args,env=BASE):

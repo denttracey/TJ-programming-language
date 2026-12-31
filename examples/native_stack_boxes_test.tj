@@ -22,5 +22,5 @@ fn main():
     let f: map[float64]int = {2.5: 23}
     let b: map[bool]int = {true: 29}
     if total != 69500 || a[0] != 40 || a[1] != 99 || mapLookup(m, 2) != 17 || floatLookup(f, 2.5) != 23 || boolLookup(b, true) != 29:
-        throw Error("Failure", "stack box result changed")
+        throw "stack box result changed"
     println(total, a[0], a[1], escape(123), mapLookup(m, 2), floatLookup(f, 2.5), boolLookup(b, true))

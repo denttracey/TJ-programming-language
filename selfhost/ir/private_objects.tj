@@ -187,8 +187,8 @@ fn sirVirtualExecute(s: SIRVirtualState, f: SIRFunction, params: []int, depth: i
             r = sirVirtualRef(2,sirVirtualID(args[0]))
         elif op == "null":
             r = sirVirtualRef(4,0)
-        elif op=="string.new" || op=="widen" || op=="runtime.call" || op=="unbox":
-            if getEnv("TJ_COMPILER_NATIVE_AGGREGATE_REFS")!="1" || (op=="runtime.call" && sirInstLiteral(f.typeArena,ins)!="len"):
+        elif op=="string.new" || op=="widen" || op=="runtime.call" || op=="packed.raw" || op=="unbox":
+            if getEnv("TJ_COMPILER_NATIVE_AGGREGATE_REFS")!="1" || ((op=="runtime.call" || op=="packed.raw") && sirInstLiteral(f.typeArena,ins)!="len"):
                 return sirVirtualBad()
             let ids:[]int=[]int{}
             for a in args:
@@ -766,7 +766,7 @@ fn sirShortenRootsScratch(f: SIRFunction, scratch: SIRRootScratch, last: bytearr
     compilerPackedFill(future,f.nextID,0)
     while len(types)<f.nextID:
         push(types,"")
-    let loopLocal=getEnv("TJ_COMPILER_LOOP_ROOT_LIFETIME")=="1"
+    let loopLocal=getEnv("TJ_COMPILER_LOOP_ROOT_LIFETIME")
     let crossBlock=getEnv("TJ_COMPILER_CROSS_BLOCK_LIFETIME")=="1"
     var paramRoots = 0
     var i = 0
@@ -831,7 +831,7 @@ fn sirShortenRootsScratch(f: SIRFunction, scratch: SIRRootScratch, last: bytearr
                                 if !proofReady:
                                     acyclic=sirRootFutureUses(f,b,scratch,future)
                                     proofReady=true
-                                if (acyclic && compilerPackedGet(future,value)!=b+1) || (!acyclic && loopLocal && sirLocalRootDefinition(f,value,b,at) && sirRootCanClearScratch(f,value,b,at,scratch)) || (crossBlock && value>=sirVectorLen(f.signature.paramIDs) && sirRootCanClearScratch(f,value,b,at,scratch)):
+                                if (acyclic && compilerPackedGet(future,value)!=b+1) || (!acyclic && loopLocal!="0" && sirLocalRootDefinition(f,value,b,at,loopLocal!="1") && sirRootCanClearScratch(f,value,b,at,scratch)) || (crossBlock && value>=sirVectorLen(f.signature.paramIDs) && sirRootCanClearScratch(f,value,b,at,scratch)):
                                     compilerPackedPush(positions, at)
                                     compilerPackedPush(values, value)
                         j += 1
@@ -996,6 +996,18 @@ fn sirPromoteOneCFGArray(f: SIRFunction) -> SIRFunction:
         if sirVerifyFast(out).ok:
             return out
     return f
+
+# Apply only this bounded proof to extended typed graphs.
+fn sirPromoteTracedArrays(f:SIRFunction)->SIRFunction:
+    if len(f.blocks)>48 || f.nextID>384:
+        return f
+    var current=f
+    for round in 0..8:
+        let next=sirPromoteTracedArray(current)
+        if next.nextID==current.nextID:
+            break
+        current=next
+    return current
 
 # Bounded managed arrays use independent traced slots, never stack V pointers.
 fn sirPromoteTracedArray(f: SIRFunction) -> SIRFunction:
@@ -1335,7 +1347,7 @@ fn sirNativeAggregateClones(candidates:[]SIRFunction,registry:SIRRegistry,access
         while i<compilerPackedLen(f.blocks[0].instructions):
             let ins=compilerPackedGet(f.blocks[0].instructions,i)
             let op=sirOpcodeName(sirInstOp(f.typeArena,ins))
-            if !(op=="root" || op=="box" || op=="const" || op=="add" || op=="sub" || op=="mul" || op=="neg" || op=="not" || sirCompare(op) || op=="field.read" || op=="poll" || op=="object.new" || op=="object.new.scalar" || (len(mutations)>0 && (op=="field.write" || op=="field.write.scalar")) || (hasRefs && len(mutations)==0 && (op=="unbox" || op=="widen" || op=="array.read" || (op=="runtime.call" && sirInstLiteral(f.typeArena,ins)=="len"))) || (op=="string.new" && getEnv("TJ_COMPILER_NATIVE_AGGREGATE_REFS")=="1")):
+            if !(op=="root" || op=="box" || op=="const" || op=="add" || op=="sub" || op=="mul" || op=="neg" || op=="not" || sirCompare(op) || op=="field.read" || op=="poll" || op=="object.new" || op=="object.new.scalar" || (len(mutations)>0 && (op=="field.write" || op=="field.write.scalar")) || (hasRefs && len(mutations)==0 && (op=="unbox" || op=="widen" || op=="array.read" || ((op=="runtime.call" || op=="packed.raw") && sirInstLiteral(f.typeArena,ins)=="len"))) || (op=="string.new" && getEnv("TJ_COMPILER_NATIVE_AGGREGATE_REFS")=="1")):
                 ok=false
                 break
             i+=1

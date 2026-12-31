@@ -22,7 +22,7 @@ for n in N:
             expected+=a[0]+a[-1]+a[i]
             lines.append(f'    checksum += array{n}({x}, {literal(i)})')
         else:
-            lines.extend(['    try:',f'        array{n}({x}, {literal(i)})','        throw Error("Failure", "expected bounds error")','    catch err:','        if toString(err) != "array index out of range":','            throw err'])
+            lines.extend(['    try:',f'        array{n}({x}, {literal(i)})','        throw "expected bounds error"','    catch err:','        if toString(err) != "array index out of range":','            throw err'])
 lines.append('    println(checksum)')
 def run(args,env=base):
     p=subprocess.run([str(a) for a in args],env=env,text=True,capture_output=True,timeout=180)

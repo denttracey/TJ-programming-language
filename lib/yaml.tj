@@ -94,7 +94,7 @@ private fn quoteEnd(data:bytes,start:int,end:int)->int:
                 return i+1
         else:
             i+=1
-    throw Error("Failure", "YAML unterminated quoted scalar")
+    throw "YAML unterminated quoted scalar"
     return end
 
 # A quote inside a plain word is ordinary text (e.g. don't).
@@ -120,7 +120,7 @@ private fn contentEnd(data:bytes,start:int,end:int)->int:
     while i<end:
         let c=data[i]
         if c==35 && i>start && data[i-1]==44:
-            throw Error("Failure", "YAML comment requires separation")
+            throw "YAML comment requires separation"
         if c==35 && (i==start || yaml::white(data[i-1])):
             return yaml::right(data,start,i)
         if (c==34 || c==39) && yaml::tokenStart(data,start,i):
@@ -145,7 +145,7 @@ private fn peek(p:yaml::Parser)->yaml::Line:
             p.pos=l.next
             continue
         if first!=l.start && (yaml::dash(p.data,first,l.end) || yaml::separator(p.data,first,l.end)>=0):
-            throw Error("Failure", "YAML tab indentation")
+            throw "YAML tab indentation"
         var end=l.end
         var next=l.next
         var i=first
@@ -165,9 +165,9 @@ private fn peek(p:yaml::Parser)->yaml::Line:
                     while scan<stop:
                         let continued=yaml::rawLine(p.data,scan)
                         if yaml::startMarker(p.data,continued) || yaml::endMarker(p.data,continued):
-                            throw Error("Failure", "YAML document boundary in quoted scalar")
+                            throw "YAML document boundary in quoted scalar"
                         if (yaml::separator(p.data,first,i)>=0 || yaml::dash(p.data,first,i)) && continued.indent<=l.indent && yaml::left(p.data,continued.start,continued.end)<continued.end:
-                            throw Error("Failure", "YAML quoted continuation indentation")
+                            throw "YAML quoted continuation indentation"
                         end=continued.end
                         next=continued.next
                         scan=continued.next
@@ -183,7 +183,7 @@ private fn emptyGraph()->yaml::Graph:
 private fn graphEdge(p:yaml::Parser,id:int):
     if p.graph_depth==0:
         if p.graph.root>=0:
-            throw Error("Failure", "YAML multiple graph roots")
+            throw "YAML multiple graph roots"
         p.graph.root=id
     else:
         push(p.graph.nodes[p.graph_stack[p.graph_depth-1]].children,id)
@@ -205,16 +205,16 @@ private fn graphTagURI(tag:string)->string:
 
 private fn graphNode(p:yaml::Parser,kind:string,value:string,style:string)->int:
     if len(p.graph.nodes)>=32768:
-        throw Error("Failure", "YAML graph node limit")
+        throw "YAML graph node limit"
     let id=len(p.graph.nodes)
     var tag=p.pending_tag
     if tag.startswith("!!"):
-        tag="tag:yaml.org,2002:"+tag.slice(2, len(tag)-2)
+        tag="tag:yaml.org,2002:"+substr(tag,2,len(tag)-2)
     tag=yaml::graphTagURI(tag)
     push(p.graph.nodes,yaml::GraphNode{kind:kind,tag:tag,anchor:p.pending_anchor,value:value,style:style,children:[]int{}})
     if p.pending_anchor!="":
         if !mapHas(p.graph_anchors,p.pending_anchor) && len(p.graph_anchors)>=128:
-            throw Error("Failure", "YAML anchor limit")
+            throw "YAML anchor limit"
         p.graph_anchors[p.pending_anchor]=id
     p.pending_tag=""
     p.pending_anchor=""
@@ -224,12 +224,12 @@ private fn graphNode(p:yaml::Parser,kind:string,value:string,style:string)->int:
 private fn graphAnchor(p:yaml::Parser,name:string):
     if p.graph_mode:
         if p.pending_anchor!="":
-            throw Error("Failure", "YAML duplicate anchor")
+            throw "YAML duplicate anchor"
         p.pending_anchor=name
 
 private fn graphTag(p:yaml::Parser,tag:string):
     if p.pending_tag!="":
-        throw Error("Failure", "YAML duplicate tag")
+        throw "YAML duplicate tag"
     p.pending_tag=tag
 
 private fn graphScalar(p:yaml::Parser,value:string,style:string):
@@ -240,7 +240,7 @@ private fn graphScalar(p:yaml::Parser,value:string,style:string):
 
 private fn emit(p:yaml::Parser,data:bytes):
     if len(data)>1048576-len(p.out):
-        throw Error("Failure", "YAML output limit")
+        throw "YAML output limit"
     if p.graph_mode:
         let doc=json::parse(data)
         if json::kind(doc)=="string":
@@ -253,7 +253,7 @@ private fn emit(p:yaml::Parser,data:bytes):
 
 private fn put(p:yaml::Parser,c:int):
     if len(p.out)>=1048576:
-        throw Error("Failure", "YAML output limit")
+        throw "YAML output limit"
     if p.graph_mode:
         if c==91 || c==123:
             var kind="sequence"
@@ -268,14 +268,14 @@ private fn put(p:yaml::Parser,c:int):
             p.graph_depth+=1
         elif c==93 || c==125:
             if p.graph_depth==0:
-                throw Error("Failure", "YAML graph stack underflow")
+                throw "YAML graph stack underflow"
             p.graph_depth-=1
     p.out.append(c)
 
 private fn node(p:yaml::Parser,depth:int):
     p.nodes+=1
     if p.nodes>32768 || depth>48:
-        throw Error("Failure", "YAML node or nesting limit")
+        throw "YAML node or nesting limit"
 
 private fn hexDigit(c:int)->int:
     if c>=48 && c<=57:
@@ -288,20 +288,20 @@ private fn hexDigit(c:int)->int:
 
 private fn hexValue(data:bytes,start:int,count:int,end:int)->int:
     if start+count>end:
-        throw Error("Failure", "YAML truncated Unicode escape")
+        throw "YAML truncated Unicode escape"
     var n=0
     var i=start
     while i<start+count:
         let d=yaml::hexDigit(data[i])
         if d<0:
-            throw Error("Failure", "YAML invalid hex escape")
+            throw "YAML invalid hex escape"
         n=n*16+d
         i+=1
     return n
 
 private fn appendScalar(out:bytearray,n:int):
     if n<0 || n>1114111 || (n>=55296 && n<=57343):
-        throw Error("Failure", "YAML invalid Unicode scalar")
+        throw "YAML invalid Unicode scalar"
     if n<128:
         out.append(n)
     elif n<2048:
@@ -367,7 +367,7 @@ private fn quoted(data:bytes,i:int,end:int)->string:
             out.append(c)
             continue
         if j>=end-1:
-            throw Error("Failure", "YAML truncated escape")
+            throw "YAML truncated escape"
         let esc=data[j]
         if esc==10 || esc==13:
             j=yaml::quotedBreak(data,j,end-1,out,true)
@@ -412,15 +412,15 @@ private fn quoted(data:bytes,i:int,end:int)->string:
             # Accept JSON surrogate-pair input as a compatibility extension.
             if esc==117 && n>=55296 && n<=56319:
                 if yaml::byteAt(data,j)!=92 || yaml::byteAt(data,j+1)!=117:
-                    throw Error("Failure", "YAML unpaired surrogate")
+                    throw "YAML unpaired surrogate"
                 let low=yaml::hexValue(data,j+2,4,end-1)
                 if low<56320 || low>57343:
-                    throw Error("Failure", "YAML invalid surrogate pair")
+                    throw "YAML invalid surrogate pair"
                 n=65536+(n-55296)*1024+low-56320
                 j+=6
             yaml::appendScalar(out,n)
         else:
-            throw Error("Failure", "YAML unknown double-quoted escape")
+            throw "YAML unknown double-quoted escape"
     return out.freeze().decode()
 
 # Block mapping separators must be followed by separation or end of line.
@@ -450,17 +450,17 @@ private fn dash(data:bytes,start:int,end:int)->bool:
 private fn key(data:bytes,i:int,end:int)->string:
     let j=yaml::right(data,i,end)
     if j<=i:
-        throw Error("Failure", "YAML empty implicit key")
+        throw "YAML empty implicit key"
     let c=data[i]
     if c==34 || c==39:
         if yaml::quoteEnd(data,i,j)!=j:
-            throw Error("Failure", "YAML invalid quoted key")
+            throw "YAML invalid quoted key"
         return yaml::quoted(data,i,j)
     if c==91 || c==123 || (c==63 && (i+1==j || yaml::white(data[i+1]))) || c==38 || c==42 || c==33 || c==37 || c==64 || c==96:
-        throw Error("Failure", "YAML unsupported complex key, tag or anchor")
+        throw "YAML unsupported complex key, tag or anchor"
     let k=yaml::text(data,i,j)
     if k=="<<":
-        throw Error("Failure", "YAML merge keys unsupported")
+        throw "YAML merge keys unsupported"
     return k
 
 private fn projectedKeyAt(p:yaml::Parser,i:int,end:int,depth:int)->string:
@@ -473,38 +473,38 @@ private fn projectedKeyAt(p:yaml::Parser,i:int,end:int,depth:int)->string:
         let name=yaml::text(p.data,i+1,last)
         let begin=yaml::left(p.data,last,stop)
         if yaml::byteAt(p.data,begin)==42 || yaml::byteAt(p.data,begin)==38:
-            throw Error("Failure", "YAML duplicate anchor or property on alias")
+            throw "YAML duplicate anchor or property on alias"
         let value=yaml::projectedKeyAt(p,begin,stop,depth+1)
         let encoded=json::quote(value)
         if !mapHas(p.anchors,name) && len(p.anchors)>=128:
-            throw Error("Failure", "YAML anchor limit")
+            throw "YAML anchor limit"
         if len(encoded)>1048576-p.anchor_bytes:
-            throw Error("Failure", "YAML anchor storage limit")
+            throw "YAML anchor storage limit"
         p.anchor_bytes+=len(encoded)
         p.anchors[name]=encoded
         return value
     if p.data[i]==42:
         let last=yaml::anchorEnd(p.data,i+1,stop)
         if last!=stop:
-            throw Error("Failure", "YAML invalid key alias")
+            throw "YAML invalid key alias"
         let name=yaml::text(p.data,i+1,last)
         if !mapHas(p.anchors,name):
-            throw Error("Failure", "YAML unknown key alias")
+            throw "YAML unknown key alias"
         let doc=json::parse(p.anchors[name])
         if json::kind(doc)!="string":
-            throw Error("Failure", "YAML nonstring key alias")
+            throw "YAML nonstring key alias"
         p.alias_count+=1
         if p.alias_count>4096:
-            throw Error("Failure", "YAML alias limit")
+            throw "YAML alias limit"
         return json::stringValue(doc)
     if p.data[i]==33:
         let last=yaml::tagEnd(p.data,i,stop)
         let tag=yaml::coreTag(p,i,last)
         if tag!="!!str" && tag!="!":
-            throw Error("Failure", "YAML unsupported key tag")
+            throw "YAML unsupported key tag"
         return yaml::projectedKeyAt(p,yaml::left(p.data,last,stop),stop,depth+1)
     if yaml::dash(p.data,i,stop):
-        throw Error("Failure", "YAML complex key not representable")
+        throw "YAML complex key not representable"
     return yaml::key(p.data,i,stop)
 
 private fn projectedKey(p:yaml::Parser,i:int,end:int)->string:
@@ -515,7 +515,7 @@ private fn projectedKey(p:yaml::Parser,i:int,end:int)->string:
         else:
             let next=yaml::flow(p,i,stop,0)
             if yaml::left(p.data,next,stop)!=stop:
-                throw Error("Failure", "YAML trailing graph key")
+                throw "YAML trailing graph key"
         return intToString(len(p.graph.nodes))
     return yaml::projectedKeyAt(p,i,end,0)
 
@@ -530,7 +530,7 @@ private fn blockKey(p:yaml::Parser,i:int,end:int)->string:
         if c==34 || c==39 || c==38 || c==42 || c==33 || c==91 || c==123:
             return yaml::projectedKey(p,i,stop)
         if c==37 || c==64 || c==96 || yaml::question(p.data,i,stop) || yaml::dash(p.data,i,stop):
-            throw Error("Failure", "YAML invalid block key")
+            throw "YAML invalid block key"
         yaml::graphScalar(p,yaml::text(p.data,i,stop),"plain")
     return intToString(len(p.graph.nodes))
 
@@ -546,9 +546,9 @@ private fn parseField(p:yaml::Parser,seen:map[string]bool,k:string):
         p.out.append(58)
         return
     if mapHas(seen,k):
-        throw Error("Failure", "YAML duplicate mapping key: "+k)
+        throw "YAML duplicate mapping key: "+k
     if len(seen)>=4096:
-        throw Error("Failure", "YAML mapping size limit")
+        throw "YAML mapping size limit"
     if len(seen)>0:
         yaml::put(p,44)
     seen[k]=true
@@ -589,7 +589,7 @@ private fn coreNumber(text:string)->string:
             if d<0 || d>=base:
                 return ""
             if v>(9223372036854775807-d)/base:
-                throw Error("Failure", "YAML integer outside supported range")
+                throw "YAML integer outside supported range"
             v=v*base+d
             i+=1
         return toString(v)
@@ -644,10 +644,10 @@ private fn tagEnd(data:bytes,i:int,end:int)->int:
         stop+=1
         while stop<end && data[stop]!=62:
             if yaml::white(data[stop]):
-                throw Error("Failure", "YAML invalid verbatim tag")
+                throw "YAML invalid verbatim tag"
             stop+=1
         if stop>=end:
-            throw Error("Failure", "YAML unterminated verbatim tag")
+            throw "YAML unterminated verbatim tag"
         return stop+1
     while stop<end && !yaml::white(data[stop]) && data[stop]!=44 && data[stop]!=93 && data[stop]!=125 && data[stop]!=91 && data[stop]!=123:
         stop+=1
@@ -657,9 +657,9 @@ private fn coreTag(p:yaml::Parser,i:int,end:int)->string:
     let tag=yaml::text(p.data,i,end)
     let prefix="tag:yaml.org,2002:"
     if tag.startswith("!<") && tag.endswith(">"):
-        let uri=tag.slice(2, len(tag)-3)
+        let uri=substr(tag,2,len(tag)-3)
         if uri.startswith(prefix):
-            return "!!"+uri.slice(len(prefix), len(uri)-len(prefix))
+            return "!!"+substr(uri,len(prefix),len(uri)-len(prefix))
         if p.graph_mode:
             return uri
         return tag
@@ -670,21 +670,21 @@ private fn coreTag(p:yaml::Parser,i:int,end:int)->string:
     while last<len(raw) && raw[last]!=33:
         last+=1
     var handle="!"
-    var suffix=tag.slice(1, len(tag)-1)
+    var suffix=substr(tag,1,len(tag)-1)
     if last<len(raw):
         handle=yaml::text(raw,0,last+1)
         suffix=yaml::text(raw,last+1,len(raw))
     if mapHas(p.tag_handles,handle):
         let uri=p.tag_handles[handle]+suffix
         if uri.startswith(prefix):
-            return "!!"+uri.slice(len(prefix), len(uri)-len(prefix))
+            return "!!"+substr(uri,len(prefix),len(uri)-len(prefix))
         if p.graph_mode:
             return uri
-        throw Error("Failure", "YAML unsupported application tag URI")
+        throw "YAML unsupported application tag URI"
     if handle=="!!":
         return tag
     if handle!="!":
-        throw Error("Failure", "YAML undeclared tag handle")
+        throw "YAML undeclared tag handle"
     return tag
 
 # The safe loader recognizes document-local handles, but only constructs
@@ -697,20 +697,20 @@ private fn registerTag(p:yaml::Parser,i:int,end:int):
     let handle=yaml::text(p.data,start,stop)
     let begin=yaml::left(p.data,stop,end)
     if handle=="" || !handle.startswith("!") || !handle.endswith("!") || begin>=end:
-        throw Error("Failure", "YAML invalid tag directive")
+        throw "YAML invalid tag directive"
     let raw=handle.encode()
     var j=1
     while j+1<len(raw):
         let c=raw[j]
         if !yaml::digit(c) && !(c>=65 && c<=90) && !(c>=97 && c<=122) && c!=45:
-            throw Error("Failure", "YAML invalid tag handle")
+            throw "YAML invalid tag handle"
         j+=1
     if mapHas(p.tag_handles,handle) || len(p.tag_handles)>=128:
-        throw Error("Failure", "YAML duplicate or excessive tag directive")
+        throw "YAML duplicate or excessive tag directive"
     j=begin
     while j<end:
         if yaml::white(p.data[j]):
-            throw Error("Failure", "YAML invalid tag prefix")
+            throw "YAML invalid tag prefix"
         j+=1
     p.tag_handles[handle]=yaml::text(p.data,begin,end)
 
@@ -720,18 +720,18 @@ private fn taggedScalar(p:yaml::Parser,i:int,end:int):
     let stop=yaml::tagEnd(p.data,i,end)
     let tag=yaml::coreTag(p,i,stop)
     if stop<end && !yaml::white(p.data[stop]):
-        throw Error("Failure", "YAML invalid tag separation")
+        throw "YAML invalid tag separation"
     let begin=yaml::left(p.data,stop,end)
     var value=""
     if begin<end:
         let c=p.data[begin]
         if c==34 || c==39:
             if yaml::quoteEnd(p.data,begin,end)!=end:
-                throw Error("Failure", "YAML trailing tagged scalar data")
+                throw "YAML trailing tagged scalar data"
             value=yaml::quoted(p.data,begin,end)
         else:
             if c==91 || c==123 || c==38 || c==42 || c==33 || c==124 || c==62 || yaml::separator(p.data,begin,end)>=0 || yaml::dash(p.data,begin,end):
-                throw Error("Failure", "YAML unsupported tagged node")
+                throw "YAML unsupported tagged node"
             value=yaml::text(p.data,begin,end)
     if tag=="!!str" || tag=="!":
         yaml::emit(p,json::quote(value))
@@ -748,7 +748,7 @@ private fn taggedScalar(p:yaml::Parser,i:int,end:int):
             return
     if tag=="!!int" || tag=="!!float":
         if tag=="!!float" && (value.startswith("0x") || value.startswith("0o")):
-            throw Error("Failure", "YAML invalid explicit float")
+            throw "YAML invalid explicit float"
         var number=yaml::coreNumber(value)
         if number!="":
             let fraction=number.find(".")>=0 || number.find("e")>=0 || number.find("E")>=0
@@ -760,7 +760,7 @@ private fn taggedScalar(p:yaml::Parser,i:int,end:int):
                     number+=".0"
                 yaml::emit(p,number.encode())
                 return
-    throw Error("Failure", "YAML unsupported tag or invalid tagged scalar: "+tag)
+    throw "YAML unsupported tag or invalid tagged scalar: "+tag
 
 private fn scalar(p:yaml::Parser,i:int,end:int):
     let c=p.data[i]
@@ -769,7 +769,7 @@ private fn scalar(p:yaml::Parser,i:int,end:int):
         return
     if c==34 || c==39:
         if yaml::quoteEnd(p.data,i,end)!=end:
-            throw Error("Failure", "YAML trailing quoted scalar data")
+            throw "YAML trailing quoted scalar data"
         if p.graph_mode:
             var style="double"
             if c==39:
@@ -779,17 +779,17 @@ private fn scalar(p:yaml::Parser,i:int,end:int):
             yaml::emit(p,json::quote(yaml::quoted(p.data,i,end)))
         return
     if c==38 || c==42 || c==33 || c==37 || c==64 || c==96 || c==124 || c==62 || (c==63 && (i+1==end || yaml::white(p.data[i+1]))) || c==93 || c==125 || c==44:
-        throw Error("Failure", "YAML unsupported anchor, alias, tag or scalar syntax")
+        throw "YAML unsupported anchor, alias, tag or scalar syntax"
     if yaml::separator(p.data,i,end)>=0 || yaml::dash(p.data,i,end):
-        throw Error("Failure", "YAML invalid plain scalar")
+        throw "YAML invalid plain scalar"
     let s=yaml::text(p.data,i,end)
     if s=="---" || s=="...":
-        throw Error("Failure", "YAML unexpected document marker")
+        throw "YAML unexpected document marker"
     if p.graph_mode:
         yaml::graphScalar(p,s,"plain")
         return
     if s==".nan" || s==".NaN" || s==".NAN" || s.lower()==".inf" || s.lower()=="+.inf" || s.lower()=="-.inf":
-        throw Error("Failure", "YAML nonfinite number is not representable in JSON document")
+        throw "YAML nonfinite number is not representable in JSON document"
     if s=="null" || s=="Null" || s=="NULL" || s=="~":
         yaml::emit(p,"null".encode())
     elif s=="true" || s=="True" || s=="TRUE":
@@ -810,17 +810,17 @@ private fn anchorEnd(data:bytes,start:int,end:int)->int:
     while i<end && !yaml::white(data[i]) && data[i]!=44 && data[i]!=91 && data[i]!=93 && data[i]!=123 && data[i]!=125:
         i+=1
     if i<=start || i-start>128:
-        throw Error("Failure", "YAML invalid anchor name")
+        throw "YAML invalid anchor name"
     return i
 
 private fn storeAnchor(p:yaml::Parser,name:string,offset:int):
     if p.graph_mode:
         return
     if !mapHas(p.anchors,name) && len(p.anchors)>=128:
-        throw Error("Failure", "YAML anchor limit")
+        throw "YAML anchor limit"
     let size=len(p.out)-offset
     if size>1048576-p.anchor_bytes:
-        throw Error("Failure", "YAML anchor storage limit")
+        throw "YAML anchor storage limit"
     p.anchor_bytes+=size
     p.anchors[name]=bytesSlice(p.out.freeze(),offset,size)
 
@@ -828,20 +828,20 @@ private fn alias(p:yaml::Parser,name:string):
     p.alias_count+=1
     if p.graph_mode:
         if p.alias_count>4096 || !mapHas(p.graph_anchors,name) || p.pending_anchor!="" || p.pending_tag!="":
-            throw Error("Failure", "YAML invalid graph alias")
+            throw "YAML invalid graph alias"
         yaml::graphEdge(p,p.graph_anchors[name])
         p.out.append(48)
         return
     if p.alias_count>4096 || !mapHas(p.anchors,name):
-        throw Error("Failure", "YAML unknown, recursive or excessive alias")
+        throw "YAML unknown, recursive or excessive alias"
     yaml::emit(p,p.anchors[name])
 
 private fn taggedCollection(p:yaml::Parser,tag:string,before:int):
     if len(p.out)<=before:
-        throw Error("Failure", "YAML missing tagged collection")
+        throw "YAML missing tagged collection"
     let c=p.out[before]
     if (tag=="!!seq" && c!=91) || (tag=="!!map" && c!=123):
-        throw Error("Failure", "YAML collection tag does not match node kind")
+        throw "YAML collection tag does not match node kind"
 
 private fn flowPair(data:bytes,start:int,end:int)->int:
     var i=start
@@ -887,7 +887,7 @@ private fn flow(p:yaml::Parser,start:int,end:int,depth:int)->int:
     yaml::node(p,depth)
     var i=yaml::left(p.data,start,end)
     if i>=end:
-        throw Error("Failure", "YAML missing flow value")
+        throw "YAML missing flow value"
     let c=p.data[i]
     if c==33:
         let stop=yaml::tagEnd(p.data,i,end)
@@ -899,7 +899,7 @@ private fn flow(p:yaml::Parser,start:int,end:int,depth:int)->int:
                 yaml::graphScalar(p,"","plain")
                 return begin
             if begin==stop:
-                throw Error("Failure", "YAML invalid tag separation")
+                throw "YAML invalid tag separation"
             return yaml::flow(p,begin,end,depth+1)
         if tag=="!!seq" || tag=="!!map":
             let before=len(p.out)
@@ -922,7 +922,7 @@ private fn flow(p:yaml::Parser,start:int,end:int,depth:int)->int:
         let stop=yaml::anchorEnd(p.data,i+1,end)
         let name=yaml::text(p.data,i+1,stop)
         if yaml::byteAt(p.data,yaml::left(p.data,stop,end))==42:
-            throw Error("Failure", "YAML alias cannot have an anchor")
+            throw "YAML alias cannot have an anchor"
         yaml::graphAnchor(p,name)
         let begin=yaml::left(p.data,stop,end)
         if p.graph_mode && (begin>=end || yaml::byteAt(p.data,begin)==44 || yaml::byteAt(p.data,begin)==93 || yaml::byteAt(p.data,begin)==125):
@@ -944,7 +944,7 @@ private fn flow(p:yaml::Parser,start:int,end:int,depth:int)->int:
         var count=0
         while i<end && p.data[i]!=close:
             if count>=4096:
-                throw Error("Failure", "YAML collection size limit")
+                throw "YAML collection size limit"
             if mapping:
                 var kstart=i
                 if p.graph_mode:
@@ -996,10 +996,10 @@ private fn flow(p:yaml::Parser,start:int,end:int,depth:int)->int:
             if i<end && p.data[i]==close:
                 break
             if i>=end || p.data[i]!=44:
-                throw Error("Failure", "YAML flow collection requires comma")
+                throw "YAML flow collection requires comma"
             i=yaml::left(p.data,i+1,end)
         if i>=end || p.data[i]!=close:
-            throw Error("Failure", "YAML unterminated flow collection")
+            throw "YAML unterminated flow collection"
         yaml::put(p,close)
         return i+1
     let begin=i
@@ -1008,11 +1008,11 @@ private fn flow(p:yaml::Parser,start:int,end:int,depth:int)->int:
     else:
         while i<end && p.data[i]!=44 && p.data[i]!=93 && p.data[i]!=125:
             if p.data[i]==91 || p.data[i]==123 || (p.data[i]==58 && (i+1==end || yaml::white(p.data[i+1]))):
-                throw Error("Failure", "YAML invalid flow plain scalar")
+                throw "YAML invalid flow plain scalar"
             i+=1
     let stop=yaml::right(p.data,begin,i)
     if stop<=begin:
-        throw Error("Failure", "YAML empty flow value")
+        throw "YAML empty flow value"
     yaml::scalar(p,begin,stop)
     return i
 
@@ -1036,7 +1036,7 @@ private fn flowDepth(data:bytes,start:int,end:int,initial:int)->int:
 private fn plainAfter(p:yaml::Parser,i:int,end:int,depth:int,parent:int,forceString:bool):
     let original=p.data
     if yaml::dash(original,i,end) || yaml::separator(original,i,end)>=0:
-        throw Error("Failure", "YAML invalid plain scalar")
+        throw "YAML invalid plain scalar"
     let physical=yaml::rawLine(original,i)
     if end<yaml::right(original,i,physical.end):
         yaml::node(p,depth)
@@ -1072,7 +1072,7 @@ private fn plainAfter(p:yaml::Parser,i:int,end:int,depth:int,parent:int,forceStr
                 blanks-=1
         out.extend(bytesSlice(original,first,stop-first))
         if len(out)>1048576:
-            throw Error("Failure", "YAML plain scalar size limit")
+            throw "YAML plain scalar size limit"
         joined=true
         p.pos=l.next
         scan=l.next
@@ -1104,10 +1104,10 @@ private fn inlineValue(p:yaml::Parser,i:int,end:int,depth:int,parent:int):
                 let beforePeek=p.pos
                 let l=yaml::peek(p)
                 if l.indent<0 || yaml::startMarker(original,l) || yaml::endMarker(original,l):
-                    throw Error("Failure", "YAML unterminated flow collection")
+                    throw "YAML unterminated flow collection"
                 let first=original[l.start]
                 if c==91 && open==1 && first==58 && !explicitPair:
-                    throw Error("Failure", "YAML multiline implicit flow sequence key")
+                    throw "YAML multiline implicit flow sequence key"
                 if open==1 && yaml::question(original,l.start,l.end):
                     explicitPair=true
                 if previous==44:
@@ -1117,12 +1117,12 @@ private fn inlineValue(p:yaml::Parser,i:int,end:int,depth:int,parent:int):
                     while skipped<l.start:
                         let ignored=yaml::rawLine(original,skipped)
                         if yaml::byteAt(original,yaml::left(original,ignored.start,ignored.end))==35:
-                            throw Error("Failure", "YAML comment interrupts flow scalar")
+                            throw "YAML comment interrupts flow scalar"
                         skipped=ignored.next
                 if parent>=0 && l.indent<=parent && first!=93 && first!=125:
-                    throw Error("Failure", "YAML multiline flow indentation")
+                    throw "YAML multiline flow indentation"
                 if l.end-l.start+1>1048576-len(buf):
-                    throw Error("Failure", "YAML flow size limit")
+                    throw "YAML flow size limit"
                 buf.append(32)
                 buf.extend(bytesSlice(original,l.start,l.end-l.start))
                 open=yaml::flowDepth(original,l.start,l.end,open)
@@ -1131,13 +1131,13 @@ private fn inlineValue(p:yaml::Parser,i:int,end:int,depth:int,parent:int):
             p.data=buf.freeze()
             let next=yaml::flow(p,0,len(p.data),depth)
             if yaml::left(p.data,next,len(p.data))!=len(p.data):
-                throw Error("Failure", "YAML trailing flow data")
+                throw "YAML trailing flow data"
             p.data=original
             return
     if c==91 || c==123 || c==42 || c==38:
         let next=yaml::flow(p,i,end,depth)
         if yaml::left(p.data,next,end)!=end:
-            throw Error("Failure", "YAML trailing flow data")
+            throw "YAML trailing flow data"
     elif c==34 || c==39 || c==33:
         yaml::node(p,depth)
         yaml::scalar(p,i,end)
@@ -1162,7 +1162,7 @@ private fn blockString(p:yaml::Parser,i:int,end:int,parent:int):
         elif c>=49 && c<=57 && indicator==0:
             indicator=c-48
         else:
-            throw Error("Failure", "YAML invalid block scalar header")
+            throw "YAML invalid block scalar header"
         h+=1
     var indent=-1
     if indicator>0:
@@ -1179,10 +1179,10 @@ private fn blockString(p:yaml::Parser,i:int,end:int,parent:int):
         if l.start!=l.end:
             if indicator==0 && l.indent>parent:
                 if l.indent==0 && yaml::byteAt(p.data,l.start)==9:
-                    throw Error("Failure", "YAML tab in block scalar indentation")
+                    throw "YAML tab in block scalar indentation"
                 indent=l.indent
                 if leading>indent:
-                    throw Error("Failure", "YAML over-indented leading blank scalar line")
+                    throw "YAML over-indented leading blank scalar line"
             break
         if l.indent>leading:
             leading=l.indent
@@ -1200,7 +1200,7 @@ private fn blockString(p:yaml::Parser,i:int,end:int,parent:int):
             break
         if !blank && (indent<0 || l.indent<indent):
             if yaml::byteAt(p.data,l.start)==9:
-                throw Error("Failure", "YAML tab in block scalar indentation")
+                throw "YAML tab in block scalar indentation"
             break
         let hasNewline=l.next>l.end
         if blank:
@@ -1256,7 +1256,7 @@ private fn stringAfter(p:yaml::Parser,i:int,end:int,parent:int,depth:int,anchore
     let c=p.data[i]
     if c==38:
         if anchored:
-            throw Error("Failure", "YAML duplicate scalar anchor")
+            throw "YAML duplicate scalar anchor"
         let stop=yaml::anchorEnd(p.data,i+1,end)
         let name=yaml::text(p.data,i+1,stop)
         let before=len(p.out)
@@ -1267,7 +1267,7 @@ private fn stringAfter(p:yaml::Parser,i:int,end:int,parent:int,depth:int,anchore
     elif c==124 || c==62:
         yaml::blockString(p,i,end,parent)
     elif c==91 || c==123 || c==42 || c==33 || c==37 || c==64 || c==96 || c==93 || c==125 || c==44 || yaml::question(p.data,i,end):
-        throw Error("Failure", "YAML string tag requires a scalar")
+        throw "YAML string tag requires a scalar"
     else:
         yaml::plainAfter(p,i,end,depth,parent,true)
 
@@ -1288,11 +1288,11 @@ private fn valueAfter(p:yaml::Parser,i:int,end:int,parent:int,depth:int,indentle
         let name=yaml::text(p.data,i+1,stop)
         let begin=yaml::left(p.data,stop,end)
         if yaml::byteAt(p.data,begin)==42 || yaml::byteAt(p.data,begin)==38:
-            throw Error("Failure", "YAML duplicate anchor or property on alias")
+            throw "YAML duplicate anchor or property on alias"
         if begin==end:
             let next=yaml::peek(p)
             if next.indent>parent && yaml::byteAt(p.data,next.start)==38 && yaml::separator(p.data,next.start,next.end)<0:
-                throw Error("Failure", "YAML duplicate anchor on scalar")
+                throw "YAML duplicate anchor on scalar"
         yaml::graphAnchor(p,name)
         let before=len(p.out)
         yaml::node(p,depth)
@@ -1304,7 +1304,7 @@ private fn valueAfter(p:yaml::Parser,i:int,end:int,parent:int,depth:int,indentle
         let begin=yaml::left(p.data,stop,end)
         if p.graph_mode:
             if begin==stop && begin<end:
-                throw Error("Failure", "YAML invalid tag separation")
+                throw "YAML invalid tag separation"
             yaml::graphTag(p,tag)
             yaml::valueAfter(p,begin,end,parent,depth+1,indentless)
         elif tag=="!!seq" || tag=="!!map":
@@ -1319,7 +1319,7 @@ private fn valueAfter(p:yaml::Parser,i:int,end:int,parent:int,depth:int,indentle
             let name=yaml::text(p.data,begin+1,last)
             let body=yaml::left(p.data,last,end)
             if yaml::byteAt(p.data,body)==42 || yaml::byteAt(p.data,body)==38:
-                throw Error("Failure", "YAML invalid anchored tag")
+                throw "YAML invalid anchored tag"
             let original=p.data
             let buf=bytearray()
             buf.extend(bytesSlice(original,i,stop-i))
@@ -1349,14 +1349,14 @@ private fn parseMapping(p:yaml::Parser,first:yaml::Line,indent:int,depth:int):
         if yaml::question(p.data,l.start,l.end):
             let begin=yaml::left(p.data,l.start+1,l.end)
             if !p.graph_mode && (yaml::dash(p.data,begin,l.end) || yaml::separator(p.data,begin,l.end)>=0):
-                throw Error("Failure", "YAML complex explicit key not representable")
+                throw "YAML complex explicit key not representable"
             p.pos=l.next
             var name=""
             if p.graph_mode:
                 var spacing=l.start+1
                 while spacing<begin:
                     if p.data[spacing]==9 && (yaml::dash(p.data,begin,l.end) || yaml::separator(p.data,begin,l.end)>=0):
-                        throw Error("Failure", "YAML tab in compact explicit key")
+                        throw "YAML tab in compact explicit key"
                     spacing+=1
                 if yaml::dash(p.data,begin,l.end):
                     let nested=indent+begin-l.start
@@ -1381,7 +1381,7 @@ private fn parseMapping(p:yaml::Parser,first:yaml::Line,indent:int,depth:int):
                         p.pos=cont.next
                         cont=yaml::peek(p)
             else:
-                throw Error("Failure", "YAML complex explicit key not representable")
+                throw "YAML complex explicit key not representable"
             yaml::parseField(p,seen,name)
             l=yaml::peek(p)
             if l.indent==indent && yaml::colonIndicator(p.data,l.start,l.end):
@@ -1391,7 +1391,7 @@ private fn parseMapping(p:yaml::Parser,first:yaml::Line,indent:int,depth:int):
                     var space=l.start+1
                     while space<value:
                         if p.data[space]==9:
-                            throw Error("Failure", "YAML tab in compact block indentation")
+                            throw "YAML tab in compact block indentation"
                         space+=1
                     let nested=indent+value-l.start
                     yaml::parseSequence(p,yaml::Line{start:value,end:l.end,next:l.next,indent:nested},nested,depth+1)
@@ -1399,7 +1399,7 @@ private fn parseMapping(p:yaml::Parser,first:yaml::Line,indent:int,depth:int):
                     var spacing=l.start+1
                     while spacing<value:
                         if p.data[spacing]==9:
-                            throw Error("Failure", "YAML tab in compact explicit value")
+                            throw "YAML tab in compact explicit value"
                         spacing+=1
                     let nested=indent+value-l.start
                     yaml::parseMapping(p,yaml::Line{start:value,end:l.end,next:l.next,indent:nested},nested,depth+1)
@@ -1415,7 +1415,7 @@ private fn parseMapping(p:yaml::Parser,first:yaml::Line,indent:int,depth:int):
         var k=l.start
         while k<colon:
             if p.data[k]==10 || p.data[k]==13:
-                throw Error("Failure", "YAML multiline implicit block key")
+                throw "YAML multiline implicit block key"
             k+=1
         yaml::parseField(p,seen,yaml::blockKey(p,l.start,colon))
         p.pos=l.next
@@ -1430,7 +1430,7 @@ private fn parseSequence(p:yaml::Parser,first:yaml::Line,indent:int,depth:int):
     var count=0
     while l.indent==indent && yaml::dash(p.data,l.start,l.end):
         if count>=4096:
-            throw Error("Failure", "YAML sequence size limit")
+            throw "YAML sequence size limit"
         if count>0:
             yaml::put(p,44)
         count+=1
@@ -1439,7 +1439,7 @@ private fn parseSequence(p:yaml::Parser,first:yaml::Line,indent:int,depth:int):
             var space=l.start+1
             while space<i:
                 if p.data[space]==9:
-                    throw Error("Failure", "YAML tab in compact block indentation")
+                    throw "YAML tab in compact block indentation"
                 space+=1
         p.pos=l.next
         if i<l.end && yaml::dash(p.data,i,l.end):
@@ -1454,7 +1454,7 @@ private fn parseSequence(p:yaml::Parser,first:yaml::Line,indent:int,depth:int):
 private fn block(p:yaml::Parser,indent:int,depth:int):
     let l=yaml::peek(p)
     if l.indent!=indent:
-        throw Error("Failure", "YAML inconsistent indentation")
+        throw "YAML inconsistent indentation"
     if yaml::dash(p.data,l.start,l.end):
         yaml::parseSequence(p,l,indent,depth)
     elif yaml::question(p.data,l.start,l.end) || yaml::separator(p.data,l.start,l.end)>=0:
@@ -1467,7 +1467,7 @@ private fn block(p:yaml::Parser,indent:int,depth:int):
 # zero-byte signatures; decode to UTF-8 before the common syntax scanner.
 private fn unicodeUnit(data:bytes,start:int,width:int,little:bool)->int:
     if start<0 || start+width>len(data):
-        throw Error("Failure", "YAML truncated Unicode code unit")
+        throw "YAML truncated Unicode code unit"
     var value=0
     var i=0
     while i<width:
@@ -1480,7 +1480,7 @@ private fn unicodeUnit(data:bytes,start:int,width:int,little:bool)->int:
 
 private fn utf8Stream(data:bytes)->bytes:
     if len(data)>1048576:
-        throw Error("Failure", "YAML document too large")
+        throw "YAML document too large"
     var width=1
     var little=false
     var start=0
@@ -1522,23 +1522,23 @@ private fn utf8Stream(data:bytes)->bytes:
         if width==2 && n>=55296 && n<=56319:
             let low=yaml::unicodeUnit(data,i,2,little)
             if low<56320 || low>57343:
-                throw Error("Failure", "YAML invalid UTF-16 surrogate pair")
+                throw "YAML invalid UTF-16 surrogate pair"
             i+=2
             n=65536+(n-55296)*1024+low-56320
         yaml::appendScalar(out,n)
         if len(out)>1048576:
-            throw Error("Failure", "YAML decoded stream size limit")
+            throw "YAML decoded stream size limit"
     return out.freeze()
 
 private fn validateInput(data:bytes)->int:
     if len(data)>1048576:
-        throw Error("Failure", "YAML document too large")
+        throw "YAML document too large"
     # Validate the entire input, including comments and discarded whitespace.
     var i=0
     while i<len(data):
         let c=data[i]
         if (c<32 && c!=9 && c!=10 && c!=13) || c==127:
-            throw Error("Failure", "YAML invalid control character")
+            throw "YAML invalid control character"
         if c>=128:
             var width=0
             var lo=128
@@ -1558,20 +1558,20 @@ private fn validateInput(data:bytes)->int:
                 elif c==244:
                     hi=143
             else:
-                throw Error("Failure", "YAML invalid UTF-8")
+                throw "YAML invalid UTF-8"
             let second=yaml::byteAt(data,i+1)
             if second<lo || second>hi:
-                throw Error("Failure", "YAML invalid UTF-8")
+                throw "YAML invalid UTF-8"
             var j=2
             while j<width:
                 let tail=yaml::byteAt(data,i+j)
                 if tail<128 || tail>191:
-                    throw Error("Failure", "YAML invalid UTF-8")
+                    throw "YAML invalid UTF-8"
                 j+=1
             if c==194 && second<160 && second!=133:
-                throw Error("Failure", "YAML invalid C1 control character")
+                throw "YAML invalid C1 control character"
             if c==239 && second==191 && yaml::byteAt(data,i+2)>=190:
-                throw Error("Failure", "YAML invalid noncharacter")
+                throw "YAML invalid noncharacter"
             i+=width
         else:
             i+=1
@@ -1591,14 +1591,14 @@ private fn parseStreamMode(input:bytes,single:bool,graphMode:bool,graphs:[]yaml:
         # Suffixes can be repeated and do not themselves create documents.
         if yaml::endMarker(data,l):
             if l.end!=l.start+3:
-                throw Error("Failure", "YAML trailing document end data")
+                throw "YAML trailing document end data"
             p.pos=l.next
             l=yaml::peek(p)
             continue
         if single && (len(docs)>0 || len(graphs)>0):
-            throw Error("Failure", "YAML expected a single document")
+            throw "YAML expected a single document"
         if len(docs)+len(graphs)>=256:
-            throw Error("Failure", "YAML document count limit")
+            throw "YAML document count limit"
         p.out=bytearray()
         p.nodes=0
         p.anchors={}
@@ -1619,16 +1619,16 @@ private fn parseStreamMode(input:bytes,single:bool,graphMode:bool,graphs:[]yaml:
             let name=yaml::text(data,l.start,nameEnd)
             if name=="%YAML":
                 if version:
-                    throw Error("Failure", "YAML duplicate version directive")
+                    throw "YAML duplicate version directive"
                 version=true
                 let number=yaml::text(data,yaml::left(data,nameEnd,l.end),l.end)
                 if !number.startswith("1.") || len(number)<3:
-                    throw Error("Failure", "YAML invalid version directive")
+                    throw "YAML invalid version directive"
                 let digits=number.encode()
                 var digitIndex=2
                 while digitIndex<len(digits):
                     if !yaml::digit(digits[digitIndex]):
-                        throw Error("Failure", "YAML invalid version directive")
+                        throw "YAML invalid version directive"
                     digitIndex+=1
             elif name=="%TAG":
                 yaml::registerTag(p,nameEnd,l.end)
@@ -1636,7 +1636,7 @@ private fn parseStreamMode(input:bytes,single:bool,graphMode:bool,graphs:[]yaml:
             p.pos=l.next
             l=yaml::peek(p)
         if directive && !yaml::startMarker(data,l):
-            throw Error("Failure", "YAML directive requires document start")
+            throw "YAML directive requires document start"
         if yaml::startMarker(data,l):
             p.graph.explicit_start=true
             let begin=yaml::left(data,l.start+3,l.end)
@@ -1654,10 +1654,10 @@ private fn parseStreamMode(input:bytes,single:bool,graphMode:bool,graphs:[]yaml:
             yaml::block(p,l.indent,0)
         total+=len(p.out)
         if total>1048576:
-            throw Error("Failure", "YAML stream output limit")
+            throw "YAML stream output limit"
         if graphMode:
             if p.graph_depth!=0 || p.graph.root<0 || p.pending_anchor!="" || p.pending_tag!="":
-                throw Error("Failure", "YAML incomplete representation graph")
+                throw "YAML incomplete representation graph"
             push(graphs,p.graph)
         else:
             push(docs,json::parse(p.out.freeze()))
@@ -1665,7 +1665,7 @@ private fn parseStreamMode(input:bytes,single:bool,graphMode:bool,graphs:[]yaml:
         if graphMode && yaml::endMarker(data,l):
             p.graph.explicit_end=true
         if l.indent>=0 && !yaml::startMarker(data,l) && !yaml::endMarker(data,l):
-            throw Error("Failure", "YAML trailing data, unsupported multiline scalar or indentation")
+            throw "YAML trailing data, unsupported multiline scalar or indentation"
     return docs
 
 private fn parseStream(data:bytes,single:bool)->[]json::Document:
@@ -1696,7 +1696,7 @@ fn safe_load_all(data:bytes)->[]json::Document:
         let doc=yaml::construct_safe(graph)
         total+=len(doc.source)
         if total>1048576:
-            throw Error("Failure", "YAML constructed stream output limit")
+            throw "YAML constructed stream output limit"
         push(docs,doc)
     return docs
 
@@ -1704,7 +1704,7 @@ fn valid(data:bytes)->bool:
     try:
         yaml::parse(data)
         return true
-    catch err: Error:
+    catch err:string:
         return false
 
 # Emit strict JSON, which is also YAML 1.2 flow syntax. No extra serializer/runtime.
@@ -1748,7 +1748,7 @@ private struct Writer:
 
 private fn write(w:yaml::Writer,data:bytes):
     if len(data)>1048576-len(w.out):
-        throw Error("Failure", "YAML emitter output limit")
+        throw "YAML emitter output limit"
     w.out.extend(data)
 
 private fn spaces(w:yaml::Writer,n:int):
@@ -1825,7 +1825,7 @@ private fn collection(doc:json::Document)->bool:
 private fn writeNode(w:yaml::Writer,doc:json::Document,level:int,flow:bool):
     w.nodes+=1
     if level>48 || w.nodes>32768:
-        throw Error("Failure", "YAML emitter node or depth limit")
+        throw "YAML emitter node or depth limit"
     let kind=json::kind(doc)
     if kind=="object":
         let members=yaml::sortedMembers(doc,w.options.sort_keys)
@@ -1886,7 +1886,7 @@ private fn writeNode(w:yaml::Writer,doc:json::Document,level:int,flow:bool):
 # Explicit options variant because TJ has no Python-style keyword arguments.
 fn safe_dump_with(doc:json::Document,options:yaml::DumpOptions)->bytes:
     if options.indent<2 || options.indent>9:
-        throw Error("Failure", "YAML indentation must be 2 through 9")
+        throw "YAML indentation must be 2 through 9"
     let normalized=yaml::parse(yaml::stringify(doc))
     let w=yaml::Writer{out:bytearray(),options:options,nodes:0}
     if options.explicit_start:
@@ -1905,13 +1905,13 @@ fn safe_dump(doc:json::Document)->bytes:
 # Stream emission forces explicit starts, without mutating caller options.
 fn safe_dump_all_with(docs:[]json::Document,options:yaml::DumpOptions)->bytes:
     if len(docs)>256:
-        throw Error("Failure", "YAML document count limit")
+        throw "YAML document count limit"
     let opts=yaml::DumpOptions{default_flow_style:options.default_flow_style,sort_keys:options.sort_keys,indent:options.indent,explicit_start:true,explicit_end:options.explicit_end,allow_unicode:options.allow_unicode}
     let out=bytearray()
     for doc in docs:
         let data=yaml::safe_dump_with(doc,opts)
         if len(data)>1048576-len(out):
-            throw Error("Failure", "YAML stream output limit")
+            throw "YAML stream output limit"
         out.extend(data)
     return out.freeze()
 
@@ -1986,7 +1986,7 @@ fn resolved_tag(node:yaml::GraphNode)->string:
     if node.kind=="sequence":
         return "tag:yaml.org,2002:seq"
     if node.kind!="scalar":
-        throw Error("Failure", "YAML unknown graph node kind")
+        throw "YAML unknown graph node kind"
     if node.tag=="!" || node.style!="plain":
         return "tag:yaml.org,2002:str"
     return yaml::coreScalarTag(node.value)
@@ -2001,7 +2001,7 @@ private fn constructScalar(n:yaml::GraphNode)->bytes:
     if tag==prefix+"str" || tag=="!" || (tag=="" && n.style!="plain"):
         return json::quote(value)
     if tag!="" && tag!=prefix+"null" && tag!=prefix+"bool" && tag!=prefix+"int" && tag!=prefix+"float":
-        throw Error("Failure", "YAML unsafe or unsupported scalar tag: "+tag)
+        throw "YAML unsafe or unsupported scalar tag: "+tag
     if value=="" || value=="~" || value=="null" || value=="Null" || value=="NULL":
         if tag=="" || tag==prefix+"null":
             return "null".encode()
@@ -2010,20 +2010,20 @@ private fn constructScalar(n:yaml::GraphNode)->bytes:
             return value.lower().encode()
     let lower=value.lower()
     if yaml::coreScalarTag(value)==prefix+"float" && (lower==".nan" || lower==".inf" || lower=="+.inf" || lower=="-.inf"):
-        throw Error("Failure", "YAML nonfinite scalar cannot be constructed as JSON")
+        throw "YAML nonfinite scalar cannot be constructed as JSON"
     if tag==prefix+"float" && (value.startswith("0x") || value.startswith("0o")):
-        throw Error("Failure", "YAML invalid explicit float")
+        throw "YAML invalid explicit float"
     if tag=="" || tag==prefix+"int" || tag==prefix+"float":
         var number=yaml::coreNumber(value)
         if number!="":
             let fraction=number.find(".")>=0 || number.find("e")>=0 || number.find("E")>=0
             if tag==prefix+"int" && fraction:
-                throw Error("Failure", "YAML invalid integer")
+                throw "YAML invalid integer"
             if tag==prefix+"float" && !fraction:
                 number+=".0"
             return number.encode()
     if tag!="":
-        throw Error("Failure", "YAML invalid explicit scalar tag")
+        throw "YAML invalid explicit scalar tag"
     return json::quote(value)
 
 private struct GraphWriter:
@@ -2037,23 +2037,23 @@ private struct GraphWriter:
 
 private fn graphWrite(w:yaml::GraphWriter,data:bytes):
     if len(data)>1048576-len(w.out):
-        throw Error("Failure", "YAML graph output limit")
+        throw "YAML graph output limit"
     w.out.extend(data)
 
 private fn graphVisit(w:yaml::GraphWriter,id:int,depth:int):
     w.visits+=1
     if w.visits>32768 || depth>48 || id<0 || id>=len(w.graph.nodes):
-        throw Error("Failure", "YAML invalid graph reference or resource limit")
+        throw "YAML invalid graph reference or resource limit"
 
 private fn constructNode(w:yaml::GraphWriter,id:int,depth:int):
     yaml::graphVisit(w,id,depth)
     if mapHas(w.active,id) && w.active[id]:
-        throw Error("Failure", "YAML cyclic graph cannot be constructed as JSON")
+        throw "YAML cyclic graph cannot be constructed as JSON"
     w.active[id]=true
     let n=w.graph.nodes[id]
     if n.kind=="scalar":
         if len(n.children)!=0:
-            throw Error("Failure", "YAML invalid scalar children")
+            throw "YAML invalid scalar children"
         # Explicit projection treats unknown/custom scalar tags as opaque text.
         # This does not execute constructors or mutate the original graph.
         let tag=n.tag
@@ -2064,9 +2064,9 @@ private fn constructNode(w:yaml::GraphWriter,id:int,depth:int):
     elif n.kind=="sequence" || n.kind=="mapping":
         let mapping=n.kind=="mapping"
         if !w.projection && n.tag!="" && n.tag!="!" && ((mapping && n.tag!="tag:yaml.org,2002:map") || (!mapping && n.tag!="tag:yaml.org,2002:seq")):
-            throw Error("Failure", "YAML unsafe or unsupported collection tag")
+            throw "YAML unsafe or unsupported collection tag"
         if mapping && len(n.children)%2!=0:
-            throw Error("Failure", "YAML incomplete mapping")
+            throw "YAML incomplete mapping"
         if mapping:
             yaml::graphWrite(w,"{".encode())
         else:
@@ -2081,13 +2081,13 @@ private fn constructNode(w:yaml::GraphWriter,id:int,depth:int):
                 yaml::graphVisit(w,key,depth+1)
                 let kn=w.graph.nodes[key]
                 if kn.kind!="scalar" || (!w.projection && kn.tag!="" && kn.tag!="!" && kn.tag!="tag:yaml.org,2002:str"):
-                    throw Error("Failure", "YAML complex or tagged key cannot be constructed as JSON")
+                    throw "YAML complex or tagged key cannot be constructed as JSON"
                 # Match the legacy configuration API's string-key projection,
                 # with collision rejection rather than dropping entries.
                 if kn.value=="<<":
-                    throw Error("Failure", "YAML merge-key construction is unsupported")
+                    throw "YAML merge-key construction is unsupported"
                 if mapHas(keys,kn.value):
-                    throw Error("Failure", "YAML duplicate projected mapping key")
+                    throw "YAML duplicate projected mapping key"
                 keys[kn.value]=true
                 yaml::graphWrite(w,json::quote(kn.value))
                 yaml::graphWrite(w,":".encode())
@@ -2099,7 +2099,7 @@ private fn constructNode(w:yaml::GraphWriter,id:int,depth:int):
         else:
             yaml::graphWrite(w,"]".encode())
     else:
-        throw Error("Failure", "YAML unknown graph node kind")
+        throw "YAML unknown graph node kind"
     w.active[id]=false
 
 fn construct_safe(graph:yaml::Graph)->json::Document:
@@ -2126,7 +2126,7 @@ fn project_json_all(data:bytes)->[]json::Document:
         let doc=yaml::project_json(graph)
         total+=len(doc.source)
         if total>1048576:
-            throw Error("Failure", "YAML projected stream output limit")
+            throw "YAML projected stream output limit"
         push(docs,doc)
     return docs
 
@@ -2150,17 +2150,17 @@ private fn emitGraphNode(w:yaml::GraphWriter,id:int,depth:int):
     let n=w.graph.nodes[id]
     if mapHas(w.seen,id):
         if n.anchor=="" && mapGet(w.refs,id,0)<2:
-            throw Error("Failure", "YAML invalid graph reference count")
+            throw "YAML invalid graph reference count"
         yaml::graphWrite(w,("*a"+intToString(id)).encode())
         return
     w.seen[id]=true
     if n.anchor!="":
         let raw=n.anchor.encode()
         if yaml::anchorEnd(raw,0,len(raw))!=len(raw):
-            throw Error("Failure", "YAML invalid graph anchor")
+            throw "YAML invalid graph anchor"
         for c in raw:
             if c<=32 || c==127:
-                throw Error("Failure", "YAML invalid graph anchor")
+                throw "YAML invalid graph anchor"
         yaml::graphWrite(w,("&a"+intToString(id)+" ").encode())
     elif mapGet(w.refs,id,0)>1:
         yaml::graphWrite(w,("&a"+intToString(id)+" ").encode())
@@ -2173,7 +2173,7 @@ private fn emitGraphNode(w:yaml::GraphWriter,id:int,depth:int):
             yaml::graphWrite(w,"> ".encode())
     if n.kind=="scalar":
         if len(n.children)!=0:
-            throw Error("Failure", "YAML invalid graph scalar children")
+            throw "YAML invalid graph scalar children"
         # Preserve core-schema meaning when a plain scalar needs quoting.
         let value=n.value
         var plain=n.style=="plain" && value!=""
@@ -2196,7 +2196,7 @@ private fn emitGraphNode(w:yaml::GraphWriter,id:int,depth:int):
     elif n.kind=="sequence" || n.kind=="mapping":
         let mapping=n.kind=="mapping"
         if mapping && len(n.children)%2!=0:
-            throw Error("Failure", "YAML incomplete graph mapping")
+            throw "YAML incomplete graph mapping"
         if mapping:
             yaml::graphWrite(w,"{".encode())
         else:
@@ -2217,19 +2217,19 @@ private fn emitGraphNode(w:yaml::GraphWriter,id:int,depth:int):
         else:
             yaml::graphWrite(w,"]".encode())
     else:
-        throw Error("Failure", "YAML unknown graph node kind")
+        throw "YAML unknown graph node kind"
 
 fn dump_graph(graph:yaml::Graph)->bytes:
     if graph.root==-1 && len(graph.nodes)==0:
         return "".encode()
     let w=yaml::GraphWriter{graph:graph,out:bytearray(),active:{},seen:{},visits:0,projection:false,refs:{}}
     if graph.root<0 || graph.root>=len(graph.nodes) || len(graph.nodes)>32768:
-        throw Error("Failure", "YAML invalid graph root or node limit")
+        throw "YAML invalid graph root or node limit"
     w.refs[graph.root]=1
     for node in graph.nodes:
         for child in node.children:
             if child<0 || child>=len(graph.nodes):
-                throw Error("Failure", "YAML invalid graph edge")
+                throw "YAML invalid graph edge"
             w.refs[child]=mapGet(w.refs,child,0)+1
     yaml::graphWrite(w,"--- ".encode())
     yaml::emitGraphNode(w,graph.root,0)
@@ -2238,12 +2238,12 @@ fn dump_graph(graph:yaml::Graph)->bytes:
 
 fn dump_graph_all(graphs:[]yaml::Graph)->bytes:
     if len(graphs)>256:
-        throw Error("Failure", "YAML graph document count limit")
+        throw "YAML graph document count limit"
     let out=bytearray()
     for graph in graphs:
         let data=yaml::dump_graph(graph)
         if len(data)>1048576-len(out):
-            throw Error("Failure", "YAML graph stream output limit")
+            throw "YAML graph stream output limit"
         out.extend(data)
     return out.freeze()
 
@@ -2277,7 +2277,7 @@ fn get(doc:json::Document,key:string)->json::Document:
     for member in json::members(doc):
         if member.key==key:
             return member.value
-    throw Error("Failure", "YAML mapping key not found")
+    throw "YAML mapping key not found"
 
 fn get_or(doc:json::Document,key:string,fallback:json::Document)->json::Document:
     for member in json::members(doc):
@@ -2291,7 +2291,7 @@ fn items(doc:json::Document)->[]json::Document:
 fn at(doc:json::Document,index:int)->json::Document:
     let values=json::items(doc)
     if index<0 || index>=len(values):
-        throw Error("Failure", "YAML sequence index out of bounds")
+        throw "YAML sequence index out of bounds"
     return values[index]
 
 fn string_value(doc:json::Document)->string:

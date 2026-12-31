@@ -624,7 +624,7 @@ func (v *VM) run(code []Instruction, frame TJValue) (TJValue, error) {
 				if e != nil {
 					return NullValue(), e
 				}
-				return NullValue(), vmSignal{k: "throw", v: vmNormalizeError(v.memory, x)}
+				return NullValue(), vmSignal{k: "throw", v: x}
 			case OpReturn:
 				if len(stack) == 0 {
 					return NullValue(), vmSignal{k: "return"}
@@ -661,7 +661,7 @@ func (v *VM) run(code []Instruction, frame TJValue) (TJValue, error) {
 		fiber.frames[len(fiber.frames)-1] = frame
 		ip = h.target
 		if explicit {
-			push(vmNormalizeError(v.memory, sig.v))
+			push(sig.v)
 		} else {
 			message := e.Error()
 			if strings.HasPrefix(message, "TJ:") {
@@ -669,7 +669,7 @@ func (v *VM) run(code []Instruction, frame TJValue) (TJValue, error) {
 					message = message[k+2:]
 				}
 			}
-			push(vmErrorValue(v.memory, v.memory.StringValue("RuntimeError"), v.memory.StringValue(message)))
+			push(v.memory.StringValue(message))
 		}
 	}
 }
@@ -1690,7 +1690,7 @@ func (v *VM) call(name string, args []TJValue, p Pos) (TJValue, error) {
 			return NullValue(), diag(p, "intToString expects int")
 		}
 		return v.memory.StringValue(v.memory.StringConversion(args[0])), nil
-	case "parseInt":
+	case "toInt", "parseInt":
 		if len(args) != 1 || args[0].Tag != ValueString {
 			return NullValue(), diag(p, "%s expects one string", name)
 		}
@@ -1703,11 +1703,11 @@ func (v *VM) call(name string, args []TJValue, p Pos) (TJValue, error) {
 			return vmRuntimeError(v.memory, "InvalidInteger", "invalid decimal integer")
 		}
 		return IntValue(n), nil
-	case "Error":
+	case "raiseError":
 		if len(args) != 2 || args[0].Tag != ValueString || args[1].Tag != ValueString {
-			return NullValue(), diag(p, "Error expects a code and message")
+			return NullValue(), diag(p, "raiseError expects a code and message")
 		}
-		return vmErrorValue(v.memory, args[0], args[1]), nil
+		return NullValue(), vmSignal{k: "throw", v: v.memory.alloc(&ArenaObject{Kind: ObjectError, Array: args})}
 	case "errorCode", "errorMessage":
 		if len(args) != 1 {
 			return NullValue(), diag(p, "%s expects one Error", name)

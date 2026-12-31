@@ -20,7 +20,7 @@ fn main():
     let alias=p
     mutate(p,-99,3.5,false)
     if alias.n != -99 || p.f != 3.5 || p.b || p.text != "retained" || escape(31)!=31:
-        throw Error("Failure", "direct scalar fields mismatch")
+        throw "direct scalar fields mismatch"
     println("Direct fields: PASS")
 '''
 def run(args,env,expect=None):
@@ -45,9 +45,9 @@ def main():
         work=pathlib.Path(td);src=work/'fixture.tj';src.write_text(FIXTURE)
         unit=work/'unit';libs=['-lm','-ldl'] if os.uname().sysname=='Linux' else ['-lm']
         run(['clang','-O1','-pthread',ROOT/'tests/native_direct_fields_unit.c','-o',unit,*libs],env)
-        for gc,parallel,compact in itertools.product(('full','generational'),('serial','parallel'),('0','1')):
-            r=run([unit,parallel],dict(env,TJ_GC_MODE=gc,TJ_COMPACT_VALUES=compact,TJ_ALLOC_SITE_PROFILE='1'),'Direct field unit: PASS');profile(r.stderr)
-        print('Direct field runtime: 8/8 PASS, 3000 raw updates allocate zero objects',flush=True)
+        for gc,parallel,compact,precise in itertools.product(('full','generational'),('serial','parallel'),('0','1'),('0','1')):
+            r=run([unit,parallel],dict(env,TJ_GC_MODE=gc,TJ_COMPACT_VALUES=compact,TJ_GC_PRECISE=precise,TJ_ALLOC_SITE_PROFILE='1'),'Direct field unit: PASS');profile(r.stderr)
+        print('Direct field runtime: 16/16 PASS, compact precise constructors allocate one object; 3000 raw updates allocate zero objects',flush=True)
         for ci,c in enumerate(a.compilers):
             c=pathlib.Path(c).resolve();executables=[];profiles=[]
             for raw in ('0','1'):

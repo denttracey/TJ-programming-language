@@ -9,7 +9,7 @@ fn trim(value: string) -> string:
         start += 1
     while finish > start && isSpace(charAt(value, finish - 1)):
         finish -= 1
-    return value.slice(start, finish - start)
+    return substr(value, start, finish - start)
 
 fn countChar(value: string, target: string) -> int:
     var total = 0
@@ -71,8 +71,8 @@ fn emailValidation(email: string, emailConfirm: string) -> []int:
     var local = ""
     if test1 == 1:
         let atPosition = indexOf(email, "@")
-        domain = email.slice(atPosition, len(email) - atPosition)
-        local = email.slice(0, atPosition)
+        domain = substr(email, atPosition, len(email) - atPosition)
+        local = substr(email, 0, atPosition)
 
     var test4 = 0
     if test1 == 1 && test3 == 1 && hasText(domain, "."):
@@ -80,7 +80,7 @@ fn emailValidation(email: string, emailConfirm: string) -> []int:
 
     var test5 = 0
     if test4 == 1:
-        let domainName = domain.slice(1, len(domain) - 1)
+        let domainName = substr(domain, 1, len(domain) - 1)
         if charAt(domainName, 0) != "." && charAt(domainName, len(domainName) - 1) != ".":
             test5 = 1
 
@@ -90,7 +90,7 @@ fn emailValidation(email: string, emailConfirm: string) -> []int:
 
     var test7 = 0
     if test1 == 1 && test3 == 1:
-        let domainName = domain.slice(1, len(domain) - 1)
+        let domainName = substr(domain, 1, len(domain) - 1)
         if validDomainCharacters(domainName):
             test7 = 1
 
@@ -101,9 +101,9 @@ fn emailValidation(email: string, emailConfirm: string) -> []int:
 
     var test9 = 0
     if test4 == 1:
-        let domainName = domain.slice(1, len(domain) - 1)
+        let domainName = substr(domain, 1, len(domain) - 1)
         let dotPosition = indexOf(domainName, ".")
-        let topLevel = domainName.slice(dotPosition + 1, len(domainName) - dotPosition - 1)
+        let topLevel = substr(domainName, dotPosition + 1, len(domainName) - dotPosition - 1)
         if len(topLevel) >= 2 && len(topLevel) <= 6:
             test9 = 1
 
@@ -174,7 +174,7 @@ fn validator() -> bool:
         println("")
         let firstLower = toLower(firstName)
         let lastLower = toLower(lastName)
-        println("User name suggestion: " + firstLower.slice(0, 1) + lastLower + studentId.slice(3, 2))
+        println("User name suggestion: " + substr(firstLower, 0, 1) + lastLower + substr(studentId, 3, 2))
         return true
 
     println("")

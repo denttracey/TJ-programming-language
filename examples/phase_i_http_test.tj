@@ -8,11 +8,11 @@ fn main():
     let req = http::parse("GET /hello?a=1 HTTP/1.1\r\nHost: localhost\r\n\r\n".encode())
     let response = web::dispatch(router,req)
     if response.status!=200 || response.body.decode()!="a=1":
-        throw Error("Failure", "route dispatch failed")
+        throw "route dispatch failed"
     let body = http::parse("POST /x HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2\r\n\r\n{}".encode())
     if body.body.decode()!="{}":
-        throw Error("Failure", "body framing failed")
+        throw "body framing failed"
     let wire = http::encode(http::text(200,"é"),false)
     if wire.find("Content-Length: 2\r\n".encode())<0:
-        throw Error("Failure", "response byte length failed")
+        throw "response byte length failed"
     println("HTTP PASS")

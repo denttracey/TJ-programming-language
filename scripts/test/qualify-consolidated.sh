@@ -208,6 +208,7 @@ for compiler in "$C0" "$C2"; do
     done
 done
 run critical-allocations python3 tests/native_critical_allocations.py "$C0" "$C2"
+run source-allocations python3 tests/native_allocation_sources.py "$C0" "$C2"
 run direct-fields python3 tests/native_direct_fields.py "$C0" "$C2" --benchmark --report-json "$OUT/direct-fields.json"
 run scalar-constructors python3 tests/native_scalar_constructors.py "$C0" "$C2" --report-json "$OUT/scalar-constructors.json"
 run typed-cfg-lifetimes python3 tests/native_typed_cfg_lifetimes.py "$C0" "$C2" --report-json "$OUT/typed-cfg-lifetimes.json"

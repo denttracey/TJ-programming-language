@@ -35,7 +35,7 @@ fn main():
     let a=spawn(worker,lock)
     let b=spawn(worker,lock)
     if join(a)!=32 || join(b)!=32 || count!=64 || payload[0]!="retained" || payload[1]!="64":
-        throw Error("Failure", "global publication failed")
+        throw "global publication failed"
     mutexDestroy(lock)
     let retained=unsafeCaller(7)
     var i=0
@@ -43,7 +43,7 @@ fn main():
         let scratch=[intToString(i),"scratch"]
         i+=1
     if !safeCaller(7) || safeCaller(8) || retained!=7:
-        throw Error("Failure", "borrow capture mismatch")
+        throw "borrow capture mismatch"
     println("Global and alias edges: PASS")
 '''
 EARLY='''var first: int = readLater()

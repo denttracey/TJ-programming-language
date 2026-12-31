@@ -42,12 +42,12 @@ fn update():
     push(record.items,10)
 fn main():
     if emptyInt!=0 || emptyFloat!=0.0 || emptyBool || len(emptyString)!=0 || len(emptyArray)!=0 || len(emptyMap)!=0 || len(emptyBytes)!=0 || len(emptyBuffer)!=0 || st::visible!=8 || st::zero!=0:
-        throw Error("Failure", "bad global default")
+        throw "bad global default"
     emptyInt += 1
     push(emptyArray,emptyInt)
     emptyMap["first"] = emptyArray[0]
     if emptyMap["first"]!=1:
-        throw Error("Failure", "bad inferred global mutation")
+        throw "bad inferred global mutation"
     println(initial, st::advance(2), shadow(9))
     update()
     println(st::data[0],len(st::data),values["a"],record.count,len(record.items))

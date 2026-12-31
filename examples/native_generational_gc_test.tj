@@ -26,7 +26,7 @@ fn genWorker(job: GenJob) -> int:
         job.shared[job.start / 100 - 1] = n
         job.sharedLookup[job.start] = n
         if retained.label != "child-" + intToString(n) || retained.lookup[n] != n + 1:
-            throw Error("Failure", "young child lost")
+            throw "young child lost"
         total += retained.values[i + 1]
         i += 1
     return total
@@ -64,14 +64,14 @@ fn main():
         checksum += join(jobs[i])
         let last = 100 * (i + 1) + 79
         if boxes[i].label != "child-" + intToString(last) || boxes[i].values[80] != last || boxes[i].lookup[last] != last + 1:
-            throw Error("Failure", "published child lost")
+            throw "published child lost"
         if shared[i] != last || sharedLookup[100 * (i + 1)] != last:
-            throw Error("Failure", "shared old buffer lost a young store")
+            throw "shared old buffer lost a young store"
         i += 1
     channelClose(ready)
     channelClose(resume)
     channelDestroy(ready)
     channelDestroy(resume)
     if checksum != 172840:
-        throw Error("Failure", "checksum mismatch: " + intToString(checksum))
+        throw "checksum mismatch: " + intToString(checksum)
     println("Generational GC tasks: PASS checksum=" + intToString(checksum))

@@ -8,9 +8,9 @@ fn waiting(job: CancelWait) -> int:
         channelReceiveInt(job.blocker)
     catch err:
         if !taskCancelled() || saved[0] != "retained":
-            throw Error("Failure", "cancelled wait state lost")
+            throw "cancelled wait state lost"
         return 17
-    throw Error("Failure", "cancelled wait did not unwind")
+    throw "cancelled wait did not unwind"
     return 0
 fn main():
     let ready = channelCreate(1)
@@ -19,7 +19,7 @@ fn main():
     channelReceiveInt(ready)
     taskYield()
     if !taskCancel(t) || join(t) != 17:
-        throw Error("Failure", "blocked task cancellation failed")
+        throw "blocked task cancellation failed"
     channelClose(ready)
     channelDestroy(ready)
     channelClose(blocker)

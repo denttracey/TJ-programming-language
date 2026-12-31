@@ -126,22 +126,41 @@ func (f *Function) promoteOneCFGArray() *Function {
 	return f
 }
 
+// PromoteTracedArrays applies just the non-escaping managed-array proof in
+// extended typed graphs; scalar templates and dynamic escape passes stay gated.
+func (f *Function) PromoteTracedArrays() *Function {
+	if len(f.Blocks) > 48 || f.Next > 384 {
+		return f
+	}
+	for i := 0; i < 8; i++ {
+		next := f.promoteTracedArray()
+		if next == f {
+			break
+		}
+		f = next
+	}
+	return f
+}
+
 // Split bounded, private managed arrays into typed shadow-frame slots. Only
 // statically in-range indices are accepted; dynamic indices and publication
 // retain heap semantics. Every managed load retains its original root.
 func (f *Function) promoteTracedArray() *Function {
+	var candidates []Instruction
+	for _, b := range f.Blocks {
+		for _, in := range b.Instructions {
+			if in.Op == ArrayNew && RootSlotType(ArrayElem(in.Type())) != "" && len(in.Args) > 0 && len(in.Args) <= 32 {
+				candidates = append(candidates, in)
+			}
+		}
+	}
+	if len(candidates) == 0 {
+		return f
+	}
 	defs := make(map[ValueID]Instruction)
 	for _, b := range f.Blocks {
 		for _, in := range b.Instructions {
 			defs[in.ID] = in
-		}
-	}
-	var candidates []Instruction
-	for _, b := range f.Blocks {
-		for _, in := range b.Instructions {
-			if in.Op == ArrayNew {
-				candidates = append(candidates, in)
-			}
 		}
 	}
 	for _, obj := range candidates {
@@ -150,11 +169,10 @@ func (f *Function) promoteTracedArray() *Function {
 			continue
 		}
 		index := func(v ValueID) int {
-			box := defs[v]
-			if box.Op != Box {
-				return -1
+			c := defs[v]
+			if c.Op == Box {
+				c = defs[c.Args[0]]
 			}
-			c := defs[box.Args[0]]
 			if c.Op != Const || c.Type() != Int {
 				return -1
 			}
@@ -216,6 +234,7 @@ func (f *Function) promoteTracedArray() *Function {
 					in = Instruction{ID: in.ID, typeRef: standaloneInstructionType(Void), Op: Poll}
 				case in.Op == ArrayRead && in.Args[0] == obj.ID:
 					in.Op = RootLoad
+					in.Literal = ""
 					in.Args = out.operands.copy([]ValueID{slots[index(in.Args[1])]})
 				case in.Op == ArrayWrite && in.Args[0] == obj.ID:
 					out.Emit(bi, Void, RootStore, "", slots[index(in.Args[1])], in.Args[2])

@@ -1,12 +1,11 @@
 import "lib/bt_client"
 
 fn main():
-    let argv = args()
     let files = []TorrentFile{}
     let hash = bytes.fromhex("0123456789012345678901234567890123456789")
     let torrent = torrentFromLayout("https-test", 1, 1, hash, files, hash)
     let peerId = "2d544a3030312d31323334353637383930313233"
-    let port = argv[0]
+    let port = arg(0)
     let result = btClientAnnounceUrl("https://127.0.0.1:" + port + "/announce", torrent, peerId)
     if result.ok != true:
         println(result.error)

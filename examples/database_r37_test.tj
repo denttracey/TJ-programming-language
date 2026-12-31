@@ -3,8 +3,7 @@ import "lib/sqlite_wal"
 import "lib/redis"
 
 fn main():
-    let argv = args()
-    let mode=argv[0]
+    let mode=arg(0)
     let none=[]sqlite::Value{}
     if mode=="sql":
         let s=sqlite::newSession()
@@ -18,23 +17,25 @@ fn main():
         sqlite::execute(s,"INSERT INTO scores VALUES (3, 2, 5)",none)
         let rows=sqlite::querySession(s,"SELECT t.name, COUNT(s.id) AS n, SUM(s.score) AS total, AVG(s.score) AS mean, MIN(s.score), MAX(s.score) FROM teams AS t LEFT JOIN scores AS s ON t.id = s.team GROUP BY t.name ORDER BY n DESC",none)
         if len(rows)!=3 || rows[0].values[0].data.decode()!="red" || rows[0].values[1].integer!=2 || rows[0].values[2].integer!=30 || rows[0].values[3].data.hex()!="402e000000000000" || rows[2].values[1].integer!=0 || rows[2].values[2].kind!="null":
-            throw Error("Failure", "Relational query mismatch")
+            throw "Relational query mismatch"
         println("SQL joins and aggregates: PASS")
     elif mode=="shared":
-        let state=wal::sharedSnapshot(argv[1])
+        let state=wal::sharedSnapshot(arg(1))
         let rows=wal::querySnapshot(state,"SELECT COUNT(*) FROM items",none)
         println("Rows: "+toString(rows[0].values[0].integer))
     elif mode=="insert" || mode=="delete":
-        let store=wal::open(argv[1])
-        with wal::close(store):
+        let store=wal::open(arg(1))
+        try:
             let tx=wal::begin(store)
             if mode=="insert":
-                wal::execute(tx,"INSERT INTO items VALUES (?, ?)",[sqlite::integerValue(parseInt(argv[2])),sqlite::textValue(argv[3])])
+                wal::execute(tx,"INSERT INTO items VALUES (?, ?)",[sqlite::integerValue(parseInt(arg(2))),sqlite::textValue(arg(3))])
             else:
-                wal::execute(tx,"DELETE FROM items WHERE id = ?",[sqlite::integerValue(parseInt(argv[2]))])
+                wal::execute(tx,"DELETE FROM items WHERE id = ?",[sqlite::integerValue(parseInt(arg(2)))])
             wal::prepare(store,sqlite::TreeState{tables:tx.session.tables,indexes:tx.indexes})
             println("WAL bytes: "+toString(dbFileSize(store.log)))
             wal::checkpoint(store)
+        finally:
+            wal::close(store)
     elif mode=="redis":
         let db=redis::new()
         let client=redis::client(1)
@@ -42,28 +43,28 @@ fn main():
         let info=redis::dispatch(db,client,["INFO".encode(),"server".encode()])
         let report="# Server\r\ntjredis_version:0.1.0\r\nredis_mode:standalone\r\n"
         if info!=("="+toString(len(report.encode())+4)+"\r\ntxt:"+report+"\r\n").encode():
-            throw Error("Failure", "RESP3 verbatim INFO mismatch")
+            throw "RESP3 verbatim INFO mismatch"
         redis::execute(db,["HSET".encode(),"h".encode(),"field".encode(),"value".encode()])
         if redis::execute(db,["HSCAN".encode(),"h".encode(),"0".encode(),"NOVALUES".encode()])!="*2\r\n$1\r\n0\r\n*1\r\n$5\r\nfield\r\n".encode():
-            throw Error("Failure", "HSCAN mismatch")
+            throw "HSCAN mismatch"
         redis::execute(db,["SADD".encode(),"s".encode(),"member".encode()])
         if redis::execute(db,["SSCAN".encode(),"s".encode(),"0".encode()])!="*2\r\n$1\r\n0\r\n*1\r\n$6\r\nmember\r\n".encode():
-            throw Error("Failure", "SSCAN mismatch")
+            throw "SSCAN mismatch"
         redis::execute(db,["SET".encode(),"ttl".encode(),"value".encode()])
         let deadline=unixMillis()+60000
         redis::execute(db,["PEXPIREAT".encode(),"ttl".encode(),toString(deadline).encode()])
         if redis::execute(db,["GETEX".encode(),"ttl".encode(),"PERSIST".encode()])!="$5\r\nvalue\r\n".encode():
-            throw Error("Failure", "GETEX mismatch")
+            throw "GETEX mismatch"
         if redis::execute(db,["PEXPIRETIME".encode(),"ttl".encode()])!=":-1\r\n".encode():
-            throw Error("Failure", "GETEX PERSIST mismatch")
+            throw "GETEX PERSIST mismatch"
         redis::execute(db,["PEXPIREAT".encode(),"ttl".encode(),toString(deadline).encode()])
-        redis::saveAof(db,argv[1])
-        let loaded=redis::loadAof(argv[1])
+        redis::saveAof(db,arg(1))
+        let loaded=redis::loadAof(arg(1))
         if redis::execute(loaded,["PEXPIRETIME".encode(),"ttl".encode()])!=(":"+toString(deadline)+"\r\n").encode():
-            throw Error("Failure", "Expiration timestamp lost")
+            throw "Expiration timestamp lost"
         redis::execute(loaded,["PEXPIREAT".encode(),"ttl".encode(),"1".encode()])
         if redis::execute(loaded,["GET".encode(),"ttl".encode()])!="$-1\r\n".encode():
-            throw Error("Failure", "Expired key retained")
+            throw "Expired key retained"
         println("Redis expiration persistence: PASS")
     else:
-        throw Error("Failure", "Unknown test mode")
+        throw "Unknown test mode"

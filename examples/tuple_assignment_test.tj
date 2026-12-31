@@ -25,31 +25,31 @@ fn main():
     let counter = []int{0}
     a,b = pair(b,a,counter)
     if a != 2 || b != 1 || counter[0] != 1:
-        throw Error("Failure", "tuple assignment must evaluate once and swap correctly")
+        throw "tuple assignment must evaluate once and swap correctly"
     try:
         a,b = pair(a+1,b+1,counter)
     finally:
         if a != 3 || b != 2 || counter[0] != 2:
-            throw Error("Failure", "tuple assignment through finally")
+            throw "tuple assignment through finally"
     let o = optionAndThen[string,int](Option[string].Some("42"), fnref[string,Option[int]](parseOption))
     match o:
         Some(n):
             if n != 42:
-                throw Error("Failure", "option composition")
+                throw "option composition"
         None:
-            throw Error("Failure", "missing option")
+            throw "missing option"
     let r = resultAndThen[string,int,string](Result[string,string].Ok("17"), fnref[string,Result[int,string]](parseResult))
     match r:
         Ok(n):
             if n != 17:
-                throw Error("Failure", "result composition")
+                throw "result composition"
         Err(e):
-            throw Error("Failure", e)
+            throw e
     let mapped = resultMapErr[int,string,int](Result[int,string].Err("bad"), fnref[string,int](errorLength))
     match mapped:
         Ok(n):
-            throw Error("Failure", "unexpected success")
+            throw "unexpected success"
         Err(n):
             if n != 3:
-                throw Error("Failure", "error transform")
+                throw "error transform"
     println("tuple assignment and result composition: PASS")

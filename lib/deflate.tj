@@ -22,7 +22,7 @@ fn treeForOrder(widths: []int, widthLimit: int, msb: bool) -> deflate::Tree:
     var widest = 0
     for width in widths:
         if width < 0 || width > widthLimit:
-            throw Error("Failure", "invalid Huffman width")
+            throw "invalid Huffman width"
         if width != 0:
             counts[width] += 1
             if width > widest:
@@ -34,7 +34,7 @@ fn treeForOrder(widths: []int, widthLimit: int, msb: bool) -> deflate::Tree:
     while i <= widest:
         space = space * 2 - counts[i]
         if space < 0:
-            throw Error("Failure", "oversubscribed Huffman tree")
+            throw "oversubscribed Huffman tree"
         first[i] = (first[i - 1] + counts[i - 1]) * 2
         start[i] = start[i - 1] + counts[i - 1]
         i += 1
@@ -114,7 +114,7 @@ fn symbol(input: binary::BitReader, tree: deflate::Tree) -> int:
         if relative >= 0 && relative < tree.count[width]:
             return tree.symbols[tree.start[width] + relative]
         width += 1
-    throw Error("Failure", "invalid Huffman code")
+    throw "invalid Huffman code"
     return 0
 
 struct Trees:
@@ -144,7 +144,7 @@ private fn dynamicTrees(input: binary::BitReader) -> deflate::Trees:
     let nDistance = 1 + binary::readBits(input, 5)
     let nCode = 4 + binary::readBits(input, 4)
     if nLiteral > 286:
-        throw Error("Failure", "invalid DEFLATE literal tree size")
+        throw "invalid DEFLATE literal tree size"
     let order = []int{16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15}
     let codes = binary::zeros(19)
     var i = 0
@@ -159,7 +159,7 @@ private fn dynamicTrees(input: binary::BitReader) -> deflate::Trees:
         var count = 1
         if op == 16:
             if len(lengths) == 0:
-                throw Error("Failure", "DEFLATE repeat has no predecessor")
+                throw "DEFLATE repeat has no predecessor"
             width = lengths[len(lengths) - 1]
             count = 3 + binary::readBits(input, 2)
         elif op == 17:
@@ -169,12 +169,12 @@ private fn dynamicTrees(input: binary::BitReader) -> deflate::Trees:
             width = 0
             count = 11 + binary::readBits(input, 7)
         if count > nLiteral + nDistance - len(lengths):
-            throw Error("Failure", "DEFLATE repeat exceeds tree sizes")
+            throw "DEFLATE repeat exceeds tree sizes"
         while count > 0:
             push(lengths, width)
             count -= 1
     if lengths[256] == 0:
-        throw Error("Failure", "DEFLATE tree has no end symbol")
+        throw "DEFLATE tree has no end symbol"
     let literals = []int{}
     let distances = []int{}
     i = 0
@@ -224,20 +224,20 @@ private fn decodeBlock(input: binary::BitReader, out: deflate::Output, trees: de
             return
         if sym < 256:
             if out.total == out.limit:
-                throw Error("Failure", "DEFLATE output limit")
+                throw "DEFLATE output limit"
             out.window.append(sym)
             out.total += 1
         else:
             let lengthCode = sym - 257
             if lengthCode >= len(table.length):
-                throw Error("Failure", "invalid DEFLATE length symbol")
+                throw "invalid DEFLATE length symbol"
             let n = table.length[lengthCode] + binary::readBits(input, table.lengthBits[lengthCode])
             let dist = deflate::symbol(input, trees.distance)
             if dist >= len(table.distance):
-                throw Error("Failure", "invalid DEFLATE distance symbol")
+                throw "invalid DEFLATE distance symbol"
             let back = table.distance[dist] + binary::readBits(input, table.distanceBits[dist])
             if back > len(out.window) || n > out.limit - out.total:
-                throw Error("Failure", "DEFLATE match exceeds output bounds")
+                throw "DEFLATE match exceeds output bounds"
             archiveCopyMatch(out.window, back, n)
             out.total += n
         if out.file:
@@ -254,7 +254,7 @@ private fn inflate(input: binary::BitReader, out: deflate::Output):
             binary::align(input)
             let n = binary::readBits(input, 16)
             if binary::readBits(input, 16) != 65535 - n || n > input.end - input.pos || n > out.limit - out.total:
-                throw Error("Failure", "invalid DEFLATE stored block size")
+                throw "invalid DEFLATE stored block size"
             if input.file:
                 out.window.extend(archiveio::read(input.stream, input.pos, n))
             else:
@@ -267,7 +267,7 @@ private fn inflate(input: binary::BitReader, out: deflate::Output):
         elif kind == 2:
             deflate::decodeBlock(input, out, deflate::dynamicTrees(input), table)
         else:
-            throw Error("Failure", "reserved DEFLATE block type")
+            throw "reserved DEFLATE block type"
 
 struct Decoded:
     data: bytes
@@ -275,7 +275,7 @@ struct Decoded:
 
 fn decodeAt(source: bytes, offset: int, end: int, limit: int) -> deflate::Decoded:
     if limit < 0 || limit > 67108864:
-        throw Error("Failure", "invalid DEFLATE output limit")
+        throw "invalid DEFLATE output limit"
     let input = binary::reader(source, offset, end, false)
     let out = deflate::Output{window: bytearray(), total: 0, limit: limit, crc: 0, file: false, destination: archiveio::writer(-1, -1, -1)}
     deflate::inflate(input, out)
@@ -297,7 +297,7 @@ fn decodeFile(source: archiveio::Reader, offset: int, end: int, limit: int, dest
 fn decompress(data: bytes, limit: int) -> bytes:
     let result = deflate::decodeAt(data, 0, len(data), limit)
     if result.next != len(data):
-        throw Error("Failure", "trailing DEFLATE bytes")
+        throw "trailing DEFLATE bytes"
     return result.data
 
 private fn reverseCode(code: int, width: int) -> int:
@@ -377,7 +377,7 @@ private fn encodeFixed(data: bytes) -> bytes:
 
 fn compress(data: bytes) -> bytes:
     if len(data) > 16777216:
-        throw Error("Failure", "DEFLATE input limit")
+        throw "DEFLATE input limit"
     let fixed = deflate::encodeFixed(data)
     let blocks = (len(data) + 65534) / 65535
     if len(fixed) <= len(data) + 5 * blocks || len(data) == 0:

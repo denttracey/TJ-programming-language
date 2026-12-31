@@ -6,16 +6,16 @@ source='''fn main():
     let p=bytearray()
     let start=monotonicMillis()
     if compilerPackedFill(p,513,4294967295)!=0:
-        throw Error("Failure", "wrong first offset")
+        throw "wrong first offset"
     if compilerPackedFill(p,0,0)!=513 || compilerPackedFill(p,3,123456789)!=513:
-        throw Error("Failure", "wrong offset")
+        throw "wrong offset"
     var i=0
     while i<516:
         var expected=4294967295
         if i>=513:
             expected=123456789
         if compilerPackedGet(p,i)!=expected:
-            throw Error("Failure", "wrong word")
+            throw "wrong word"
         i+=1
     var rejected=0
     try:
@@ -27,7 +27,7 @@ source='''fn main():
     catch err:
         rejected+=1
     if rejected!=2 || compilerPackedLen(p)!=516 || monotonicMillis()<start:
-        throw Error("Failure", "invalid reservation or clock")
+        throw "invalid reservation or clock"
     println("R19 PASS")
 '''
 env={k:v for k,v in os.environ.items() if k == 'TJ_BUILD_SCRIPTS_ROOT' or not k.startswith('TJ_') or k in ("TJ_CACHE_DIR", "TJ_BUILD_SCRIPTS_ROOT")}

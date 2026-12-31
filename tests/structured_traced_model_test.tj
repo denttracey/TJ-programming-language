@@ -56,5 +56,5 @@ fn main():
     let cases = ["valid", "uninitialized", "wrong-type", "return", "call", "root", "box", "nonentry", "clear-live", "clear-branch", "clear-cycle", "clear-slot"]
     for i := 0; i < len(cases); i++:
         if !tracedCase(cases[i]):
-            throw Error("Failure", "traced slot verifier failed " + cases[i])
+            throw "traced slot verifier failed " + cases[i]
     println("Traced slot verifier: PASS (11 negative cases)")

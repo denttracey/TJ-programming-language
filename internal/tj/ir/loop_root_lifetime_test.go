@@ -42,6 +42,9 @@ func TestLoopLocalRootLifetime(t *testing.T) {
 				t.Fatalf("proof %s: %v", kind, ok)
 			}
 			if kind == "local" {
+				// Default enables fresh definitions; the ablation must keep
+				// the root until the next definition or function exit.
+				t.Setenv("TJ_COMPILER_LOOP_ROOT_LIFETIME", "")
 				out := f.ShortenRoots()
 				if _, err := out.Verify(); err != nil {
 					t.Fatal(err)
@@ -54,6 +57,12 @@ func TestLoopLocalRootLifetime(t *testing.T) {
 				}
 				if !found {
 					t.Fatal("missing loop-local root clear")
+				}
+				t.Setenv("TJ_COMPILER_LOOP_ROOT_LIFETIME", "0")
+				for _, in := range f.ShortenRoots().Blocks[b].Instructions {
+					if in.Op == RootClear && in.Args[0] == v {
+						t.Fatal("disabled loop-local proof cleared the root")
+					}
 				}
 			}
 		})

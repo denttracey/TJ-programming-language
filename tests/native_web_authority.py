@@ -40,7 +40,7 @@ fn socketRoute(stream: tcp::Stream, reader: http::Reader, request: http::Request
     if ws::upgrade(stream,request,"",tcp::deadline(3000)):
         ws::sendClose(stream,1000,tcp::deadline(3000))
 fn main():
-    let port = parseInt(args()[0])
+    let port = toInt(arg(0))
     let store = webfeatures::sessions(64)
     let router = web::router()
     web::add(router,"GET","/",fnref[http::Request,http::Response](root))

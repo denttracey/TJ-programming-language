@@ -12,12 +12,12 @@ fn main():
         exit(4)
     let unsafeName = "d4:infod6:lengthi4e4:name3:a\0b12:piece lengthi4e6:pieces20:".encode()
     let unsafeHex = unsafeName.hex() + sha1Hex(data) + "6565"
-    try:
-        torrentParse(bytes.fromhex(unsafeHex))
-        exit(5)
-    catch error: TorrentError:
-        if torrentDescribeError(error).find("unsafe path") < 0:
+    match torrentFromBytes(bytes.fromhex(unsafeHex)):
+        Ok(unexpected):
             exit(5)
+        Err(error):
+            if torrentDescribeError(error).find("unsafe path") < 0:
+                exit(5)
     let missingPath = torrentFromLayout("bundle", 4, 4, bytes.fromhex(sha1Hex(data)), []TorrentFile{TorrentFile{path: "", length: 4, offset: 0}}, bytes.fromhex("0000000000000000000000000000000000000000"))
     if btDownloadCreate(missingPath, "/tmp/tj-bt-invalid-metadata").ok == true:
         exit(6)

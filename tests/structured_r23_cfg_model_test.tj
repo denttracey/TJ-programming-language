@@ -3,24 +3,24 @@ fn verifyCFG(f:SIRFunction):
     let a=sirControlFlow(f)
     let b=sirControlFlowReference(f)
     if a.ok!=b.ok || a.message!=b.message:
-        throw Error("Failure", "CFG status mismatch")
+        throw "CFG status mismatch"
     if a.ok:
         if compilerPackedLen(a.predOffsets)!=compilerPackedLen(b.predOffsets) || compilerPackedLen(a.predEdges)!=compilerPackedLen(b.predEdges) || compilerPackedLen(a.intervals)!=compilerPackedLen(b.intervals):
-            throw Error("Failure", "CFG length mismatch")
+            throw "CFG length mismatch"
         var i=0
         while i<compilerPackedLen(a.predOffsets):
             if compilerPackedGet(a.predOffsets,i)!=compilerPackedGet(b.predOffsets,i):
-                throw Error("Failure", "offset mismatch")
+                throw "offset mismatch"
             i+=1
         i=0
         while i<compilerPackedLen(a.predEdges):
             if compilerPackedGet(a.predEdges,i)!=compilerPackedGet(b.predEdges,i):
-                throw Error("Failure", "edge mismatch")
+                throw "edge mismatch"
             i+=1
         i=0
         while i<compilerPackedLen(a.intervals):
             if compilerPackedGet(a.intervals,i)!=compilerPackedGet(b.intervals,i):
-                throw Error("Failure", "interval mismatch")
+                throw "interval mismatch"
             i+=1
 fn main():
     let f=sirNew("cfg",["i1"],"i64",sirEmptyRegistry())

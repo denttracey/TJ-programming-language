@@ -1,13 +1,13 @@
 import "../lib/torrent"
 
 fn main():
-    try:
-        let torrent = torrentLoad("examples/sample.torrent")
-        println(true)
-        println(torrent.name)
-        println(torrent.pieceLength)
-        println(torrent.pieceCount)
-        println(torrent.infoHash.hex())
-    catch error: TorrentError:
-        println(torrentDescribeError(error))
-        exit(1)
+    match torrentRead("examples/sample.torrent"):
+        Ok(torrent):
+            println(true)
+            println(torrent.name)
+            println(torrent.pieceLength)
+            println(torrent.pieceCount)
+            println(torrent.infoHash.hex())
+        Err(error):
+            println(torrentDescribeError(error))
+            exit(1)

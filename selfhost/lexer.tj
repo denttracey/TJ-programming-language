@@ -127,7 +127,7 @@ fn lexReference(source: string) -> []Token:
             else:
                 visual += 1
             i += 1
-        let trimmed = line.slice(i, len(line) - i)
+        let trimmed = substr(line, i, len(line) - i)
         if len(trimmed) > 0 && charAt(trimmed, 0) != "#":
             # Continuation lines keep the indent of the opening statement.
             if braces.depth == 0:
@@ -169,9 +169,9 @@ fn lexReference(source: string) -> []Token:
                     if i < len(line):
                         i += 1
                         if interp:
-                            push(out, makeToken("FSTRING", line.slice(start, i - start), li + 1, start - visual + 1))
+                            push(out, makeToken("FSTRING", substr(line, start, i - start), li + 1, start - visual + 1))
                         else:
-                            push(out, makeToken("STRING", line.slice(start, i - start), li + 1, start - visual + 1))
+                            push(out, makeToken("STRING", substr(line, start, i - start), li + 1, start - visual + 1))
                     else:
                         push(out, makeToken("ERROR", "unterminated string literal", li + 1, start - visual + 1))
                 elif isIdentStart(c):
@@ -179,7 +179,7 @@ fn lexReference(source: string) -> []Token:
                     i += 1
                     while i < len(line) && isIdentPart(charAt(line, i)):
                         i += 1
-                    let word = line.slice(start, i - start)
+                    let word = substr(line, start, i - start)
                     if word.startswith("__tj_local_"):
                         push(out, makeToken("ERROR", "reserved compiler identifier", li + 1, start - visual + 1))
                     else:
@@ -195,9 +195,9 @@ fn lexReference(source: string) -> []Token:
                             i += 1
                         while i < len(line) && asciiDigit(charAt(line, i)):
                             i += 1
-                    push(out, makeToken("NUMBER", line.slice(start, i - start), li + 1, start - visual + 1))
+                    push(out, makeToken("NUMBER", substr(line, start, i - start), li + 1, start - visual + 1))
                 else:
-                    let pair = line.slice(i, 2)
+                    let pair = substr(line, i, 2)
                     if pair == ".." || pair == "->" || pair == "==" || pair == "!=" || pair == "<=" || pair == ">=" || pair == "+=" || pair == "-=" || pair == "*=" || pair == "/=" || pair == "%=" || pair == "++" || pair == "--" || pair == ":=" || pair == "&&" || pair == "||":
                         push(out, makeToken(pair, pair, li + 1, i - visual + 1))
                         i += 2
@@ -310,9 +310,9 @@ fn lexAsciiInto(source: string,out: LexOutput):
                     if i < size:
                         i += 1
                         if interp:
-                            lexEmit(out, "FSTRING", line.slice(start, i - start), li + 1, start - visual + 1)
+                            lexEmit(out, "FSTRING", substr(line, start, i - start), li + 1, start - visual + 1)
                         else:
-                            lexEmit(out, "STRING", line.slice(start, i - start), li + 1, start - visual + 1)
+                            lexEmit(out, "STRING", substr(line, start, i - start), li + 1, start - visual + 1)
                     else:
                         lexEmit(out, "ERROR", "unterminated string literal", li + 1, start - visual + 1)
                 elif lexIdentStart(c):
@@ -320,7 +320,7 @@ fn lexAsciiInto(source: string,out: LexOutput):
                     i += 1
                     while i < size && lexIdentPart(compilerStringByteAt(line, i)):
                         i += 1
-                    let word = line.slice(start, i - start)
+                    let word = substr(line, start, i - start)
                     if word.startswith("__tj_local_"):
                         lexEmit(out, "ERROR", "reserved compiler identifier", li + 1, start - visual + 1)
                     else:
@@ -341,9 +341,9 @@ fn lexAsciiInto(source: string,out: LexOutput):
                             i += 1
                         while i < size && lexDigit(compilerStringByteAt(line, i)):
                             i += 1
-                    lexEmit(out, "NUMBER", line.slice(start, i - start), li + 1, start - visual + 1)
+                    lexEmit(out, "NUMBER", substr(line, start, i - start), li + 1, start - visual + 1)
                 else:
-                    let pair = line.slice(i, 2)
+                    let pair = substr(line, i, 2)
                     if pair == ".." || pair == "->" || pair == "==" || pair == "!=" || pair == "<=" || pair == ">=" || pair == "+=" || pair == "-=" || pair == "*=" || pair == "/=" || pair == "%=" || pair == "++" || pair == "--" || pair == ":=" || pair == "&&" || pair == "||":
                         lexEmit(out, pair, pair, li + 1, i - visual + 1)
                         i += 2

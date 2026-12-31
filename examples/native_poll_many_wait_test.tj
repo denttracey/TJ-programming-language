@@ -9,7 +9,7 @@ fn polling(job: PollJob) -> int:
     try:
         let results = tcpPollMany([]int{-1, -1}, []int{1, 2}, job.timeout)
         if saved[0] != "poll-root" || len(results) != 2 || results[0] != 0 || results[1] != 0:
-            throw Error("Failure", "poll result or root mismatch")
+            throw "poll result or root mismatch"
         return 11
     catch err:
         if taskCancelled() && saved[0] == "poll-root":
@@ -24,18 +24,18 @@ fn cancelAfter(job: PollCancellation) -> int:
     channelReceiveInt(job.ready)
     taskYield()
     if !taskCancel(job.target):
-        throw Error("Failure", "poll cancellation failed")
+        throw "poll cancellation failed"
     return 1
 fn main():
     let ready = channelCreate(1)
     let normal = spawn(polling, PollJob{ready: ready, timeout: 10})
     channelReceiveInt(ready)
     if join(normal) != 11:
-        throw Error("Failure", "poll timeout failed")
+        throw "poll timeout failed"
     let waiting = spawn(polling, PollJob{ready: ready, timeout: 5000})
     let cancelling = spawn(cancelAfter, PollCancellation{ready: ready, target: waiting})
     if join(cancelling) != 1 || join(waiting) != 17:
-        throw Error("Failure", "poll cancellation result failed")
+        throw "poll cancellation result failed"
     channelClose(ready)
     channelDestroy(ready)
     println("Parked multi-descriptor poll, cancellation and GC roots: PASS")

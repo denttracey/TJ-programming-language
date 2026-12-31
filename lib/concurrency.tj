@@ -9,7 +9,7 @@ struct Mailbox[T]:
 
 fn mailbox[T](capacity: int) -> concurrency::Mailbox[T]:
     if capacity < 1 || capacity > 65536:
-        throw Error("InvalidArgument", "invalid mailbox capacity")
+        raiseError("InvalidArgument", "invalid mailbox capacity")
     let slots = []Option[T]{}
     for i in 0..capacity:
         push(slots, Option[T].None)
@@ -27,7 +27,7 @@ fn trySend[T](mailbox: concurrency::Mailbox[T], value: T) -> bool:
 
 fn send[T](mailbox: concurrency::Mailbox[T], value: T):
     if !concurrency::trySend[T](mailbox, value):
-        throw Error("MailboxFull", "mailbox full")
+        raiseError("MailboxFull", "mailbox full")
 
 fn tryReceive[T](mailbox: concurrency::Mailbox[T]) -> Option[T]:
     mutexLock(mailbox.lock)

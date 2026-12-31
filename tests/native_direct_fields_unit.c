@@ -6,8 +6,16 @@ int main(int argc,char **argv) {
     if(argc>1&&!strcmp(argv[1],"parallel"))tj_parallel_enable();
     TJGCFrame frame;void *roots[8]={0};tj_gc_enter(&frame,roots,8);
     TJDirectField pack[]={{.name="n",.scalar.i=INT64_MIN,.tag=I},{.name="f",.scalar.f=-0.0,.tag=F},{.name="b",.scalar.b=1,.tag=B},{.name="ref",.reference=tj_string("child"),.tag=N}};
-    V *v=tj_struct_direct("Mixed",4,pack);roots[0]=v;
-    require(v->x.o.scalars&&v->x.o.names==(char **)(v->x.o.scalars+4),"combined atomic storage");
+    roots[3]=pack[3].reference;
+    tj_heap_publish();tj_stats_snapshot();size_t constructor_before=tj_gc_allocations;
+    V *v=tj_struct_direct("Mixed",4,pack);roots[0]=v;roots[3]=NULL;
+    tj_heap_publish();tj_stats_snapshot();
+    int inlined=tj_compact_values&&tj_gc_precise&&!tj_compiler_cache_enabled;
+    require(tj_gc_allocations-constructor_before==(inlined?1:3),"direct constructor allocation count");
+    require((v->x.o.vals==(V **)(v+1))==inlined,"reference storage layout");
+    if(inlined)require(v->x.o.scalars==(TJScalarField *)(v->x.o.vals+4),"inline scalar storage");
+    else require(((TJHeap *)v->x.o.scalars-1)->h.atomic,"fallback scalar storage not atomic");
+    require(v->x.o.scalars&&v->x.o.names==(char **)(v->x.o.scalars+4),"combined scalar/name storage");
     require(!v->x.o.vals[0]&&!v->x.o.vals[1]&&!v->x.o.vals[2],"scalar pointer slots not empty");
     require(tj_field_int(v,"n")==INT64_MIN&&signbit(tj_field_float(v,"f"))&&tj_field_bool(v,"b"),"native width");
     roots[1]=tj_field(v,"n");

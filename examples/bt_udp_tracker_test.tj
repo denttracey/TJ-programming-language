@@ -1,7 +1,6 @@
 import "lib/bittorrent"
 fn main():
-    let argv = args()
-    let result = btUdpTrackerAnnounce("127.0.0.1", parseInt(argv[0]), "37a6be7cc60aae45e6fc7e669b32663a296e4efd", "2d544a3030312d31323334353637383930313233", 6881, 0, 0, 100, 1500)
+    let result = btUdpTrackerAnnounce("127.0.0.1", parseInt(arg(0)), "37a6be7cc60aae45e6fc7e669b32663a296e4efd", "2d544a3030312d31323334353637383930313233", 6881, 0, 0, 100, 1500)
     if result.ok != true:
         println(result.error)
         exit(1)

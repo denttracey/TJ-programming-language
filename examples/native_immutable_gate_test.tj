@@ -4,9 +4,9 @@ fn immutableWorker(n: int) -> int:
         let a = bytes.fromhex("00017fff")
         let b = a.slice(1, 2).concat("TJ".encode())
         if !a.startswith(bytes.fromhex("00")) || !a.endswith(bytes.fromhex("ff")) || a.find("x".encode()) != -1:
-            throw Error("Failure", "immutable bytes lookup")
+            throw "immutable bytes lookup"
         if b.hex() != "017f544a" || "TJ".encode().decode() != "TJ" || sha1Hex("544a") != sha1Bytes("TJ".encode()):
-            throw Error("Failure", "immutable bytes conversion")
+            throw "immutable bytes conversion"
         i += 1
     return n
 
@@ -22,5 +22,5 @@ fn main():
         sum += join(jobs[i])
         i += 1
     if sum != 120:
-        throw Error("Failure", "immutable worker checksum")
+        throw "immutable worker checksum"
     println("Native immutable operations: PASS checksum=120")

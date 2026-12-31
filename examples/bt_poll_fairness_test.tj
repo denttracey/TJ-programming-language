@@ -1,8 +1,7 @@
 import "lib/bt_async"
 fn main():
-    let argv = args()
-    let idle = tcpConnectTimeout("127.0.0.1", parseInt(argv[0]), 1000)
-    let active = tcpConnectTimeout("127.0.0.1", parseInt(argv[1]), 1000)
+    let idle = tcpConnectTimeout("127.0.0.1", parseInt(arg(0)), 1000)
+    let active = tcpConnectTimeout("127.0.0.1", parseInt(arg(1)), 1000)
     if idle < 0 || active < 0:
         exit(1)
     let fds = [idle, active]

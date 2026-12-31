@@ -20,7 +20,7 @@ fn selectFloat(a: float64, b: float64) -> float64:
         return b
 
 fn fail() -> bool:
-    throw Error("Failure", "short circuit failed")
+    throw "short circuit failed"
     return true
 
 fn guarded(a: bool) -> bool:
@@ -35,14 +35,14 @@ fn makeNaN(a: float64) -> float64:
 
 fn main():
     if multiplyAdd(2.5, 4.0, 0.5) != 10.5 || negate(2.5) != -2.5 || selectFloat(3.5, 2.5) != 2.5:
-        throw Error("Failure", "floating point arithmetic changed")
+        throw "floating point arithmetic changed"
     if !different(1.5, 2.5) || different(2.5, 2.5) || !same(true, true) || same(true, false) || !invert(false):
-        throw Error("Failure", "comparison changed")
+        throw "comparison changed"
     if guarded(false) || !(true || fail()):
-        throw Error("Failure", "short circuit changed")
+        throw "short circuit changed"
     let nan = makeNaN(1.0e200)
     if !different(nan, nan) || equalFloat(nan, nan) || !different(nan, 1.0) || equalFloat(nan, 1.0):
-        throw Error("Failure", "NaN comparison changed")
+        throw "NaN comparison changed"
     if !equalFloat(negate(0.0), 0.0):
-        throw Error("Failure", "signed zero comparison changed")
+        throw "signed zero comparison changed"
     println("Structured scalar types: PASS")

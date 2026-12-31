@@ -33,7 +33,7 @@ private fn terminated(data: bytes, at: int) -> int:
 
 fn decode(data: bytes, limit: int) -> bytes:
     if limit < 0 || limit > 67108864 || len(data) == 0:
-        throw Error("Failure", "invalid gzip input or output limit")
+        throw "invalid gzip input or output limit"
     let out = bytearray()
     var pos = 0
     while pos < len(data):
@@ -41,7 +41,7 @@ fn decode(data: bytes, limit: int) -> bytes:
         binary::requireSpan(data, start, 10)
         let flags = data[start + 3]
         if data[start] != 31 || data[start + 1] != 139 || data[start + 2] != 8 || flags >= 32:
-            throw Error("Failure", "invalid gzip header")
+            throw "invalid gzip header"
         pos += 10
         if flags / 4 % 2 == 1:
             let n = binary::little(data, pos, 2)
@@ -54,15 +54,15 @@ fn decode(data: bytes, limit: int) -> bytes:
             pos = gzip::terminated(data, pos)
         if flags / 2 % 2 == 1:
             if binary::little(data, pos, 2) != binary::crc32(data, start, pos - start) % 65536:
-                throw Error("Failure", "gzip header checksum mismatch")
+                throw "gzip header checksum mismatch"
             pos += 2
         let member = deflate::decodeAt(data, pos, len(data), limit - len(out))
         pos = member.next
         binary::requireSpan(data, pos, 8)
         if binary::little(data, pos, 4) != binary::crc32(member.data, 0, len(member.data)):
-            throw Error("Failure", "gzip checksum mismatch")
+            throw "gzip checksum mismatch"
         if binary::little(data, pos + 4, 4) != len(member.data):
-            throw Error("Failure", "gzip size mismatch")
+            throw "gzip size mismatch"
         out.extend(member.data)
         pos += 8
         while pos < len(data) && data[pos] == 0:
@@ -79,7 +79,7 @@ fn decodeFile(input: archiveio::Reader, output: archiveio::Writer, limit: int):
         let header = archiveio::read(input, pos, 10)
         let flags = header[3]
         if header[0] != 31 || header[1] != 139 || header[2] != 8 || flags >= 32:
-            throw Error("Failure", "invalid gzip header")
+            throw "invalid gzip header"
         pos += 10
         if flags / 4 % 2 == 1:
             let size = binary::little(archiveio::read(input, pos, 2), 0, 2)
@@ -105,12 +105,12 @@ fn decodeFile(input: archiveio::Reader, output: archiveio::Writer, limit: int):
                 crc = archiveCRC32(bytes, 0, count, crc)
                 at += count
             if binary::little(archiveio::read(input, pos, 2), 0, 2) != crc % 65536:
-                throw Error("Failure", "gzip header checksum mismatch")
+                throw "gzip header checksum mismatch"
             pos += 2
         let member = deflate::decodeFile(input, pos, input.size, limit - output.offset, output)
         let trailer = archiveio::read(input, member.next, 8)
         if binary::little(trailer, 0, 4) != member.crc || binary::little(trailer, 4, 4) != member.size % 4294967296:
-            throw Error("Failure", "gzip checksum or size mismatch")
+            throw "gzip checksum or size mismatch"
         pos = member.next + 8
         while pos < input.size && archiveio::octet(input, pos) == 0:
             pos += 1

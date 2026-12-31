@@ -34,7 +34,7 @@ fn btHandshake(infoHashHex: string, peerIdHex: string) -> string:
 fn btMessage(messageId: int, payloadHex: string) -> string:
     if messageId < 0 || messageId > 255 || len(payloadHex) % 2 != 0:
         return ""
-    return btU32(len(payloadHex) / 2 + 1) + (btU32(messageId)).slice(6, 2) + payloadHex
+    return btU32(len(payloadHex) / 2 + 1) + substr(btU32(messageId), 6, 2) + payloadHex
 
 fn btKeepAlive() -> string:
     return "00000000"
@@ -97,7 +97,7 @@ fn btUrlDecode(value: string) -> string:
             out = out + " "
             i += 1
         elif charAt(value, i) == "%" && i + 2 < len(value):
-            out = out + hexToText(value.slice(i + 1, 2))
+            out = out + hexToText(substr(value, i + 1, 2))
             i += 3
         else:
             out = out + charAt(value, i)
@@ -196,17 +196,17 @@ fn magnetParse(uri: string) -> MagnetInfo:
         var end = start
         while end < len(uri) && charAt(uri, end) != "&":
             end += 1
-        let part = uri.slice(start, end - start)
+        let part = substr(uri, start, end - start)
         if part.startswith("xt=urn:btih:"):
-            let xt = part.slice(12, len(part) - 12)
+            let xt = substr(part, 12, len(part) - 12)
             if len(xt) == 40:
                 infoHash = toLower(xt)
             elif len(xt) == 32:
                 infoHash = btBase32Hex(xt)
         elif part.startswith("dn="):
-            displayName = btUrlDecode(part.slice(3, len(part) - 3))
+            displayName = btUrlDecode(substr(part, 3, len(part) - 3))
         elif part.startswith("tr="):
-            push(trackers, btUrlDecode(part.slice(3, len(part) - 3)))
+            push(trackers, btUrlDecode(substr(part, 3, len(part) - 3)))
         start = end + 1
     if len(infoHash) != 40 || len(beTryHex(infoHash)) != 20:
         return MagnetInfo{ok:false,error:"magnet URI has no valid btih exact-topic",infoHashHex:"",name:"",trackers:[]string{}}
@@ -270,18 +270,18 @@ fn btHttpSplitUrl(url: string) -> TrackerUrl:
     var defaultPort = 0
     if url.startswith("http://"):
         scheme = "http"
-        rest = url.slice(7, len(url) - 7)
+        rest = substr(url, 7, len(url) - 7)
         defaultPort = 80
     elif url.startswith("https://"):
         scheme = "https"
-        rest = url.slice(8, len(url) - 8)
+        rest = substr(url, 8, len(url) - 8)
         defaultPort = 443
     else:
         return btTrackerUrlError("unsupported tracker URL scheme (expected http:// or https://)")
     var slash = 0
     while slash < len(rest) && charAt(rest, slash) != "/" && charAt(rest, slash) != "?":
         slash += 1
-    let authority = rest.slice(0, slash)
+    let authority = substr(rest, 0, slash)
     var host = authority
     var trackerPort = defaultPort
     var colon = -1
@@ -294,15 +294,15 @@ fn btHttpSplitUrl(url: string) -> TrackerUrl:
         let bracket = authority.find("]")
         if bracket < 2:
             return btTrackerUrlError("invalid tracker IPv6 authority")
-        host = authority.slice(0, bracket + 1)
+        host = substr(authority, 0, bracket + 1)
         if bracket + 1 < len(authority):
             if charAt(authority, bracket + 1) != ":":
                 return btTrackerUrlError("invalid tracker IPv6 authority")
-            trackerPort = btDecimalOrInvalid(authority.slice(bracket + 2, len(authority) - bracket - 2))
+            trackerPort = btDecimalOrInvalid(substr(authority, bracket + 2, len(authority) - bracket - 2))
     elif colon >= 0:
-        host = authority.slice(0, colon)
-        trackerPort = btDecimalOrInvalid(authority.slice(colon + 1, len(authority) - colon - 1))
-    var path = rest.slice(slash, len(rest) - slash)
+        host = substr(authority, 0, colon)
+        trackerPort = btDecimalOrInvalid(substr(authority, colon + 1, len(authority) - colon - 1))
+    var path = substr(rest, slash, len(rest) - slash)
     if path == "":
         path = "/"
     if charAt(path, 0) == "?":
@@ -329,7 +329,7 @@ fn btHttpTrackerRequest(url: string, infoHashHex: string, peerIdHex: string, por
         pathIndex += 1
     var requestPath = path + query
     if hasQuery:
-        requestPath = path + "&" + query.slice(1, len(query) - 1)
+        requestPath = path + "&" + substr(query, 1, len(query) - 1)
     # Use the bounded libcurl transport for both HTTP and HTTPS. It handles
     # Content-Length, chunked responses, and persistent connections.
     let scheme = parsed.scheme
@@ -341,8 +341,8 @@ fn btHttpTrackerResponse(result: string) -> TrackerReply:
     let separator = result.find("|")
     if separator < 0:
         return btTrackerError("invalid tracker transport response")
-    let status = btDecimalOrInvalid(result.slice(0, separator))
-    let body = result.slice(separator + 1, len(result) - separator - 1)
+    let status = btDecimalOrInvalid(substr(result, 0, separator))
+    let body = substr(result, separator + 1, len(result) - separator - 1)
     if status == 0:
         return btTrackerError("tracker transport error: " + hexToText(body))
     return btHttpTrackerBody(status,body)
@@ -431,7 +431,7 @@ fn btCompactPeer6At(peersHex: string, index: int) -> string:
     while group < 8:
         if group > 0:
             address = address + ":"
-        address = address + peersHex.slice(at + group * 4, 4)
+        address = address + substr(peersHex, at + group * 4, 4)
         group += 1
     let port = btReadU16(peersHex, at + 32)
     if port < 1:
@@ -448,15 +448,15 @@ fn btUdpTrackerAnnounceFamily(host: string, port: int, infoHashHex: string, peer
     let tx = "544a0001"
     let connectReq = "0000041727101980" + "00000000" + tx
     let connectResp = udpExchangeHex(familyHost, port, connectReq, timeoutMs)
-    if len(connectResp) < 32 || btReadU32(connectResp, 0) != 0 || connectResp.slice(8, 8) != tx:
+    if len(connectResp) < 32 || btReadU32(connectResp, 0) != 0 || substr(connectResp, 8, 8) != tx:
         return btTrackerError("UDP tracker connect timed out or returned invalid response")
-    let connectionId = connectResp.slice(16, 16)
+    let connectionId = substr(connectResp, 16, 16)
     let announceTx = "544a0002"
-    let announceReq = connectionId + "00000001" + announceTx + infoHashHex + peerIdHex + btNetU64(downloaded) + btNetU64(left) + btNetU64(uploaded) + "00000000" + "00000000" + "ffffffff" + "00000000" + (btNetU32(listenPort)).slice(4, 4)
+    let announceReq = connectionId + "00000001" + announceTx + infoHashHex + peerIdHex + btNetU64(downloaded) + btNetU64(left) + btNetU64(uploaded) + "00000000" + "00000000" + "ffffffff" + "00000000" + substr(btNetU32(listenPort), 4, 4)
     let announceResp = udpExchangeHex(familyHost, port, announceReq, timeoutMs)
-    if len(announceResp) < 40 || btReadU32(announceResp, 0) != 1 || announceResp.slice(8, 8) != announceTx:
+    if len(announceResp) < 40 || btReadU32(announceResp, 0) != 1 || substr(announceResp, 8, 8) != announceTx:
         return btTrackerError("UDP tracker announce timed out or returned invalid response")
-    let peersHex = announceResp.slice(40, len(announceResp) - 40)
+    let peersHex = substr(announceResp, 40, len(announceResp) - 40)
     if ipv6:
         if len(peersHex) % 36 != 0:
             return btTrackerError("UDP tracker returned malformed compact IPv6 peer data")
@@ -481,7 +481,7 @@ fn btListBytesConcat(encodedListHex: string) -> string:
         let next = beSkipValue(encodedListHex, cursor, 1)
         if next <= cursor:
             return ""
-        out = out + beStringHex(encodedListHex.slice(cursor, next - cursor))
+        out = out + beStringHex(substr(encodedListHex, cursor, next - cursor))
         cursor = next
     return out
 
@@ -618,7 +618,7 @@ fn btParsePeerMessageLength(frameHex: string) -> int:
 fn btParseBitfieldMessage(frameHex: string) -> string:
     if btParsePeerMessageLength(frameHex) < 1 || beHexByte(frameHex, 8) != 5:
         return ""
-    return frameHex.slice(10, len(frameHex) - 10)
+    return substr(frameHex, 10, len(frameHex) - 10)
 
 # ---------------------------------------------------------------------------
 # Complete BitTorrent v1 peer-wire message codec and synchronous peer manager.
@@ -664,11 +664,11 @@ fn btPeerReadHandshake(fd: int, infoHashHex: string, peerIdHex: string) -> PeerH
     let response = btPeerRecvExactHex(fd, 68)
     if len(response) != 136:
         return PeerHandshake{ok:false,error:"peer closed or handshake was incomplete",reserved:"",peerId:"",infoHash:""}
-    if beHexByte(response, 0) != 19 || response.slice(2, 38) != "426974546f7272656e742070726f746f636f6c":
+    if beHexByte(response, 0) != 19 || substr(response, 2, 38) != "426974546f7272656e742070726f746f636f6c":
         return PeerHandshake{ok:false,error:"invalid BitTorrent protocol handshake",reserved:"",peerId:"",infoHash:""}
-    if response.slice(56, 40) != toLower(infoHashHex):
+    if substr(response, 56, 40) != toLower(infoHashHex):
         return PeerHandshake{ok:false,error:"peer info hash does not match",reserved:"",peerId:"",infoHash:""}
-    return PeerHandshake{ok:true,error:"",reserved:response.slice(40, 16),peerId:response.slice(96, 40),infoHash:response.slice(56, 40)}
+    return PeerHandshake{ok:true,error:"",reserved:substr(response,40,16),peerId:substr(response,96,40),infoHash:substr(response,56,40)}
 
 struct PeerSession:
     connected: bool
@@ -1083,8 +1083,8 @@ fn btPeerApplyMessage(peer: PeerSession, message: PeerMessage) -> PeerSession:
             var nextByte = oldByte
             if oldByte / mask % 2 == 0:
                 nextByte = oldByte + mask
-            let encodedByte = (btNetU32(nextByte)).slice(6, 2)
-            bits = bits.slice(0, byteAt) + encodedByte + bits.slice(byteAt + 2, len(bits) - byteAt - 2)
+            let encodedByte = substr(btNetU32(nextByte), 6, 2)
+            bits = substr(bits, 0, byteAt) + encodedByte + substr(bits, byteAt + 2, len(bits) - byteAt - 2)
             peer.bitfield = bits
     return peer
 
@@ -1184,11 +1184,11 @@ fn btPeerPexDifference(current: string, previous: string, width: int) -> string:
     let stride = width * 2
     var i = 0
     while i + stride <= len(current):
-        let record = current.slice(i, stride)
+        let record = substr(current, i, stride)
         var found = false
         var j = 0
         while j + stride <= len(previous):
-            if record == previous.slice(j, stride):
+            if record == substr(previous, j, stride):
                 found = true
             j += stride
         if !found:

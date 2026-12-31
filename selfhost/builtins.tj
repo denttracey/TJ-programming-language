@@ -3,6 +3,8 @@
 fn fixedBuiltinSpec(name: string) -> []string:
     let size=len(name)
     if size == 3:
+        if name == "arg":
+            return []string{"tj_arg", "string", "!int"}
         if name == "len":
             return []string{"tj_len", "int", "!any"}
         if name == "ord":
@@ -17,6 +19,8 @@ fn fixedBuiltinSpec(name: string) -> []string:
     if size == 5:
         if name == "input":
             return []string{"tj_input", "string", "!string"}
+        if name == "toInt":
+            return []string{"tj_parse_int_checked", "int", "!string"}
         if name == "split":
             return []string{"tj_split", "[]string", "!string", "!string"}
         if name == "bytes":
@@ -25,8 +29,6 @@ fn fixedBuiltinSpec(name: string) -> []string:
             return []string{"tj_is_int", "bool", "!any"}
         if name == "asInt":
             return []string{"tj_as_int", "int", "!any"}
-        if name == "Error":
-            return []string{"tj_error_value", "Error", "!string", "!string"}
     if size == 6:
         if name == "mapInt":
             return []string{"tj_map_int", "int", "map[string]any", "string"}
@@ -34,6 +36,8 @@ fn fixedBuiltinSpec(name: string) -> []string:
             return []string{"tj_get_env", "string", "!string"}
         if name == "charAt":
             return []string{"tj_char_at", "string", "!string", "!int"}
+        if name == "substr":
+            return []string{"tj_substr", "string", "!string", "!int", "!int"}
         if name == "isBool":
             return []string{"tj_is_bool", "bool", "!any"}
         if name == "asBool":
@@ -122,6 +126,8 @@ fn fixedBuiltinSpec(name: string) -> []string:
             return []string{"tj_net_job_poll", "string", "!int"}
         if name == "runProcess":
             return []string{"tj_run_process", "int", "!string", "![]string"}
+        if name == "raiseError":
+            return []string{"tj_raise_library_error", "void", "!string", "!string"}
         if name == "dbFileOpen":
             return []string{"tj_db_file_open", "int", "!string", "!bool", "!bool", "!bool"}
         if name == "dbFileRead":

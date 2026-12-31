@@ -10,34 +10,33 @@ fn waitSocket(job: ReactorJob) -> int:
     channelSend(job.ready, 1)
     let events = tcpPollMany([]int{job.fd, job.fd, -1, job.fd}, []int{1, 1, 1, 0}, 5000)
     if len(events) != 4 || events[0] != events[1] || events[2] != 0:
-        throw Error("Failure", "duplicate or ignored descriptor mismatch")
+        throw "duplicate or ignored descriptor mismatch"
     if root[0] != "suspended socket root":
-        throw Error("Failure", "reactor lost suspended roots")
+        throw "reactor lost suspended roots"
     if job.value == 0:
         if events[0] == 0 || tcpRecvHex(job.fd, 1) != "":
-            throw Error("Failure", "socket EOF not delivered")
+            throw "socket EOF not delivered"
     else:
         if events[0] % 2 != 1 || events[3] != 0 || tcpRecvHex(job.fd, 1) != "5a":
-            throw Error("Failure", "read event or payload mismatch")
+            throw "read event or payload mismatch"
         let writable = tcpPollMany([]int{job.fd, job.fd}, []int{2, 2}, 5000)
         if writable[0] != 2 || writable[1] != 2:
-            throw Error("Failure", "duplicate write event mismatch")
+            throw "duplicate write event mismatch"
     tcpClose(job.fd)
     return job.value
 
 fn main():
-    let argv = args()
-    let n = parseInt(argv[0])
+    let n = parseInt(arg(0))
     let ready = channelCreate(n)
     let tasks: []Task = []Task{}
     var i = 0
     while i < n:
-        push(tasks, spawn(waitSocket, ReactorJob{fd: parseInt(argv[i + 1]), ready: ready, value: i}))
+        push(tasks, spawn(waitSocket, ReactorJob{fd: parseInt(arg(i + 1)), ready: ready, value: i}))
         i += 1
     i = 0
     while i < n:
         if channelReceiveInt(ready) != 1:
-            throw Error("Failure", "reactor startup failed")
+            throw "reactor startup failed"
         i += 1
     print("REACTOR READY\n")
     # Exercise managed allocation while tasks are suspended.
@@ -45,7 +44,7 @@ fn main():
     while i < 250:
         let scratch = []string{"collector", intToString(i)}
         if len(scratch[0]) != 9:
-            throw Error("Failure", "reactor allocation failure")
+            throw "reactor allocation failure"
         i += 1
     var sum = 0
     i = 0
@@ -53,7 +52,7 @@ fn main():
         sum += join(tasks[i])
         i += 1
     if sum != n * (n - 1) / 2:
-        throw Error("Failure", "reactor task checksum mismatch")
+        throw "reactor task checksum mismatch"
     channelClose(ready)
     channelDestroy(ready)
     println("Native reactor readiness, duplicate fds, EOF and GC roots: PASS checksum=" + intToString(sum))

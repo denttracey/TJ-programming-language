@@ -17,9 +17,8 @@ fn waitJob(id: int) -> string:
     return result
 
 fn main():
-    let argv = args()
-    let port = parseInt(argv[0])
-    let base = argv[1]
+    let port = parseInt(arg(0))
+    let base = arg(1)
     let cancelled = startEcho(port, "00")
     if cancelled < 1 || !netJobCancel(cancelled) || netJobPoll(cancelled) != "E":
         exit(1)
@@ -35,7 +34,7 @@ fn main():
     let rd = waitJob(d)
     if ra != "Dabcd01" || rb != "Dabcd02" || rc != "D200|6f6b":
         exit(3)
-    if len(rd) != 160005 || rd.slice(0, 9) != "D200|7878" || rd.slice(len(rd) - 4, 4) != "7878":
+    if len(rd) != 160005 || substr(rd, 0, 9) != "D200|7878" || substr(rd, len(rd) - 4, 4) != "7878":
         exit(4)
     var j = 0
     while j < 100:

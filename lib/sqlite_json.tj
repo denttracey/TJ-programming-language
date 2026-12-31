@@ -27,7 +27,7 @@ private fn space(data:bytes,i:int)->int:
             while pos+1<len(data) && !(data[pos]==42 && data[pos+1]==47):
                 pos+=1
             if pos+1>=len(data):
-                throw Error("Failure", "Unterminated SQLite JSON comment")
+                throw "Unterminated SQLite JSON comment"
             pos+=2
         else:
             return pos
@@ -46,7 +46,7 @@ private fn hex(c:int)->int:
         return c-55
     if c>=97 && c<=102:
         return c-87
-    throw Error("Failure", "Invalid SQLite JSON hexadecimal digit")
+    throw "Invalid SQLite JSON hexadecimal digit"
 
 private fn quoted(data:bytes,start:int,out:bytearray)->int:
     let quote=data[start]
@@ -62,7 +62,7 @@ private fn quoted(data:bytes,start:int,out:bytearray)->int:
             out.extend("\\\"".encode())
         elif c==92:
             if i>=len(data):
-                throw Error("Failure", "Truncated SQLite JSON escape")
+                throw "Truncated SQLite JSON escape"
             let escape=data[i]
             i+=1
             if escape==10 || escape==13:
@@ -70,7 +70,7 @@ private fn quoted(data:bytes,start:int,out:bytearray)->int:
                     i+=1
             elif escape==120:
                 if i+2>len(data):
-                    throw Error("Failure", "Truncated SQLite JSON hexadecimal escape")
+                    throw "Truncated SQLite JSON hexadecimal escape"
                 out.extend("\\u00".encode())
                 out.extend(bytesSlice(data,i,2))
                 i+=2
@@ -78,7 +78,7 @@ private fn quoted(data:bytes,start:int,out:bytearray)->int:
                 out.extend("\\u000b".encode())
             elif escape==48:
                 if sqlite_json::digit(sqlite_json::at(data,i)):
-                    throw Error("Failure", "Invalid SQLite JSON zero escape")
+                    throw "Invalid SQLite JSON zero escape"
                 out.extend("\\u0000".encode())
             elif escape==39:
                 out.append(escape)
@@ -89,7 +89,7 @@ private fn quoted(data:bytes,start:int,out:bytearray)->int:
                 out.append(escape)
         else:
             out.append(c)
-    throw Error("Failure", "Unterminated SQLite JSON string")
+    throw "Unterminated SQLite JSON string"
 
 private fn number(raw:string)->string:
     let data=raw.encode()
@@ -100,7 +100,7 @@ private fn number(raw:string)->string:
             sign="-"
         start+=1
     if start>=len(data):
-        throw Error("Failure", "Invalid SQLite JSON number")
+        throw "Invalid SQLite JSON number"
     let tail=sqlite_json::slice(data,start,len(data)).lower()
     if tail=="inf" || tail=="infinity":
         return sign+"9e999"
@@ -108,13 +108,13 @@ private fn number(raw:string)->string:
         return "null"
     if tail.startswith("0x"):
         if start+2==len(data):
-            throw Error("Failure", "Invalid SQLite JSON hexadecimal number")
+            throw "Invalid SQLite JSON hexadecimal number"
         var n=0
         var i=start+2
         while i<len(data):
             let digit=sqlite_json::hex(data[i])
             if n<(-9223372036854775807+digit)/16:
-                throw Error("Failure", "SQLite JSON hexadecimal integer out of range")
+                throw "SQLite JSON hexadecimal integer out of range"
             n=n*16-digit
             i+=1
         if sign=="-":
@@ -133,7 +133,7 @@ private fn number(raw:string)->string:
 
 fn normalize(data:bytes)->json::Document:
     if len(data)>1048576:
-        throw Error("Failure", "SQLite JSON document too large")
+        throw "SQLite JSON document too large"
     let out=bytearray()
     var i=0
     if len(data)>=3 && bytesSlice(data,0,3)==bytesFromHex("efbbbf"):
@@ -168,7 +168,7 @@ fn normalize(data:bytes)->json::Document:
                 elif name=="inf" || name=="infinity":
                     out.extend("9e999".encode())
                 else:
-                    throw Error("Failure", "Invalid SQLite JSON value")
+                    throw "Invalid SQLite JSON value"
         elif c==43 || c==45 || c==46 || sqlite_json::digit(c):
             let start=i
             i+=1
@@ -176,7 +176,7 @@ fn normalize(data:bytes)->json::Document:
                 i+=1
             out.extend(sqlite_json::number(sqlite_json::slice(data,start,i)).encode())
         else:
-            throw Error("Failure", "Invalid SQLite JSON token")
+            throw "Invalid SQLite JSON token"
         previous=c
         let next=sqlite_json::space(data,i)
         if next>i:
@@ -186,7 +186,7 @@ fn normalize(data:bytes)->json::Document:
 
 private fn readBinary(data:bytes,start:int,end:int,out:bytearray,depth:int)->int:
     if start>=end || depth>64 || len(out)>1048576:
-        throw Error("Failure", "Invalid or oversized SQLite JSONB element")
+        throw "Invalid or oversized SQLite JSONB element"
     let tag=data[start]%16
     var size=data[start]/16
     var first=start+1
@@ -199,21 +199,21 @@ private fn readBinary(data:bytes,start:int,end:int,out:bytearray,depth:int)->int
         elif size==15:
             width=8
         if first+width>end:
-            throw Error("Failure", "Truncated SQLite JSONB header")
+            throw "Truncated SQLite JSONB header"
         size=0
         var i=0
         while i<width:
             size=size*256+data[first+i]
             if size>1048576:
-                throw Error("Failure", "SQLite JSONB element too large")
+                throw "SQLite JSONB element too large"
             i+=1
         first+=width
     let after=first+size
     if after>end:
-        throw Error("Failure", "Truncated SQLite JSONB payload")
+        throw "Truncated SQLite JSONB payload"
     if tag<=2:
         if size!=0:
-            throw Error("Failure", "Invalid SQLite JSONB literal")
+            throw "Invalid SQLite JSONB literal"
         let values=["null","true","false"]
         out.extend(values[tag].encode())
     elif tag==3 || tag==5:
@@ -229,7 +229,7 @@ private fn readBinary(data:bytes,start:int,end:int,out:bytearray,depth:int)->int
     elif tag==9:
         let quoted=bytesFromHex("22").concat(bytesSlice(data,first,size)).concat(bytesFromHex("22"))
         if sqlite_json::quoted(quoted,0,out)!=len(quoted):
-            throw Error("Failure", "Invalid SQLite JSONB string")
+            throw "Invalid SQLite JSONB string"
     elif tag==11 || tag==12:
         var object=tag==12
         var open=91
@@ -245,13 +245,13 @@ private fn readBinary(data:bytes,start:int,end:int,out:bytearray,depth:int)->int
             if object:
                 let keyTag=data[i]%16
                 if keyTag<7 || keyTag>10:
-                    throw Error("Failure", "SQLite JSONB object key is not text")
+                    throw "SQLite JSONB object key is not text"
                 i=sqlite_json::readBinary(data,i,after,out,depth+1)
                 out.append(58)
             i=sqlite_json::readBinary(data,i,after,out,depth+1)
         out.append(close)
     else:
-        throw Error("Failure", "Unsupported SQLite JSONB tag")
+        throw "Unsupported SQLite JSONB tag"
     return after
 
 fn parse(data:bytes,binary:bool)->json::Document:
@@ -288,7 +288,7 @@ struct Root:
 fn root(document:json::Document,path:string)->sqlite_json::Root:
     let data=path.encode()
     if len(data)==0 || data[0]!=36:
-        throw Error("Failure", "Invalid SQLite JSON path")
+        throw "Invalid SQLite JSON path"
     let result=sqlite_json::Root{found:true,document:document,fullkey:"$",parent:"$",key:"",index:-1}
     var i=1
     while i<len(data):
@@ -307,7 +307,7 @@ fn root(document:json::Document,path:string)->sqlite_json::Root:
                 while i<len(data) && data[i]!=46 && data[i]!=91 && data[i]!=93:
                     i+=1
                 if i==start:
-                    throw Error("Failure", "Empty SQLite JSON path label")
+                    throw "Empty SQLite JSON path label"
                 key=sqlite_json::slice(data,start,i)
             result.found=false
             if kind=="object":
@@ -331,7 +331,7 @@ fn root(document:json::Document,path:string)->sqlite_json::Root:
                     index=index*10+data[i]-48
                 i+=1
             if i==start || sqlite_json::at(data,i)!=93:
-                throw Error("Failure", "Invalid SQLite JSON array path")
+                throw "Invalid SQLite JSON array path"
             i+=1
             result.found=false
             if kind=="array":
@@ -344,7 +344,7 @@ fn root(document:json::Document,path:string)->sqlite_json::Root:
             result.index=index
             result.fullkey+="["+toString(index)+"]"
         else:
-            throw Error("Failure", "Invalid SQLite JSON path step")
+            throw "Invalid SQLite JSON path step"
         if !result.found:
             return result
     return result
@@ -374,7 +374,7 @@ private fn binaryText(out:bytearray,value:string):
 
 private fn emitBinary(out:bytearray,doc:json::Document,depth:int):
     if depth>64:
-        throw Error("Failure", "SQLite JSONB depth limit exceeded")
+        throw "SQLite JSONB depth limit exceeded"
     let kind=json::kind(doc)
     if kind=="null":
         out.append(0)
@@ -407,11 +407,11 @@ private fn emitBinary(out:bytearray,doc:json::Document,depth:int):
         sqlite_json::binaryHeader(out,tag,len(body))
         out.extend(body.freeze())
     if len(out)>1048576:
-        throw Error("Failure", "SQLite JSONB result too large")
+        throw "SQLite JSONB result too large"
 
 fn binary(doc:json::Document)->bytes:
     if len(doc.source)>1048576:
-        throw Error("Failure", "SQLite JSONB input too large")
+        throw "SQLite JSONB input too large"
     let out=bytearray()
     sqlite_json::emitBinary(out,doc,0)
     return out.freeze()

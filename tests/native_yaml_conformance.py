@@ -12,7 +12,7 @@ fn main():
     var docs:[]json::Document=[]json::Document{}
     try:
         docs=yaml::safe_load_all(readBytes(args()[0]))
-    catch err: Error:
+    catch err:string:
         println("YAML-REJECT")
         return
     println("YAML-OK")
@@ -20,7 +20,7 @@ fn main():
     try:
         let round=yaml::safe_load_all(yaml::safe_dump_all(docs))
         println(json::array(round).source.decode())
-    catch err: Error:
+    catch err:string:
         println("YAML-EMIT-ERROR")
 '''
 

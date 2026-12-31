@@ -372,65 +372,65 @@ fn verifyCFGCache() -> bool:
 
 fn main():
     if !verifyCFGCache():
-        throw Error("Failure", "CFG cache invalidation failed")
+        throw "CFG cache invalidation failed"
     if !verifyRegistryBase():
-        throw Error("Failure", "R18 frozen registry regression")
+        throw "R18 frozen registry regression"
     println("R18 frozen base registry and mutable clone tail: PASS")
     for kind in ["valid","duplicate","nondominating"]:
         if !verifyPackedPhi2(kind):
-            throw Error("Failure", "packed phi regression: "+kind)
+            throw "packed phi regression: "+kind
     println("Packed CFG and phi2: PASS (1 positive, 2 negative cases)")
     if !verifyFrozenSignatures():
-        throw Error("Failure", "frozen signature arena regression")
+        throw "frozen signature arena regression"
     if !verifyPackedPollCycle(true) || !verifyPackedPollCycle(false):
-        throw Error("Failure", "packed cycle verifier regression")
+        throw "packed cycle verifier regression"
     println("Frozen signature spans and packed poll-cycle verifier: PASS")
     for kind in ["valid","row","operand","predecessor","length"]:
         if !verifyPackedPreflight(kind):
-            throw Error("Failure", "packed preflight regression: "+kind)
+            throw "packed preflight regression: "+kind
     println("Packed preflight: PASS (1 positive, 4 negative cases)")
     for kind in ["valid","unwritten","ordinary","read-output","alias","wrong-slot","nonlocal"]:
         if !verifyNativeOutput(kind):
-            throw Error("Failure", "native output ownership: "+kind)
+            throw "native output ownership: "+kind
     println("Native output ownership verifier: PASS (1 positive, 6 negative cases)")
     for kind in ["fresh","bypass","live-successor"]:
         if !verifyCrossBlockRoot(kind):
-            throw Error("Failure", "cross-block root verification: "+kind)
+            throw "cross-block root verification: "+kind
     println("Cross-block lifetime verifier: PASS (1 positive, 2 negative cases)")
     for kind in ["local","live-next-block","parameter","other-block","live-after"]:
         if !verifyLoopRoot(kind):
-            throw Error("Failure", "loop root verification: "+kind)
+            throw "loop root verification: "+kind
     println("Loop root lifetime verifier: PASS (1 positive, 4 negative cases)")
     for kind in ["valid","wrong-scalar","boxed-scalar","wrong-reference","arity","unrooted-result","unrooted-reference","not-constructible","no-scalar"]:
         if !verifyScalarConstructor(kind):
-            throw Error("Failure", "scalar constructor verification: "+kind)
+            throw "scalar constructor verification: "+kind
     println("Scalar constructor IR verifier: PASS (1 positive, 8 negative cases)")
     for kind in ["valid","wrong-type","unknown-field","unrooted","arity","boxed"]:
         if !verifyScalarField(kind):
-            throw Error("Failure", "scalar field verification: "+kind)
+            throw "scalar field verification: "+kind
     println("Scalar field IR verifier: PASS (1 positive, 5 negative cases)")
     for kind in ["dominating","sibling","late","bad-id"]:
         if !verifyIndexedStores(kind):
-            throw Error("Failure", "indexed store verification: "+kind)
+            throw "indexed store verification: "+kind
     if !verifyRootEpoch():
-        throw Error("Failure", "root scratch epoch regression")
+        throw "root scratch epoch regression"
     if !verifyModel():
-        throw Error("Failure", "structured memory/call/index verification failed")
+        throw "structured memory/call/index verification failed"
     let cases = ["undefined", "type", "duplicate", "bad-target", "unreachable", "missing-end", "literal", "return", "uninitialized", "call-unknown", "call-arity", "call-type", "cross-block", "void-use", "missing-id"]
     var i = 0
     while i < len(cases):
         if !rejectModel(cases[i]):
-            throw Error("Failure", "verifier accepted " + cases[i])
+            throw "verifier accepted " + cases[i]
         i += 1
     let arena=sirNewTypeArena()
     for code in [-2147483648,-1,0,1,2,3,4,5,6,7,8,9,10,11,12,13,2147483647]:
         let expected=sirDefTypeValid(sirTypeFromCode(arena,code))
         if sirDefCodeValid(arena,code)!=expected:
-            throw Error("Failure", "packed definition type disagrees with the verifier")
+            throw "packed definition type disagrees with the verifier"
     if sirEncodeCString("")!="c\"\\00\"" || sirEncodeCString("plain")!="c\"plain\\00\"":
-        throw Error("Failure", "LLVM plain string encoding")
+        throw "LLVM plain string encoding"
     if sirEncodeCString("Aé🙂\0\"\\\nZ")!="c\"A\\C3\\A9\\F0\\9F\\99\\82\\00\\22\\5C\\0AZ\\00\"":
-        throw Error("Failure", "LLVM byte escaping")
+        throw "LLVM byte escaping"
     if !sirValidInt("9223372036854775807") || !sirValidInt("-9223372036854775808") || sirValidInt("-9223372036854775809") || sirValidInt("01") || sirValidInt("1.0") || sirValidInt("-0"):
-        throw Error("Failure", "literal verifier failed")
+        throw "literal verifier failed"
     println("Structured IR verifier and index: PASS (15 negative cases)")

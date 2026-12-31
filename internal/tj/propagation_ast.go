@@ -93,6 +93,6 @@ func (p *Parser) parsePropagation(v VarDecl) (Stmt, error) {
 	return propagationStmt{b, []Stmt{
 		decl(tmp, subjectType, value), decl(checked, subjectType, cast(tmp, subjectType)),
 		If{b, tag("==", 1), []Stmt{Return{b, failureValue}}, nil},
-		If{b, tag("!=", 0), []Stmt{throwCheckedError(b, "InvalidEnum", "invalid enum tag")}, nil}, v,
+		If{b, tag("!=", 0), []Stmt{Throw{b, Lit{b, "invalid enum tag"}}}, nil}, v,
 	}}, nil
 }

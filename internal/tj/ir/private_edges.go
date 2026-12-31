@@ -89,14 +89,17 @@ func (f *Function) privateIdenticalArrayEdges(obj Instruction, defs map[ValueID]
 					continue
 				}
 				if j == 0 && in.Op == ArrayWrite && in.Args[2] != obj.ID {
-					box := defs[in.Args[1]]
-					if box.Op == Box {
-						c := defs[box.Args[0]]
-						n, e := strconv.Atoi(c.Literal)
-						if c.Op == Const && c.Type() == Int && e == nil && n >= 0 && n < len(obj.Args) && obj.Args[n] == in.Args[2] {
-							writes = append(writes, in.ID)
-							continue
-						}
+					if in.Literal == "raw" && !ManagedType(ArrayElem(obj.Type())) {
+						return nil
+					}
+					c := defs[in.Args[1]]
+					if c.Op == Box {
+						c = defs[c.Args[0]]
+					}
+					n, e := strconv.Atoi(c.Literal)
+					if c.Op == Const && c.Type() == Int && e == nil && n >= 0 && n < len(obj.Args) && obj.Args[n] == in.Args[2] {
+						writes = append(writes, in.ID)
+						continue
 					}
 				}
 				return nil

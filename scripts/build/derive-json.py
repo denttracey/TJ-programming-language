@@ -79,16 +79,16 @@ def generate(source,module,namespace,selected):
     pos=0
     while pos<len(queue):
         t=queue[pos];pos+=1;k,x=t
-        lines.extend([f'private fn {helpers[t]}(value: {typename(t)}, depth: int) -> json::Document:', '    if depth>=64:', '        throw Error("Failure", "derived JSON depth limit")'])
+        lines.extend([f'private fn {helpers[t]}(value: {typename(t)}, depth: int) -> json::Document:', '    if depth>=64:', '        throw "derived JSON depth limit"'])
         if k=='struct':
             lines.append('    let members: []json::Member = []json::Member{}')
             for f,ft in parsed[x]:
                 lines.append(f'    push(members,json::Member{{key:{json.dumps(f)},value:{use(ft,"value."+f,"depth+1")}}})')
             lines.append('    return json::object(members)')
         elif k=='array':
-            lines.extend(['    if len(value)>4096:', '        throw Error("Failure", "derived JSON array limit")', '    let items: []json::Document = []json::Document{}', '    for item in value:', f'        push(items,{use(x,"item","depth+1")})','    return json::array(items)'])
+            lines.extend(['    if len(value)>4096:', '        throw "derived JSON array limit"', '    let items: []json::Document = []json::Document{}', '    for item in value:', f'        push(items,{use(x,"item","depth+1")})','    return json::array(items)'])
         elif k=='map':
-            lines.extend(['    if len(value)>4096:', '        throw Error("Failure", "derived JSON map limit")', '    let members: []json::Member = []json::Member{}', '    for key in value:', f'        push(members,json::Member{{key:key,value:{use(x,"value[key]","depth+1")}}})','    return json::object(members)'])
+            lines.extend(['    if len(value)>4096:', '        throw "derived JSON map limit"', '    let members: []json::Member = []json::Member{}', '    for key in value:', f'        push(members,json::Member{{key:key,value:{use(x,"value[key]","depth+1")}}})','    return json::object(members)'])
         else:
             lines.extend(['    match value:', f'        {typename(t)}.Some(item):', f'            return {use(x,"item","depth+1")}', '        None:', '            return json::nullValue()', '    return json::nullValue()'])
         lines.append('')

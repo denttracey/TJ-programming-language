@@ -1,8 +1,7 @@
 import "lib/sqlite"
 
 fn main():
-    let argv = args()
-    let path=argv[0]
+    let path=arg(0)
     let rows=[]sqlite::Row{}
     var i=1
     while i<=3000:
@@ -23,12 +22,14 @@ fn main():
     let pages=sqlite::buildImage(sqlite::TreeState{tables:tables,indexes:indexes})
     let fd=dbFileOpen(path,true,true,true)
     if fd<0:
-        throw Error("Failure", "Cannot create exclusive database")
-    with dbFileClose(fd):
+        throw "Cannot create exclusive database"
+    try:
         i=0
         while i<len(pages):
             dbFileWrite(fd,i*4096,pages[i])
             i+=1
         dbFileSync(fd)
         dbSyncParent(path)
+    finally:
+        dbFileClose(fd)
     println("SQLite tree image: "+toString(len(pages))+" pages")

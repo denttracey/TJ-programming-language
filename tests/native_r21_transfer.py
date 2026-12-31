@@ -17,21 +17,21 @@ def main():
     compilerPackedFill(b,128,77)
     let frozen=compilerPackedTake(b)
     if compilerPackedLen(b)!=0 || compilerPackedGet(frozen,127)!=77:
-        throw Error("Failure", "transfer failed")
+        throw "transfer failed"
     compilerPackedPush(b,99)
     if compilerPackedGet(frozen,0)!=77:
-        throw Error("Failure", "alias changed")
+        throw "alias changed"
     if compilerPackedSpanGet(frozen,126,2,1)!=77 || compilerPackedSpanGet(frozen,127,2,0)!=4294967295:
-        throw Error("Failure", "span lookup failed")
+        throw "span lookup failed"
     let r=bytearray()
     let h=bytearray()
     compilerPackedAppendRow(r,0,7,-4,0,2,2,2)
     compilerPackedPush(h,0)
     if compilerPackedValidateRows(r,h,4)!=0 || compilerPackedValidateRows(r,h,3)!=2:
-        throw Error("Failure", "batch span check failed")
+        throw "batch span check failed"
     compilerPackedSet(h,0,1)
     if compilerPackedValidateRows(r,h,4)!=1:
-        throw Error("Failure", "row check failed")
+        throw "row check failed"
     println("R21 PASS")
 ''')
         for c in (c0,c2):

@@ -79,7 +79,7 @@ fn compatibleType(want: string, got: string) -> bool:
     return want == got || want == "any" || (want == "float64" && got == "int") || (want == "int64" && got == "int")
 
 fn typeStarts(t: string, prefix: string) -> bool:
-    return len(t) >= len(prefix) && t.slice(0, len(prefix)) == prefix
+    return len(t) >= len(prefix) && substr(t, 0, len(prefix)) == prefix
 
 fn mapKeyType(t: string) -> string:
     var i = 4
@@ -87,7 +87,7 @@ fn mapKeyType(t: string) -> string:
         i = i + 1
     if i >= len(t):
         return "any"
-    return t.slice(4, i - 4)
+    return substr(t, 4, i - 4)
 
 fn mapValueType(t: string) -> string:
     var i = 4
@@ -95,7 +95,7 @@ fn mapValueType(t: string) -> string:
         i = i + 1
     if i >= len(t):
         return "any"
-    return t.slice(i + 1, len(t) - i - 1)
+    return substr(t, i + 1, len(t) - i - 1)
 
 # One-based indexes preserve the first declaration lookup; zero means absent.
 fn lookupFunction(c: Checker, name: string) -> int:
@@ -196,7 +196,7 @@ fn checkWidenMapKey(ast: ASTStore, parent: int, pos: int, want: int, got: int):
     let count=astEdgeLen(ast,edges)
     let fresh=compilerPackedCopy(ast.edgeData,ast.edgeData,edges,count+1)
     if fresh==4294967295:
-        throw Error("Failure", "invalid AST rewrite span")
+        throw "invalid AST rewrite span"
     compilerPackedSet(ast.edgeData,fresh+1+pos,cast)
     compilerPackedSet(ast.children,parent,fresh)
 
@@ -526,7 +526,7 @@ fn checkComplexExpressionID(ast: ASTStore, c: Checker, e: int) -> int:
                 let got = checkExpressionID(ast, c, argument)
                 var valid = false
                 if want.startswith("!"):
-                    let expected = want.slice(1, len(want) - 1)
+                    let expected = substr(want, 1, len(want) - 1)
                     if expected == "any":
                         valid = true
                     else:
@@ -743,9 +743,7 @@ fn checkStatements(ast: ASTStore, c: Checker, body: int, first: int, end: int):
             let ignored = checkExpression(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,s), 0))
         elif compilerPackedGet(ast.kinds, s) == kindThrow():
             if astEdgeLen(ast,compilerPackedGet(ast.children,s)) > 0:
-                let thrown = checkExpressionID(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,s), 0))
-                if c.error == "" && thrown == 7:
-                    c.error = "throw requires an Error or domain value; use Error(code, message)"
+                let ignored = checkExpression(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,s), 0))
         elif compilerPackedGet(ast.kinds, s) == kindTry():
             pushScope(c)
             checkStatements(ast, c, compilerPackedGet(ast.children,s), 0, astEdgeLen(ast,compilerPackedGet(ast.children,s)))
@@ -1249,7 +1247,7 @@ fn globalRewriteNode(ast:ASTStore,n:int,slots:map[int]int)->int:
             if slot>=0:
                 var rhs=globalRewriteNode(ast,astEdgeGet(ast,edges,1),slots)
                 if ast.texts[n]!="=":
-                    rhs=node(ast,kindBinary(),(ast.texts[n]).slice(0, len(ast.texts[n])-1),false,[]int{globalRewriteNode(ast,target,slots),rhs},[]int{},[]Param{},false,t)
+                    rhs=node(ast,kindBinary(),substr(ast.texts[n],0,len(ast.texts[n])-1),false,[]int{globalRewriteNode(ast,target,slots),rhs},[]int{},[]Param{},false,t)
                 return node(ast,kindExpr(),"",false,one(globalCall(ast,t,globalHelper("set",slot),one(rhs))),[]int{},[]Param{},false,t)
     let children=[]int{}
     let alternate=[]int{}

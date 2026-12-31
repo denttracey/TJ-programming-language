@@ -32,7 +32,7 @@ fn btDhtRoutingAge(records: string, width: int, now: int) -> string:
     while i + stride <= len(records) && len(out) / stride < 256:
         let stamp = btReadU32(records, i)
         if stamp > 0 && stamp <= now && now - stamp < 86400:
-            out = out + records.slice(i, stride)
+            out = out + substr(records, i, stride)
         i += stride
     return out
 
@@ -41,7 +41,7 @@ fn btDhtRoutingStrip(records: string, width: int) -> string:
     var out = ""
     var i = 0
     while i + stride <= len(records):
-        out = out + records.slice(i + 8, stride - 8)
+        out = out + substr(records, i + 8, stride - 8)
         i += stride
     return out
 
@@ -61,8 +61,8 @@ fn btDhtRoutingTimedInsertAt(records: string, localId: string, nodeId: string, c
     var existing = false
     var scan = 0
     while scan + stride <= len(live):
-        let oldId = live.slice(scan + 8, 40)
-        let oldAddr = live.slice(scan + 48, width * 2)
+        let oldId = substr(live, scan + 8, 40)
+        let oldAddr = substr(live, scan + 48, width * 2)
         if oldId == nodeId && oldAddr == contact:
             if btReadU32(live, scan) > stamp:
                 return live
@@ -77,10 +77,10 @@ fn btDhtRoutingTimedInsertAt(records: string, localId: string, nodeId: string, c
     var out = btNetU32(stamp) + nodeId + contact
     var i = 0
     while i + stride <= len(live) && len(out) / stride < 256:
-        let id = live.slice(i + 8, 40)
-        let addr = live.slice(i + 48, width * 2)
+        let id = substr(live, i + 8, 40)
+        let addr = substr(live, i + 48, width * 2)
         if id != nodeId && addr != contact:
-            out = out + live.slice(i, stride)
+            out = out + substr(live, i, stride)
         i += stride
     return out
 
@@ -106,9 +106,9 @@ fn btDhtRoutingTimedLoad(path: string, localId: string, width: int, now: int) ->
     var buckets: map[string]int = {"": 0}
     var i = 0
     while i + stride * 2 <= len(live):
-        let record = live.slice(i, stride * 2)
-        let id = record.slice(8, 40)
-        let addr = record.slice(48, width * 2)
+        let record = substr(live, i, stride * 2)
+        let id = substr(record, 8, 40)
+        let addr = substr(record, 48, width * 2)
         let bucket = btDhtBucket(localId, id)
         let key = toString(bucket)
         var valid = bucket >= 0
@@ -157,11 +157,11 @@ fn btDhtClosestRecords(records: string, target: string, width: int, limit: int) 
         var best = 0
         var i = stride
         while i + stride <= len(remaining):
-            if btDhtCloser(target, remaining.slice(i, 40), remaining.slice(best, 40)):
+            if btDhtCloser(target, substr(remaining, i, 40), substr(remaining, best, 40)):
                 best = i
             i += stride
-        out = out + remaining.slice(best, stride)
-        remaining = remaining.slice(0, best) + remaining.slice(best + stride, len(remaining) - best - stride)
+        out = out + substr(remaining, best, stride)
+        remaining = substr(remaining, 0, best) + substr(remaining, best + stride, len(remaining) - best - stride)
         count += 1
     return out
 
@@ -171,8 +171,8 @@ fn btDhtRoutingFind(records: string, nodeId: string, contact: string, width: int
     let stride = 48 + width * 2
     var i = 0
     while i + stride <= len(records):
-        if records.slice(i + 8, 40) == nodeId && records.slice(i + 48, width * 2) == contact:
-            return records.slice(i, stride)
+        if substr(records, i + 8, 40) == nodeId && substr(records, i + 48, width * 2) == contact:
+            return substr(records, i, stride)
         i += stride
     return ""
 
@@ -180,8 +180,8 @@ fn btDhtRoutingRemove(records: string, nodeId: string, contact: string, width: i
     let stride = 48 + width * 2
     var i = 0
     while i + stride <= len(records):
-        if records.slice(i + 8, 40) == nodeId && records.slice(i + 48, width * 2) == contact:
-            return records.slice(0, i) + records.slice(i + stride, len(records) - i - stride)
+        if substr(records, i + 8, 40) == nodeId && substr(records, i + 48, width * 2) == contact:
+            return substr(records, 0, i) + substr(records, i + stride, len(records) - i - stride)
         i += stride
     return records
 
@@ -192,9 +192,9 @@ fn btDhtRoutingOldest(records: string, localId: string, bucket: int, width: int,
     var i = 0
     while i + stride <= len(records):
         let stamp = btReadU32(records, i)
-        if stamp > 0 && stamp <= now - 900 && stamp < oldest && btDhtBucket(localId, records.slice(i + 8, 40)) == bucket:
+        if stamp > 0 && stamp <= now - 900 && stamp < oldest && btDhtBucket(localId, substr(records, i + 8, 40)) == bucket:
             oldest = stamp
-            out = records.slice(i, stride)
+            out = substr(records, i, stride)
         i += stride
     return out
 
@@ -204,7 +204,7 @@ fn btDhtRoutingStaleBucket(records: string, localId: string, width: int, now: in
     var newest: map[string]int = {"": 0}
     var i = 0
     while i + stride <= len(records):
-        let bucket = btDhtBucket(localId, records.slice(i + 8, 40))
+        let bucket = btDhtBucket(localId, substr(records, i + 8, 40))
         let key = toString(bucket)
         let stamp = btReadU32(records, i)
         if bucket >= 0 && stamp > mapGet(newest, key, 0):
@@ -235,5 +235,5 @@ fn btDhtRefreshTarget(localId: string, bucket: int, entropy: string) -> string:
     let prefix = (original / (mask * 2)) * mask * 2
     let flipped = (1 - (original / mask) % 2) * mask
     let randomLow = beHexByte(entropy, byteIndex * 2) % mask
-    let middle = (btNetU32(prefix + flipped + randomLow)).slice(6, 2)
-    return localId.slice(0, byteIndex * 2) + middle + entropy.slice(byteIndex * 2 + 2, 38 - byteIndex * 2)
+    let middle = substr(btNetU32(prefix + flipped + randomLow), 6, 2)
+    return substr(localId, 0, byteIndex * 2) + middle + substr(entropy, byteIndex * 2 + 2, 38 - byteIndex * 2)

@@ -78,7 +78,7 @@ func TestNativeStringAndArrayCompilerBuiltins(t *testing.T) {
     let parts = split("a,b,c", ",")
     var values = [1]
     push(values, 2)
-    println(charAt(s, 1), s.slice(1, 3), len(parts), len(values), toString(42), isDigit("7"))
+    println(charAt(s, 1), substr(s, 1, 3), len(parts), len(values), toString(42), isDigit("7"))
 `
 	ts, e := Lex(src)
 	if e != nil {
@@ -269,7 +269,7 @@ func TestNativeFileArgsAndSafeProcessBuiltins(t *testing.T) {
     let contents = readFile("` + quoted + `")
     println(contents)
     println(len(args()))
-    println(args()[0])
+    println(arg(0))
     println(runProcess("/usr/bin/printf", ["%s:%s", "safe", "argv"]))
     runProcess("/usr/bin/printf", ["%s", "$(echo injected); *"])
     println(runProcess("/usr/bin/false", ["ignored"]))
@@ -518,7 +518,7 @@ fn main():
     while i < 100:
         let label = keep(intToString(i))
         if label != intToString(i) + "!":
-            throw Error("Failure", "root lost")
+            throw "root lost"
         i = i + 1
     println("ok")
 `

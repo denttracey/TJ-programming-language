@@ -1,2 +1,2 @@
 fn main():
-    throw Error("Failure", "unhandled failure")
+    throw "unhandled failure"

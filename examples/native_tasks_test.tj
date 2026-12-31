@@ -10,7 +10,7 @@ fn worker(values: []int) -> int:
             taskYield()
         i += 1
     if localItems[0] != "worker" || localItems[200] != "item-199":
-        throw Error("Failure", "worker localItems root lost")
+        throw "worker localItems root lost"
     return len(localItems)
 
 fn square(n: int) -> int:
@@ -27,7 +27,7 @@ fn fromFloat(x: float64) -> int:
     return 0
 
 fn bad(n: int) -> int:
-    throw Error("Failure", "task failure " + intToString(n))
+    throw "task failure " + intToString(n)
 
 fn main():
     var shared: []int = []int{}
@@ -42,33 +42,33 @@ fn main():
         let temp = "main-" + intToString(i)
         taskYield()
         if temp != "main-" + intToString(i):
-            throw Error("Failure", "main parked root lost")
+            throw "main parked root lost"
         i += 1
     if join(a) != 201 || join(b) != 201 || len(shared) != 400:
-        throw Error("Failure", "shared task roots lost")
+        throw "shared task roots lost"
     if join(c) != 1764 || join(d) != 9 || join(e) != 17:
-        throw Error("Failure", "typed task ABI mismatch")
+        throw "typed task ABI mismatch"
     var caught = false
     try:
         join(f)
-    catch err: Error:
-        if errorMessage(err) != "task failure 7":
-            throw Error("Failure", "task exception root lost")
+    catch err:
+        if err != "task failure 7":
+            throw "task exception root lost"
         caught = true
     if !caught:
-        throw Error("Failure", "missing task exception")
+        throw "missing task exception"
     caught = false
     try:
         join(a)
     catch err:
         caught = true
     if !caught:
-        throw Error("Failure", "duplicate join succeeded")
+        throw "duplicate join succeeded"
     # Reuse slots after tasks are joined, without reusing stale IDs.
     i = 0
     while i < 70:
         let id = spawn(square, i)
         if join(id) != i * i:
-            throw Error("Failure", "task slot reuse failed")
+            throw "task slot reuse failed"
         i += 1
     println("Native tasks and cross-thread GC roots: PASS")

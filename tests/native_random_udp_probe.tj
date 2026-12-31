@@ -1,5 +1,4 @@
 fn main():
-    let argv = args()
     let a = secureRandom(20).hex()
     let b = secureRandom(20).hex()
     let tx = secureRandom(2).hex()
@@ -8,8 +7,8 @@ fn main():
         println("secureRandom length or freshness failure")
         exit(1)
     let payload = "abcd" + tx + key
-    let host = argv[0]
-    let port = parseInt(argv[1])
+    let host = arg(0)
+    let port = parseInt(arg(1))
     let job = netJobStart(0, host, port, payload, 3000)
     if job < 1:
         println("netJobStart rejected payload")

@@ -195,3 +195,60 @@ The pre/post migration `unpackTokenArena` probe used the same 5009-token ASCII f
 ## Reproducing and recording
 
 Use the native scoreboard and controlled compiler comparison with verified, identical sources and platform configuration. The current release thresholds are in [release policy](releases/RELEASE_POLICY.json); [testing](TESTING.md) distinguishes development preview from complete cross-platform evidence. Compare archive/library fixtures with the same input and output checks. Keep raw profiler outputs and executable hashes in verification artifacts; no benchmark output belongs in the source ZIP.
+
+
+## R56.1 API-contracts allocation-sources preview (Linux observation)
+
+Measured 2026-12-30 using the API-contracts source ZIP SHA-256
+`8228dda37f9d47b19aa5ebf374aeec57b102dfe83f90852cc50295f3e6c67c65`
+versus the targeted allocation-sources changes, Stage 0 strict `-O3`,
+Go 1.24.4, Clang 19.1.7, Linux x86-64, shared host. These are exact runtime
+counters from specific checksum-verified probes, not isolated wall-time
+benchmarks or new qualification of the historical R56 numbers.
+
+| Probe / metric | API-contracts baseline | Allocation-sources preview |
+|---|---:|---:|
+| Serial: 50,000 length reads + 50,000 one-element array constructions, managed requests | 150,006 | 100,006 |
+| Serial requested payload bytes | 8,800,320 | 6,000,320 |
+| Serial full collections (default threshold) | 1 | 0 |
+| 4 pthread tasks x 20,000 shared array length reads, managed requests (each GC mode) | 80,012 | 12 |
+| Parallel requested payload bytes (each GC mode) | 4,480,656 | 656 |
+| Parallel heap-shard lock acquisitions, full | 1,310 | 6 |
+| Parallel heap-shard lock acquisitions, generational | 1,307 | 6 |
+| Parallel collections, full / generational | 62 / 63 | 0 / 0 |
+| Parallel shared object read guards (each GC mode) | 80,000 | 80,000 |
+
+The serial checksums are 150,000 and 1,249,975,000; parallel checksum is
+320,000. Parallel runs used `TJ_ENABLE_FIBERS=0`, `TJ_GC_MIN_BYTES=65536`
+and `TJ_GC_NURSERY_BYTES=65536`; both probes enabled runtime and allocation
+site profiling. Heap-shard counts and collections may vary with scheduling.
+No shared-container guard or collector policy was removed. The reduction
+comes primarily from eliminating temporary length boxes. The first append
+optimization concerns the boxed-empty fallback, not already typed-empty
+constructors; it is separately verified by the focused runtime unit.
+
+## R56.1 allocation-lifetimes preview (Linux observation)
+
+Measured 2026-12-30 with Stage 0 strict `-O3`, Go 1.24.4 and Clang 19.1.7
+on the shared Linux workspace. The comparison baseline is the
+allocation-sources preview ZIP SHA-256
+`8ca4d8c49ec11bab97451a474e2dbe0412317dc47f0fd4fe7ebb9a9a038c0883`.
+In a 20,000-iteration mixed bytearray-length/append/consume,
+integer-map-membership/default and reference-index/length loop, both
+versions produced the checksum 150,000. GC thresholds were
+`TJ_GC_MIN_BYTES=4096` and `TJ_GC_NURSERY_BYTES=4096`, with
+`TJ_RUNTIME_PROFILE=1` and `TJ_REQUIRE_GC=1`.
+
+| Counter | Allocation-sources baseline | Allocation-lifetimes preview |
+|---|---:|---:|
+| Managed requests (both GC modes) | 140,021 | 20 |
+| Requested payload bytes (both GC modes) | 7,841,113 | 1,113 |
+| GC collection calls, full / generational | 2,641 / 1,892 | 0 / 0 |
+| Reader gate acquisitions, 1,000 private bytearray writes from immutable bytes | 1,000 | 0 |
+| Reader gate acquisitions, 1,000 published bytearray writes from immutable bytes | 1,000 | 1,000 |
+
+The last two rows use a separate C runtime probe in parallel mode. These
+are scoped counters, not isolated timing measurements or qualification of
+the historical R56 benchmark. Direct map indexing, insertion and dynamic
+or retaining operations may still require boxes. The collector policy,
+publication barrier and shared destination synchronization are unchanged.

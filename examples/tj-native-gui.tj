@@ -2,8 +2,8 @@ import "lib/gui"
 
 fn main():
     if !gui::open("TJ native GUI",440,340):
-        throw Error("Failure", "native GUI unavailable")
-    with gui::close():
+        throw "native GUI unavailable"
+    try:
         let layout=gui::column(20,20,400,12)
         let label=gui::label(layout,"Welcome to TJ's independent GUI")
         let field=gui::entry(layout,"")
@@ -29,4 +29,6 @@ fn main():
                 Closed:
                     running=false
                 Failed:
-                    throw Error("Failure", "GUI event failure")
+                    throw "GUI event failure"
+    finally:
+        gui::close()

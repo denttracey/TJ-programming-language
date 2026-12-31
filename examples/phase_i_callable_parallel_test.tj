@@ -16,5 +16,5 @@ fn main():
     let a = spawn(worker,work)
     let b = spawn(worker,work)
     if join(a)!=84 || join(b)!=84:
-        throw Error("Failure", "callable iteration mismatch")
+        throw "callable iteration mismatch"
     println("parallel callable iteration PASS")

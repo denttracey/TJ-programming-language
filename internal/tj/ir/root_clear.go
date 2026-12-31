@@ -229,6 +229,16 @@ func (f *Function) redundantWidenRoots(forwarded map[ValueID]ValueID) map[ValueI
 	return candidates
 }
 
+// Default to freshly constructed loop-local values, not arbitrary borrowed
+// references. The existing reentry/last-use proof still has to succeed.
+func freshLoopRoot(op Op) bool {
+	switch op {
+	case Box, StringNew, ArrayNew, MapNew, ObjectNew, ScalarObjectNew:
+		return true
+	}
+	return false
+}
+
 // ShortenRoots extends last-use proofs across calls and managed transfers.
 func (f *Function) ShortenRoots() *Function {
 	if f.Next > 768 || len(f.Blocks) > 64 || !f.HasManagedRoots() {
@@ -236,7 +246,7 @@ func (f *Function) ShortenRoots() *Function {
 	}
 	types := make([]Type, f.Next)
 	alreadyCleared := make([]bool, f.Next)
-	loopLocal := knob.CompilerLoopRootLifetime.Get() == "1"
+	loopLocal := knob.CompilerLoopRootLifetime.Get()
 	crossBlock := knob.CompilerCrossBlockLifetime.Get() == "1"
 	paramRoots := 0
 	for i, t := range f.Params() {
@@ -305,7 +315,7 @@ func (f *Function) ShortenRoots() *Function {
 					acyclic = f.rootFutureUsesIndexed(index, bi, future, seenBlocks, queue)
 					proofReady = true
 				}
-				if (acyclic && !future[a]) || (!acyclic && loopLocal && index.defBlock[a] == bi+1 && index.defRootPos[a] <= at && f.rootCanClear(a, bi, at)) || (crossBlock && a >= ValueID(f.ParamCount()) && f.rootCanClear(a, bi, at)) {
+				if (acyclic && !future[a]) || (!acyclic && loopLocal != "0" && index.defBlock[a] == bi+1 && index.defRootPos[a] <= at && (loopLocal == "1" || freshLoopRoot(b.Instructions[index.defRootPos[a]-1].Op)) && f.rootCanClear(a, bi, at)) || (crossBlock && a >= ValueID(f.ParamCount()) && f.rootCanClear(a, bi, at)) {
 					pending[at] = append(pending[at], a)
 				}
 			}

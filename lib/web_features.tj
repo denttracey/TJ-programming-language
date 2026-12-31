@@ -15,13 +15,13 @@ private fn assetReply(asset: webfeatures::Asset, request: http::Request) -> http
 # allowlist routes only, no path concatenation, directory scanning or symlink traversal.
 fn addStatic(router: web::Router, path: string, mediaType: string, data: bytes):
     if len(data)>1048576 || path.find(":")>=0:
-        throw Error("Failure", "invalid static asset")
+        throw "invalid static asset"
     let asset = webfeatures::Asset{mediaType:mediaType,data:data}
     web::add(router,"GET",path,bind[webfeatures::Asset,http::Request,http::Response](webfeatures::assetReply,asset))
 
 fn appendEscapedHtml(out:bytearray,text:string,limit:int):
     if !htmlEscapeAppend(out,text,limit):
-        throw Error("Failure", "HTML output limit")
+        throw "HTML output limit"
 
 fn escapeHtml(text: string) -> string:
     let out = bytearray()
@@ -32,7 +32,7 @@ fn escapeHtml(text: string) -> string:
 # placeholders are for HTML text or quoted attribute contexts, not JS/CSS/URLs.
 fn render(template: string, values: map[string]string) -> string:
     if len(template.encode())>131072:
-        throw Error("Failure", "HTML template limit")
+        throw "HTML template limit"
     var rest = template
     let out = bytearray()
     var count = 0
@@ -41,18 +41,18 @@ fn render(template: string, values: map[string]string) -> string:
         if start<0:
             out.extend(rest.encode())
             if len(out)>1048576:
-                throw Error("Failure", "HTML output limit")
+                throw "HTML output limit"
             return out.freeze().decode()
-        out.extend(rest.slice(0, start).encode())
-        rest=rest.slice(start+2, len(rest)-start-2)
+        out.extend(substr(rest,0,start).encode())
+        rest=substr(rest,start+2,len(rest)-start-2)
         let end = rest.find("}}")
         if end<1 || count>=128:
-            throw Error("Failure", "invalid HTML placeholder")
-        let key = rest.slice(0, end).strip()
+            throw "invalid HTML placeholder"
+        let key = substr(rest,0,end).strip()
         if !mapHas(values,key):
-            throw Error("Failure", "missing HTML placeholder")
+            throw "missing HTML placeholder"
         webfeatures::appendEscapedHtml(out,values[key],1048576)
-        rest=rest.slice(end+2, len(rest)-end-2)
+        rest=substr(rest,end+2,len(rest)-end-2)
         count+=1
     return ""
 
@@ -62,7 +62,7 @@ fn html(status: int, content: string) -> http::Response:
 fn form(request: http::Request) -> []web::Pair:
     let media = split(http::header(request,"content-type"),";")
     if len(media)<1 || media[0].strip().lower()!="application/x-www-form-urlencoded" || len(request.body)>16384:
-        throw Error("Failure", "invalid form content")
+        throw "invalid form content"
     return web::query(request.body.decode())
 
 private fn cookieToken(name: string) -> bool:
@@ -91,11 +91,11 @@ fn cookies(request: http::Request) -> map[string]string:
         let item = part.strip()
         let eq = item.find("=")
         if eq<1 || count>=64:
-            throw Error("Failure", "invalid cookie")
-        let name = item.slice(0, eq)
-        let value = item.slice(eq+1, len(item)-eq-1)
+            throw "invalid cookie"
+        let name = substr(item,0,eq)
+        let value = substr(item,eq+1,len(item)-eq-1)
         if !webfeatures::cookieToken(name) || !webfeatures::cookieValue(value) || mapHas(result,name):
-            throw Error("Failure", "invalid or duplicate cookie")
+            throw "invalid or duplicate cookie"
         result[name]=value
         count+=1
     return result
@@ -103,7 +103,7 @@ fn cookies(request: http::Request) -> map[string]string:
 # Secure is required for deployed HTTPS. false is explicit loopback-only testing.
 fn setCookie(response: http::Response, name: string, value: string, maxAge: int, secure: bool):
     if !webfeatures::cookieToken(name) || !webfeatures::cookieValue(value) || maxAge<0 || maxAge>86400:
-        throw Error("Failure", "invalid Set-Cookie")
+        throw "invalid Set-Cookie"
     var cookie = name+"="+value+"; Path=/; HttpOnly; SameSite=Strict; Max-Age="+toString(maxAge)
     if secure:
         cookie+="; Secure"
@@ -129,7 +129,7 @@ struct Sessions:
 
 fn sessions(capacity: int) -> webfeatures::Sessions:
     if capacity<1 || capacity>4096:
-        throw Error("Failure", "invalid session capacity")
+        throw "invalid session capacity"
     return webfeatures::Sessions{lock:mutexCreate(),capacity:capacity,entries:[]webfeatures::Session{},index:{},heap:[]int{},positions:[]int{},freeSlots:[]int{},heapSize:0,freeSize:0,indexWrites:0}
 
 private fn copySession(value: webfeatures::Session) -> webfeatures::Session:
@@ -208,9 +208,9 @@ private fn sessionPurge(store: webfeatures::Sessions, now: int):
 private fn sessionInsert(store: webfeatures::Sessions, value: webfeatures::Session):
     let key=webfeatures::sessionKey(value.id)
     if mapGet(store.index,key,-1)>=0:
-        throw Error("Failure", "session digest collision")
+        throw "session digest collision"
     if store.heapSize>=store.capacity:
-        throw Error("Failure", "session capacity reached")
+        throw "session capacity reached"
     var slot=len(store.entries)
     if store.freeSize>0:
         store.freeSize-=1
@@ -233,20 +233,22 @@ private fn sessionInsert(store: webfeatures::Sessions, value: webfeatures::Sessi
 
 fn createSession(store: webfeatures::Sessions, principal: string, ttlSeconds: int) -> webfeatures::Session:
     if ttlSeconds<1 || ttlSeconds>86400 || len(principal)==0 || len(principal)>256:
-        throw Error("Failure", "invalid session configuration")
+        throw "invalid session configuration"
     let value=webfeatures::Session{id:secureRandom(32).hex(),principal:principal,csrf:secureRandom(32).hex(),expires:monotonicMillis()+ttlSeconds*1000}
     mutexLock(store.lock)
-    with mutexUnlock(store.lock):
+    try:
         webfeatures::sessionPurge(store,monotonicMillis())
         webfeatures::sessionInsert(store,value)
         return webfeatures::copySession(value)
+    finally:
+        mutexUnlock(store.lock)
 
 fn findSession(store: webfeatures::Sessions, id: string) -> Option[webfeatures::Session]:
     if !webfeatures::sessionToken(id):
         return Option[webfeatures::Session].None
     let key=webfeatures::sessionKey(id)
     mutexLock(store.lock)
-    with mutexUnlock(store.lock):
+    try:
         let slot=mapGet(store.index,key,-1)
         if slot>=0:
             let value=store.entries[slot]
@@ -255,16 +257,20 @@ fn findSession(store: webfeatures::Sessions, id: string) -> Option[webfeatures::
                     return Option[webfeatures::Session].Some(webfeatures::copySession(value))
                 webfeatures::sessionRemove(store,slot)
         return Option[webfeatures::Session].None
+    finally:
+        mutexUnlock(store.lock)
 
 fn revoke(store: webfeatures::Sessions, id: string):
     if !webfeatures::sessionToken(id):
         return
     let key=webfeatures::sessionKey(id)
     mutexLock(store.lock)
-    with mutexUnlock(store.lock):
+    try:
         let slot=mapGet(store.index,key,-1)
         if slot>=0 && secureEquals(store.entries[slot].id,id):
             webfeatures::sessionRemove(store,slot)
+    finally:
+        mutexUnlock(store.lock)
 
 fn closeSessions(store: webfeatures::Sessions):
     # Stop all request tasks before destroying the store.
@@ -314,13 +320,13 @@ fn sessionFromRequest(store: webfeatures::Sessions, request: http::Request, cook
             if item==cookieName:
                 return Option[webfeatures::Session].None
             continue
-        let name = item.slice(0, eq).strip()
+        let name = substr(item,0,eq).strip()
         if name!=cookieName:
             continue
-        if found || item.slice(0, eq)!=cookieName:
+        if found || substr(item,0,eq)!=cookieName:
             return Option[webfeatures::Session].None
         found=true
-        id=item.slice(eq+1, len(item)-eq-1)
+        id=substr(item,eq+1,len(item)-eq-1)
         if len(id)!=64 || !webfeatures::cookieValue(id):
             return Option[webfeatures::Session].None
         for c in id.encode():
@@ -333,7 +339,7 @@ fn sessionFromRequest(store: webfeatures::Sessions, request: http::Request, cook
 fn setSessionCookie(response: http::Response, session: webfeatures::Session, secure: bool):
     let ttl = (session.expires-monotonicMillis())/1000
     if ttl<1 || ttl>86400 || len(session.id)!=64:
-        throw Error("Failure", "expired or invalid session")
+        throw "expired or invalid session"
     webfeatures::setCookie(response,"tj_session",session.id,ttl,secure)
 
 fn clearSessionCookie(response: http::Response, secure: bool):
@@ -383,57 +389,57 @@ struct Part:
 private fn multipartBoundary(request: http::Request) -> string:
     let fields = split(http::header(request,"content-type"),";")
     if len(fields)!=2 || fields[0].strip().lower()!="multipart/form-data":
-        throw Error("Failure", "multipart content type required")
+        throw "multipart content type required"
     let param = fields[1].strip()
     if !param.startswith("boundary="):
-        throw Error("Failure", "missing multipart boundary")
-    var boundary = param.slice(9, len(param)-9)
+        throw "missing multipart boundary"
+    var boundary = substr(param,9,len(param)-9)
     if boundary.startswith("\"") && boundary.endswith("\"") && len(boundary)>=2:
-        boundary=boundary.slice(1, len(boundary)-2)
+        boundary=substr(boundary,1,len(boundary)-2)
     if len(boundary)<1 || len(boundary)>70:
-        throw Error("Failure", "invalid multipart boundary")
+        throw "invalid multipart boundary"
     for c in boundary.encode():
         if !((c>=48 && c<=57) || (c>=65 && c<=90) || (c>=97 && c<=122) || c==39 || c==40 || c==41 || c==43 || c==95 || c==44 || c==45 || c==46 || c==47 || c==58 || c==61 || c==63):
-            throw Error("Failure", "invalid multipart boundary character")
+            throw "invalid multipart boundary character"
     return boundary
 
 private fn multipartParam(text: string) -> string:
     if len(text)<2 || !text.startswith("\"") || !text.endswith("\""):
-        throw Error("Failure", "multipart disposition requires quoted parameters")
-    let value = text.slice(1, len(text)-2)
+        throw "multipart disposition requires quoted parameters"
+    let value = substr(text,1,len(text)-2)
     if len(value.encode())>256:
-        throw Error("Failure", "multipart parameter limit")
+        throw "multipart parameter limit"
     for c in value.encode():
         if c<32 || c==127 || c==34 || c==92:
-            throw Error("Failure", "invalid multipart parameter")
+            throw "invalid multipart parameter"
     return value
 
 private fn multipartPart(header: bytes, data: bytes) -> webfeatures::Part:
     if len(header)>4096:
-        throw Error("Failure", "multipart header limit")
+        throw "multipart header limit"
     for c in header:
         if (c<32 && c!=13 && c!=10 && c!=9) || c>126:
-            throw Error("Failure", "invalid multipart header byte")
+            throw "invalid multipart header byte"
     var disposition = ""
     var media = ""
     for field in split(header.decode(),"\r\n"):
         let colon = field.find(":")
         if colon<1:
-            throw Error("Failure", "invalid multipart field header")
-        let name = field.slice(0, colon).lower()
-        let value = field.slice(colon+1, len(field)-colon-1).strip()
+            throw "invalid multipart field header"
+        let name = substr(field,0,colon).lower()
+        let value = substr(field,colon+1,len(field)-colon-1).strip()
         for c in value.encode():
             if c<32 || c>126:
-                throw Error("Failure", "invalid multipart field value")
+                throw "invalid multipart field value"
         if name=="content-disposition" && len(disposition)==0:
             disposition=value
         elif name=="content-type" && len(media)==0 && len(value)>0:
             media=value
         else:
-            throw Error("Failure", "unsupported or duplicate multipart field header")
+            throw "unsupported or duplicate multipart field header"
     let fields = split(disposition,";")
     if len(fields)<2 || len(fields)>3 || fields[0].strip().lower()!="form-data":
-        throw Error("Failure", "invalid multipart disposition")
+        throw "invalid multipart disposition"
     var name = ""
     var filename = ""
     var hasFile = false
@@ -441,17 +447,17 @@ private fn multipartPart(header: bytes, data: bytes) -> webfeatures::Part:
     while i<len(fields):
         let param = fields[i].strip()
         if param.startswith("name=") && len(name)==0:
-            name=webfeatures::multipartParam(param.slice(5, len(param)-5))
+            name=webfeatures::multipartParam(substr(param,5,len(param)-5))
             if len(name)==0:
-                throw Error("Failure", "empty multipart name")
+                throw "empty multipart name"
         elif param.startswith("filename=") && !hasFile:
-            filename=webfeatures::multipartParam(param.slice(9, len(param)-9))
+            filename=webfeatures::multipartParam(substr(param,9,len(param)-9))
             hasFile=true
         else:
-            throw Error("Failure", "unsupported multipart disposition parameter")
+            throw "unsupported multipart disposition parameter"
         i+=1
     if len(name)==0:
-        throw Error("Failure", "missing multipart field name")
+        throw "missing multipart field name"
     if len(media)==0:
         media="application/octet-stream"
     return webfeatures::Part{name:name,filename:filename,mediaType:media,data:data}
@@ -464,7 +470,7 @@ fn multipart(request: http::Request) -> []webfeatures::Part:
     let endMark = "--".encode()
     let body = request.body
     if len(body)>1048576 || !body.startswith(marker):
-        throw Error("Failure", "invalid multipart body")
+        throw "invalid multipart body"
     let result: []webfeatures::Part = []webfeatures::Part{}
     var pos = len(marker)
     while true:
@@ -472,13 +478,13 @@ fn multipart(request: http::Request) -> []webfeatures::Part:
             pos+=2
             if pos==len(body) || (len(body)-pos==2 && bytesSlice(body,pos,2)==newline):
                 return result
-            throw Error("Failure", "invalid multipart epilogue")
+            throw "invalid multipart epilogue"
         if len(result)>=64 || bytesSlice(body,pos,2)!=newline:
-            throw Error("Failure", "invalid multipart delimiter or part limit")
+            throw "invalid multipart delimiter or part limit"
         pos+=2
         let headerEnd = bytesSlice(body,pos,len(body)-pos).find("\r\n\r\n".encode())
         if headerEnd<0 || headerEnd>4096:
-            throw Error("Failure", "missing multipart header terminator")
+            throw "missing multipart header terminator"
         let start = pos+headerEnd+4
         var scan = start
         var found = -1
@@ -497,7 +503,7 @@ fn multipart(request: http::Request) -> []webfeatures::Part:
             scan=at+1
             attempts+=1
         if found<0:
-            throw Error("Failure", "missing multipart closing delimiter")
+            throw "missing multipart closing delimiter"
         push(result,webfeatures::multipartPart(bytesSlice(body,pos,headerEnd),bytesSlice(body,start,found-start)))
         pos=found+len(delim)
     return result
@@ -523,7 +529,7 @@ private fn sessionField(key: string, value: json::Document) -> json::Member:
 # directory and a single owner process are required. No database or encryption.
 fn checkpointSessions(store: webfeatures::Sessions, trustedPath: string):
     mutexLock(store.lock)
-    with mutexUnlock(store.lock):
+    try:
         let rows: []json::Document = []json::Document{}
         let now = monotonicMillis()
         let wall = unixSeconds()
@@ -535,11 +541,13 @@ fn checkpointSessions(store: webfeatures::Sessions, trustedPath: string):
                 push(rows,json::object([]json::Member{webfeatures::sessionField("id",json::fromString(s.id)),webfeatures::sessionField("principal",json::fromString(s.principal)),webfeatures::sessionField("csrf",json::fromString(s.csrf)),webfeatures::sessionField("expires",json::fromInt(wall+ttl))}))
             i+=1
         privateFileReplace(trustedPath,json::array(rows).source)
+    finally:
+        mutexUnlock(store.lock)
 
 fn restoreSessions(store: webfeatures::Sessions, trustedPath: string):
     let rows = json::items(json::parse(privateFileRead(trustedPath)))
     if len(rows)>store.capacity:
-        throw Error("Failure", "session storage capacity")
+        throw "session storage capacity"
     let entries: []webfeatures::Session = []webfeatures::Session{}
     let seen: map[string]bool = {}
     let now = monotonicMillis()
@@ -547,7 +555,7 @@ fn restoreSessions(store: webfeatures::Sessions, trustedPath: string):
     for row in rows:
         let fields = json::members(row)
         if len(fields)!=4:
-            throw Error("Failure", "invalid stored session")
+            throw "invalid stored session"
         var id = ""
         var principal = ""
         var csrf = ""
@@ -562,18 +570,18 @@ fn restoreSessions(store: webfeatures::Sessions, trustedPath: string):
             elif field.key=="expires":
                 expires=parseInt(json::numberText(field.value))
             else:
-                throw Error("Failure", "unknown stored session field")
+                throw "unknown stored session field"
         if !webfeatures::sessionToken(id) || !webfeatures::sessionToken(csrf) || len(principal)<1 || len(principal)>256 || mapHas(seen,id) || expires>wall+86400:
-            throw Error("Failure", "invalid stored session values")
+            throw "invalid stored session values"
         seen[id]=true
         if expires>wall:
             push(entries,webfeatures::Session{id:id,principal:principal,csrf:csrf,expires:now+(expires-wall)*1000})
     let replacement=webfeatures::sessions(store.capacity)
-    with webfeatures::closeSessions(replacement):
+    try:
         for value in entries:
             webfeatures::sessionInsert(replacement,value)
         mutexLock(store.lock)
-        with mutexUnlock(store.lock):
+        try:
             store.entries=replacement.entries
             store.index=replacement.index
             store.heap=replacement.heap
@@ -582,6 +590,10 @@ fn restoreSessions(store: webfeatures::Sessions, trustedPath: string):
             store.heapSize=replacement.heapSize
             store.freeSize=replacement.freeSize
             store.indexWrites=replacement.indexWrites
+        finally:
+            mutexUnlock(store.lock)
+    finally:
+        webfeatures::closeSessions(replacement)
 
 # Authentication is delegated to the application (password verification,
 # identity provider, etc.). Call createSession only after that succeeds.
@@ -643,7 +655,7 @@ fn acceptsGzip(request: http::Request) -> bool:
                 let q = parts[1].strip()
                 if !q.startswith("q="):
                     return false
-                quality=webfeatures::gzipQuality(q.slice(2, len(q)-2))
+                quality=webfeatures::gzipQuality(substr(q,2,len(q)-2))
                 if quality<0:
                     return false
             if coding=="gzip":

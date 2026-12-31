@@ -2,8 +2,7 @@ struct Pair:
     a: int
     b: int
 fn main():
-    let argv = args()
-    let count: int = parseInt(argv[0])
+    let count: int = parseInt(arg(0))
     let ring: []Pair = []Pair{}
     var i: int = 0
     var sum: int = 0
@@ -14,7 +13,7 @@ fn main():
         let index: int = i%256
         let old=ring[index]
         if old.a!=i-256 || old.b!=(i-256)*3+7:
-            throw Error("Failure", "churn live data mismatch")
+            throw "churn live data mismatch"
         sum+=old.a+old.b
         ring[index]=Pair{a:i,b:i*3+7}
         i+=1

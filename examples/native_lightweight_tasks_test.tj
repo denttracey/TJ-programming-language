@@ -12,10 +12,10 @@ fn waitForRelease(job: WaitingJob) -> int:
         channelReceive(job.release)
     catch err:
         if local[0] != "retained-" + intToString(job.index):
-            throw Error("Failure", "suspended root lost")
+            throw "suspended root lost"
         taskYield()
         return job.index
-    throw Error("Failure", "release channel should close")
+    throw "release channel should close"
     return -1
 
 fn main():
@@ -31,7 +31,7 @@ fn main():
     i = 0
     while i < count:
         if channelReceiveInt(ready) != 1:
-            throw Error("Failure", "lightweight startup failed")
+            throw "lightweight startup failed"
         i += 1
     channelClose(release)
     i = 0
@@ -40,7 +40,7 @@ fn main():
         sum += join(tasks[i])
         i += 1
     if sum != count * (count - 1) / 2:
-        throw Error("Failure", "lightweight checksum mismatch")
+        throw "lightweight checksum mismatch"
     channelClose(ready)
     channelDestroy(ready)
     channelDestroy(release)

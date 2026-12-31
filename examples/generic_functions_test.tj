@@ -31,8 +31,10 @@ fn checked(value: string) -> int:
     return parseInt(value)
 
 fn checkedPair(value: string) -> (int,string):
-    with println("pair cleanup"):
+    try:
         return parseInt(value), "success"
+    finally:
+        println("pair cleanup")
 
 fn tupleOnce(counter: []int) -> (int,int):
     counter[0] += 1
@@ -84,9 +86,11 @@ fn main():
             println(err)
     let parse: Callable[string,int] = fnref[string,int](checked)
     try:
-        with println("callback cleanup"):
+        try:
             println(parse.call("9223372036854775808"))
             println("unreachable")
+        finally:
+            println("callback cleanup")
     catch err:
         println("callback rejected")
     println("generic functions: PASS")

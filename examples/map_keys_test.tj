@@ -15,21 +15,21 @@ fn main():
     numbers[1] = "one"
     numbers[4] = "updated"
     if len(keys) != 3 || keys[0] != 4 || keys[1] != 2 || keys[2] != 9:
-        throw Error("Failure", "map snapshot order")
+        throw "map snapshot order"
     var sum = 0
     for k in mapKeys(numbers):
         sum += k
     if sum != 16:
-        throw Error("Failure", "map iteration")
+        throw "map iteration"
     let words: map[string]int = {"alpha":1,"beta":2}
     let names = mapKeys(words)
     if names[1].upper() != "BETA":
-        throw Error("Failure", "typed keys")
+        throw "typed keys"
     let empty: map[string]int = {}
     if len(mapKeys(empty)) != 0:
-        throw Error("Failure", "empty map")
+        throw "empty map"
     let task1 = spawn(snapshotReader,words)
     let task2 = spawn(snapshotReader,words)
     if join(task1) != 60 || join(task2) != 60:
-        throw Error("Failure", "parallel key snapshots")
+        throw "parallel key snapshots"
     println("map keys: PASS")

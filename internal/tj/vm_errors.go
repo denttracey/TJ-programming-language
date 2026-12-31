@@ -9,19 +9,8 @@ func vmRuntimeError(memory *TJMemory, code, message string) (TJValue, error) {
 	if memory == nil {
 		return NullValue(), errors.New(message)
 	}
-	value := vmErrorValue(memory, memory.StringValue(code), memory.StringValue(message))
-	return NullValue(), vmSignal{k: "throw", v: value}
-}
-
-func vmErrorValue(memory *TJMemory, code, message TJValue) TJValue {
-	return memory.alloc(&ArenaObject{Kind: ObjectError, Array: []TJValue{code, message}})
-}
-
-func vmNormalizeError(memory *TJMemory, value TJValue) TJValue {
-	if value.Tag == ValueString {
-		return vmErrorValue(memory, memory.StringValue("RuntimeError"), value)
-	}
-	return value
+	fields := []TJValue{memory.StringValue(code), memory.StringValue(message)}
+	return NullValue(), vmSignal{k: "throw", v: memory.alloc(&ArenaObject{Kind: ObjectError, Array: fields})}
 }
 
 // Match the native parser: validate the whole spelling before classifying

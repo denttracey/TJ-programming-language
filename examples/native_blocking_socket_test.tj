@@ -3,7 +3,7 @@
 fn receiver(fd: int) -> int:
     let data = tcpRecvHex(fd, 1)
     if data != "5a":
-        throw Error("Failure", "blocking receive payload mismatch")
+        throw "blocking receive payload mismatch"
     return 9
 
 fn sender(fd: int) -> int:
@@ -12,17 +12,16 @@ fn sender(fd: int) -> int:
         taskYield()
         i += 1
     if !tcpSendHex(fd, "5a"):
-        throw Error("Failure", "blocking send failed")
+        throw "blocking send failed"
     return 7
 
 fn main():
-    let argv = args()
-    let receiveFd = parseInt(argv[0])
-    let sendFd = parseInt(argv[1])
+    let receiveFd = parseInt(arg(0))
+    let sendFd = parseInt(arg(1))
     let writeTask = spawn(sender, sendFd)
     let readTask = spawn(receiver, receiveFd)
     if join(readTask) != 9 || join(writeTask) != 7:
-        throw Error("Failure", "socket task progress failed")
+        throw "socket task progress failed"
     tcpClose(receiveFd)
     tcpClose(sendFd)
     println("Parked blocking socket receive and send: PASS")

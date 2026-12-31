@@ -53,7 +53,7 @@ private struct Plan:
 private fn collect(plan: archivemanager::Plan, source: string, name: string, options: archivemanager::Options, depth: int, cancel: int):
     archiveio::cancelled(cancel)
     if depth > 256:
-        throw Error("Failure", "Archive directory nesting exceeds 256 levels.")
+        throw "Archive directory nesting exceeds 256 levels."
     let directory = archivePathKind(source) == 2
     let clean = archive::name(name, directory)
     archive::addPath(plan.paths, clean, directory)
@@ -71,13 +71,15 @@ private fn collect(plan: archivemanager::Plan, source: string, name: string, opt
                 archivemanager::collect(plan, archivemanager::joinPath(source, child), archivemanager::joinPath(clean, child), options, depth + 1, cancel)
         return
     let handle = archiveOpenInput(source)
-    with dbFileClose(handle):
+    try:
         let stamp = archiveInputStamp(handle)
         let size = dbFileSize(handle)
         if size > 1099511627776 - plan.total:
-            throw Error("Failure", "Archive inputs exceed one TiB.")
+            throw "Archive inputs exceed one TiB."
         plan.total += size
         push(plan.entries, archivemanager::Source{path: source, name: clean, directory: false, size: size, stamp: stamp, metadata: metadata})
+    finally:
+        dbFileClose(handle)
 
 private struct TarWriter:
     output: archiveio::Writer
@@ -116,10 +118,10 @@ private fn tarSource(tar: archivemanager::TarWriter, source: archivemanager::Sou
     if source.directory:
         return
     let handle = archiveOpenInput(source.path)
-    with dbFileClose(handle):
+    try:
         let input = archiveio::reader(handle, progress.cancel)
         if input.size != source.size || archiveInputStamp(handle) != source.stamp:
-            throw Error("Failure", "Archive input changed: " + source.path)
+            throw "Archive input changed: " + source.path
         var pos = 0
         while pos < source.size:
             var count = source.size - pos
@@ -130,17 +132,19 @@ private fn tarSource(tar: archivemanager::TarWriter, source: archivemanager::Sou
             if progress.done >= 0:
                 atomicAdd(progress.done, count)
         if archiveInputStamp(handle) != source.stamp:
-            throw Error("Failure", "Archive input changed: " + source.path)
+            throw "Archive input changed: " + source.path
+    finally:
+        dbFileClose(handle)
     archivemanager::writeTar(tar, bytearray((512 - source.size % 512) % 512).freeze())
 
 fn create(paths: []string, folder: string, name: string, suffix: string, options: archivemanager::Options, progress: archivemanager::Progress) -> string:
     if len(paths) == 0:
-        throw Error("Failure", "Select files or folders to archive.")
+        throw "Select files or folders to archive."
     if folder == "" || name.strip() == "" || len(name.encode()) > 200 || name.find("/") >= 0:
-        throw Error("Failure", "Enter a file name of up to 200 bytes.")
+        throw "Enter a file name of up to 200 bytes."
     archive::name(name, false)
     if suffix != ".zip" && suffix != ".tar" && suffix != ".tar.gz" && suffix != ".tar.bz2" && suffix != ".tar.xz":
-        throw Error("Failure", "Choose an archive format.")
+        throw "Choose an archive format."
     var filename = name
     if !filename.lower().endswith(suffix):
         filename += suffix
@@ -150,7 +154,7 @@ fn create(paths: []string, folder: string, name: string, suffix: string, options
     for path in paths:
         var clean = path
         while len(clean) > 1 && clean.endswith("/"):
-            clean = clean.slice(0, len(clean) - 1)
+            clean = substr(clean, 0, len(clean) - 1)
         if !mapHas(selected, clean):
             selected[clean] = true
             push(roots, clean)
@@ -192,8 +196,10 @@ fn create(paths: []string, folder: string, name: string, suffix: string, options
         archiveio::cancelled(progress.cancel)
         archivePublish(handle, temporary, destination)
     finally:
-        with dbFileClose(handle):
+        try:
             dbFileUnlink(handle, temporary)
+        finally:
+            dbFileClose(handle)
     return destination
 
 fn suffix(name: string) -> string:
@@ -201,7 +207,7 @@ fn suffix(name: string) -> string:
     for suffix in []string{".tar.bz2", ".tar.gz", ".tar.xz", ".tbz2", ".tbz", ".tgz", ".txz", ".tar", ".zip"}:
         if lower.endswith(suffix):
             return suffix
-    throw Error("Failure", "Choose a ZIP, TAR, TAR.GZ, TAR.BZ2 or TAR.XZ archive.")
+    throw "Choose a ZIP, TAR, TAR.GZ, TAR.BZ2 or TAR.XZ archive."
     return ""
 
 struct OpenArchive:
@@ -213,10 +219,14 @@ struct OpenArchive:
     stamp: string
 
 fn close(open: archivemanager::OpenArchive):
-    with dbFileClose(open.original):
+    try:
         if open.temporary >= 0:
-            with dbFileClose(open.temporary):
+            try:
                 dbFileUnlink(open.temporary, open.path)
+            finally:
+                dbFileClose(open.temporary)
+    finally:
+        dbFileClose(open.original)
 
 fn open(path: string, scratch: string, progress: archivemanager::Progress) -> archivemanager::OpenArchive:
     let format = archivemanager::suffix(path)
@@ -242,10 +252,10 @@ fn open(path: string, scratch: string, progress: archivemanager::Progress) -> ar
                 opened.input = archiveio::reader(opened.temporary, progress.cancel)
             opened.members = tarfile::readDirectory(opened.input)
         if stamp != archiveInputStamp(handle):
-            throw Error("Failure", "Archive input changed during indexing.")
+            throw "Archive input changed during indexing."
         opened.stamp = archiveInputStamp(opened.input.handle)
         if opened.temporary < 0 && opened.stamp != stamp:
-            throw Error("Failure", "Archive input changed during indexing.")
+            throw "Archive input changed during indexing."
         return opened
     catch error:
         archivemanager::close(opened)
@@ -268,12 +278,12 @@ private fn copyMember(input: archiveio::Reader, item: archive::Member, path: str
         if item.method == 8:
             let result = deflate::decodeFile(input, item.offset, item.offset + item.packed, item.size, out)
             if result.next != item.offset + item.packed:
-                throw Error("Failure", "Unexpected bytes after ZIP compressed data.")
+                throw "Unexpected bytes after ZIP compressed data."
             crc = result.crc
         else:
             crc = archiveio::copy(input, item.offset, item.size, out)
         if out.offset != item.size || (item.crc >= 0 && item.crc != crc):
-            throw Error("Failure", "Archive member size or checksum mismatch: " + item.name)
+            throw "Archive member size or checksum mismatch: " + item.name
         dbFileSync(handle)
     catch error:
         dbFileUnlink(handle, path)
@@ -284,8 +294,10 @@ private fn copyMember(input: archiveio::Reader, item: archive::Member, path: str
 private fn cleanup(files: []string, directories: []string):
     for path in files:
         let handle = archiveOpenInput(path)
-        with dbFileClose(handle):
+        try:
             dbFileUnlink(handle, path)
+        finally:
+            dbFileClose(handle)
     var remaining = len(directories)
     while remaining > 0:
         remaining -= 1
@@ -293,25 +305,25 @@ private fn cleanup(files: []string, directories: []string):
 
 fn extract(path: string, folder: string, selection: []string, progress: archivemanager::Progress) -> string:
     if folder == "":
-        throw Error("Failure", "Choose a destination folder.")
+        throw "Choose a destination folder."
     let format = archivemanager::suffix(path)
     let opened = archivemanager::open(path, folder, progress)
-    with archivemanager::close(opened):
+    try:
         var bytes = 0
         let members = []archive::Member{}
         for item in opened.members:
             if archivemanager::selected(item.name, selection):
                 if item.size > 1099511627776 - bytes:
-                    throw Error("Failure", "Selected archive members exceed one TiB.")
+                    throw "Selected archive members exceed one TiB."
                 bytes += item.size
                 push(members, item)
         if len(selection) > 0 && len(members) == 0:
-            throw Error("Failure", "No archive member matches the selection.")
+            throw "No archive member matches the selection."
         if progress.total >= 0:
             atomicStore(progress.done, 0)
             atomicStore(progress.total, bytes)
         let filename = archivemanager::leaf(path)
-        var stem = filename.slice(0, len(filename) - len(format))
+        var stem = substr(filename, 0, len(filename) - len(format))
         if stem == "" || stem == "." || stem == ".." || len(stem.encode()) > 200:
             stem = "Archive"
         let base = archivemanager::joinPath(folder, stem + " extracted")
@@ -319,7 +331,7 @@ fn extract(path: string, folder: string, selection: []string, progress: archivem
         if !makePrivateDirectory(root):
             root = base + "-" + secureRandom(5).hex()
             if !makePrivateDirectory(root):
-                throw Error("Failure", "Cannot create a new extraction folder.")
+                throw "Cannot create a new extraction folder."
         let files = []string{}
         let directories = []string{root}
         let created: map[string]bool = {}
@@ -336,7 +348,7 @@ fn extract(path: string, folder: string, selection: []string, progress: archivem
                     parent = archivemanager::joinPath(parent, parts[i])
                     if !mapHas(created, parent):
                         if !makePrivateDirectory(parent):
-                            throw Error("Failure", "Could not create extraction directory.")
+                            throw "Could not create extraction directory."
                         push(directories, parent)
                         created[parent] = true
                     i += 1
@@ -345,10 +357,12 @@ fn extract(path: string, folder: string, selection: []string, progress: archivem
                     archivemanager::copyMember(opened.input, item, output, progress)
                     push(files, output)
             if opened.stamp != archiveInputStamp(opened.input.handle):
-                throw Error("Failure", "Archive input changed during extraction.")
+                throw "Archive input changed during extraction."
             archiveio::cancelled(progress.cancel)
         catch error:
             archivemanager::cleanup(files, directories)
             throw error
         return root
+    finally:
+        archivemanager::close(opened)
     return ""

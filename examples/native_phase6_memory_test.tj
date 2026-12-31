@@ -22,7 +22,7 @@ fn memoryWorker(n: int) -> int:
         push(cell.parts, parts[1])
         cell.text = joinStrings(parts, "-")
         if cell.text != text || cell.parts[i] != intToString(n + i):
-            throw Error("Failure", "compact text lost")
+            throw "compact text lost"
         checksum += scalarStep(n + i)
         i += 1
     return checksum
@@ -30,10 +30,10 @@ fn memoryWorker(n: int) -> int:
 fn main():
     let minimum = -9223372036854775807 - 1
     if scalarStep(-17) != -6 || dynamicDivisor(minimum, -1) != minimum:
-        throw Error("Failure", "scalar division changed")
+        throw "scalar division changed"
     try:
         zeroDivisor(minimum)
-        throw Error("Failure", "zero divisor did not throw")
+        throw "zero divisor did not throw"
     catch err:
         if toString(err) != "division by zero":
             throw err
@@ -46,5 +46,5 @@ fn main():
         expected += i / 7 + i % 13
         i += 1
     if checksum != expected:
-        throw Error("Failure", "worker checksum mismatch")
+        throw "worker checksum mismatch"
     println("Compiler memory runtime: PASS checksum=" + intToString(checksum))

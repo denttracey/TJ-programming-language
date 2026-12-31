@@ -20,14 +20,14 @@ fn publishLater(shared: Shared) -> int:
     shared.slot = c
     channelSend(shared.ready, 1)
     if channelReceiveInt(shared.done) != 1:
-        throw Error("Failure", "publication synchronization failed")
+        throw "publication synchronization failed"
     if a.values[0] != 11 || b.values[0] != 22 || c.values[0] != 33:
-        throw Error("Failure", "nested shared mutation not visible")
+        throw "nested shared mutation not visible"
     let payload = bytearray(0)
     payload.append(4)
     channelSend(shared.ready, payload)
     if channelReceiveInt(shared.done) != 2 || payload.freeze().hex() != "042c":
-        throw Error("Failure", "channel publication mutation failed")
+        throw "channel publication mutation failed"
     return 1
 
 fn main():
@@ -37,7 +37,7 @@ fn main():
     let shared = Shared{ready: ready, done: done, entries: []Payload{initial}, table: {0: initial}, slot: initial}
     let task = spawn(publishLater, shared)
     if channelReceiveInt(ready) != 1:
-        throw Error("Failure", "publication startup failed")
+        throw "publication startup failed"
     shared.entries[1].values[0] = 11
     shared.table[1].values[0] = 22
     shared.slot.values[0] = 33
@@ -46,7 +46,7 @@ fn main():
     payload.append(44)
     channelSend(done, 2)
     if join(task) != 1:
-        throw Error("Failure", "publication task failed")
+        throw "publication task failed"
     channelClose(ready)
     channelClose(done)
     channelDestroy(ready)

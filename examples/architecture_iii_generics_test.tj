@@ -17,18 +17,18 @@ fn testInference():
     let x = id(n * (n - 19))
     let y = id(n > 0 && !(n == 0))
     if len(a)!=0 || len(b)!=0 || len(c)!=0 || len(make())!=0 || x!=42 || !y:
-        throw Error("Failure", "inference")
+        throw "inference"
 
 fn shadow[T](T:T) -> T:
     let values: []T = []T{T}
     if true:
         let T: int = 7
         if T!=7:
-            throw Error("Failure", "inner")
+            throw "inner"
     return T
 fn testShadow():
     if shadow[int](42)!=42 || shadow[string]("ok")!="ok":
-        throw Error("Failure", "outer")
+        throw "outer"
 
 class Box[T]:
     private value:T
@@ -47,7 +47,7 @@ fn testMethods():
     let box:Box[int]=Box[int](42)
     let other:Other=Other()
     if box.pick[string]("ok")!="ok" || box.pick[bool](true)!=true || box.outer[string]("ignored")!=42 || other.pick[int](7)!=7:
-        throw Error("Failure", "method")
+        throw "method"
 
 fn main():
     testInference()

@@ -4,19 +4,22 @@ The modules in `lib/` are native TJ libraries unless a documented platform bridg
 
 ## Core API conventions
 
-Use exceptions for failed operations. Raise one with
-`throw Error(code, message)` and catch it with `catch problem: Error:`.
-Use `errorCode(problem)` to inspect the code and `errorMessage(problem)` to
-display the diagnostic. APIs with structured failure data can throw a
-concrete domain value such as the `DownloadFailure` raised by `btDownload`.
-Use `Option[T]` for ordinary absence and booleans for predicates or
-nonblocking `try` operations.
+Use exceptions for failed operations. New checked APIs can call
+`raiseError(code, message)` and callers can catch `Error`, inspect its stable
+`errorCode(error)`, or use `errorMessage(error)` for display. Some existing
+APIs still throw text or domain values. This includes rich failures such as
+the download report carried by `DownloadFailure`. Reserve `Option[T]` for
+ordinary absence and booleans for predicates or nonblocking `try` operations.
+Existing explicitly result-valued entry points remain available for code
+that needs to pass outcomes as data. For example, use `torrentLoad` and
+`btDownload` for the throwing BitTorrent APIs.
 
-`parseInt(text)` parses a signed decimal integer. It accepts an optional
-ASCII sign and requires one or more ASCII digits. Invalid text and overflow
-throw `Error` with codes `InvalidInteger` and `IntegerRange` respectively.
-`mapInt` also reports `MissingKey`. `asInt` reports `TypeMismatch` for a
-value with a different runtime type. `writeBytes`, `zipfile::write`, and
+`parseInt(text)` is the checked signed decimal parser. It accepts an optional
+ASCII sign and requires all remaining characters to be decimal digits.
+Invalid text and overflow throw `Error` with codes `InvalidInteger` and
+`IntegerRange` respectively. `toInt(text)` is a deprecated alias. `mapInt`
+also reports `MissingKey`, and `asInt` reports `TypeMismatch` for a value
+whose runtime type is different. `writeBytes`, `zipfile::write`, and
 `tarfile::write` return no value and throw if the write fails.
 
 `args() -> []string` returns a fresh array of application arguments in order.
@@ -24,13 +27,13 @@ It excludes the executable name (`argv[0]`) and preserves empty strings,
 including arguments at the beginning or end of the list. An invocation
 with zero application arguments returns an empty array. Check the array
 length before indexing when an argument is optional.
+`arg(i)` is the compatibility lookup and returns `""` for a negative or
+out-of-range index as well as for a present empty argument.
 
 Collections use free functions such as `len(items)`, `push(items, value)`,
-`mapGet(map, key, fallback)`, and `mapHas(map, key)`.
-`text.slice(start, count)` counts Unicode scalars. A negative start is
-clamped to zero. The result stops at the end of the string, and an empty
-slice is returned when the start is beyond the end or the count is
-nonpositive.
+`mapGet(map, key, fallback)`, and `mapHas(map, key)`. Text supports
+`text.slice(start, count)`, with the same Unicode scalar positions and
+clamping as `substr(text, start, count)`.
 
 ## Tasks and typed mailboxes
 

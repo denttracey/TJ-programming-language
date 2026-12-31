@@ -140,7 +140,7 @@ fn btDownloadReadSlot(engine: DownloadEngine, key: string) -> BlockSlot:
 
 fn btDownloadWriteSlot(engine: DownloadEngine, key: string) -> BlockSlot:
     if key == "":
-        throw Error("Failure", "empty block key")
+        throw "empty block key"
     if !mapHas(engine.blocks, key):
         engine.blocks[key] = BlockSlot{primary: btEmptyRequest(), duplicate: btEmptyRequest(), primaryTick: 0, duplicateTick: 0, received: false, sources: []int{}}
     return engine.blocks[key]
@@ -911,11 +911,11 @@ fn btDownloadLoadResumeState(engine: DownloadEngine, saved: string) -> DownloadE
         if colon > 0 && colon < len(record) - 2:
             var piece = -1
             try:
-                piece = parseInt(record.slice(0, colon))
+                piece = parseInt(substr(record, 0, colon))
             catch error:
                 piece = -1
             if piece >= 0 && piece < pieceCount && !engine.verified[piece]:
-                let data = beTryHex(record.slice(colon + 1, len(record) - colon - 2))
+                let data = beTryHex(substr(record, colon + 1, len(record) - colon - 2))
                 if len(data) == btDownloadPieceLength(engine, piece) && sha1Bytes(data) == engine.pieceHashes.slice(piece * 20, 20).hex():
                     engine.pieces[piece] = data
                     engine.verified[piece] = true

@@ -44,5 +44,5 @@ fn nestedFor() -> int:
     return total
 fn main():
     if nestedWhile() != 22 || nestedFor() != 16:
-        throw Error("Failure", "nested loop control targets changed")
+        throw "nested loop control targets changed"
     println("Nested loop control: PASS")

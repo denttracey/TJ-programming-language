@@ -10,7 +10,6 @@ fn authorize(store: webfeatures::Sessions, request: http::Request) -> web::Decis
 fn hello(request: http::Request) -> http::Response:
     return http::text(200,request.principal)
 fn main():
-    let argv = args()
     let source = "{\"a\":[true,null,\"é\\uD83D\\uDE00\",-1.2e-3]}".encode()
     var i = 0
     while i<=len(source):
@@ -18,11 +17,11 @@ fn main():
         json::feed(reader,bytesSlice(source,0,i))
         json::feed(reader,bytesSlice(source,i,len(source)-i))
         if json::finish(reader).source!=source:
-            throw Error("Failure", "incremental JSON mismatch")
+            throw "incremental JSON mismatch"
         i+=1
     let req = http::parse("POST / HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\nTrailer: X-Checksum-Test\r\n\r\n3;foo=\"bar\"\r\nabc\r\n0\r\nX-Checksum-Test: yes\r\n\r\n".encode())
     if req.body.decode()!="abc" || http::trailer(req,"X-Checksum-Test")!="yes" || http::header(req,"X-Checksum-Test")!="":
-        throw Error("Failure", "chunk extension/trailer mismatch")
+        throw "chunk extension/trailer mismatch"
     let binary = bytesFromHex("00ff80")
     let uploadBuffer = bytearray()
     uploadBuffer.extend("--xyz\r\nContent-Disposition: form-data; name=\"file\"; filename=\"../x\"\r\nContent-Type: application/octet-stream\r\n\r\n".encode())
@@ -35,24 +34,26 @@ fn main():
     let upload = http::parse(rawUpload.freeze())
     let parts = webfeatures::multipart(upload)
     if len(parts)!=1 || parts[0].filename!="../x" || parts[0].data!=binary:
-        throw Error("Failure", "multipart mismatch")
-    webfeatures::saveUpload(parts[0],argv[0]+"/upload")
+        throw "multipart mismatch"
+    webfeatures::saveUpload(parts[0],arg(0)+"/upload")
     let store = webfeatures::sessions(8)
-    with webfeatures::closeSessions(store):
+    try:
         let session = webfeatures::createSession(store,"alice",120)
-        webfeatures::checkpointSessions(store,argv[0]+"/sessions")
+        webfeatures::checkpointSessions(store,arg(0)+"/sessions")
         webfeatures::revoke(store,session.id)
-        webfeatures::restoreSessions(store,argv[0]+"/sessions")
+        webfeatures::restoreSessions(store,arg(0)+"/sessions")
         let router = web::router()
         web::add(router,"GET","/",fnref[http::Request,http::Response](hello))
         web::useAuthorizer(router,bind[webfeatures::Sessions,http::Request,web::Decision](authorize,store))
         let raw = ("GET / HTTP/1.1\r\nHost: localhost\r\nCookie: sid="+session.id+"\r\n\r\n").encode()
         webtest::expect(router,raw,200,"alice".encode())
         if webtest::dispatch(router,"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n".encode()).status!=401:
-            throw Error("Failure", "missing session accepted")
+            throw "missing session accepted"
         webfeatures::revoke(store,session.id)
         if webtest::dispatch(router,raw).status!=401:
-            throw Error("Failure", "revoked session accepted")
+            throw "revoked session accepted"
+    finally:
+        webfeatures::closeSessions(store)
     var text = ""
     var j = 0
     while j<256:
@@ -60,8 +61,8 @@ fn main():
         j+=1
     let gzreq = http::parse("GET / HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: gzip\r\n\r\n".encode())
     let compressed = webfeatures::compressPublic(gzreq,http::text(200,text))
-    privateFileReplace(argv[0]+"/gzip",compressed.body)
+    privateFileReplace(arg(0)+"/gzip",compressed.body)
     let denied = http::parse("GET / HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: gzip;q=0\r\n\r\n".encode())
     if webfeatures::compressPublic(denied,http::text(200,text)).body!=text.encode():
-        throw Error("Failure", "gzip q=0 accepted")
+        throw "gzip q=0 accepted"
     println("hardening PASS")

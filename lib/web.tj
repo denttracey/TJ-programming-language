@@ -35,23 +35,23 @@ fn router() -> web::Router:
 
 fn add(router: web::Router, method: string, path: string, handler: Callable[http::Request,http::Response]):
     if !path.startswith("/") || path.find("?")>=0 || path.find("#")>=0 || len(router.routes)>=128:
-        throw Error("Failure", "invalid web route")
+        throw "invalid web route"
     for route in router.routes:
         if route.method==method && route.path==path:
-            throw Error("Failure", "duplicate web route")
+            throw "duplicate web route"
     for route in router.streams:
         if method=="GET" && route.path==path:
-            throw Error("Failure", "duplicate streaming route")
+            throw "duplicate streaming route"
     let seen: map[string]bool = {}
     let parts = web::segments(path)
     if path.find("%")>=0:
-        throw Error("Failure", "register decoded route paths")
+        throw "register decoded route paths"
     var parameterized = false
     for part in parts:
         if part.startswith(":"):
-            let key = part.slice(1, len(part)-1)
+            let key = substr(part,1,len(part)-1)
             if len(key)==0 || mapHas(seen,key):
-                throw Error("Failure", "invalid route parameter")
+                throw "invalid route parameter"
             seen[key]=true
             parameterized=true
     if !parameterized:
@@ -62,28 +62,28 @@ fn add(router: web::Router, method: string, path: string, handler: Callable[http
 # and exact-path; regular response filters do not rewrite streaming headers.
 fn addStream(router: web::Router, path: string, handler: Callable[tcp::Stream,http::Reader,http::Request,void]):
     if !path.startswith("/") || path.find("?")>=0 || path.find("#")>=0 || path.find(":")>=0 || len(router.streams)>=32:
-        throw Error("Failure", "invalid streaming route")
+        throw "invalid streaming route"
     for route in router.streams:
         if route.path==path:
-            throw Error("Failure", "duplicate streaming route")
+            throw "duplicate streaming route"
     for route in router.routes:
         if route.method=="GET" && route.path==path:
-            throw Error("Failure", "duplicate streaming route")
+            throw "duplicate streaming route"
     push(router.streams,web::StreamRoute{path:path,handler:handler})
 
 fn useGuard(router: web::Router, guard: Callable[http::Request,bool]):
     if len(router.guards)>=32:
-        throw Error("Failure", "middleware limit")
+        throw "middleware limit"
     push(router.guards,guard)
 
 fn useAuthorizer(router: web::Router, policy: Callable[http::Request,web::Decision]):
     if len(router.authorizers)>=32:
-        throw Error("Failure", "authorization policy limit")
+        throw "authorization policy limit"
     push(router.authorizers,policy)
 
 fn useFilter(router: web::Router, filter: Callable[http::Request,http::Response,http::Response]):
     if len(router.filters)>=32:
-        throw Error("Failure", "middleware limit")
+        throw "middleware limit"
     push(router.filters,filter)
 
 private fn digit(c: int) -> int:
@@ -93,14 +93,14 @@ private fn digit(c: int) -> int:
         return c-55
     if c>=97 && c<=102:
         return c-87
-    throw Error("Failure", "invalid percent escape")
+    throw "invalid percent escape"
 
 fn decode(value: string, plus: bool) -> string:
     let input = value.encode()
     var needsDecode = false
     for c in input:
         if c<32 || c==127:
-            throw Error("Failure", "invalid decoded control byte")
+            throw "invalid decoded control byte"
         if c==37 || c>=128 || (plus && c==43):
             needsDecode=true
     if !needsDecode:
@@ -111,19 +111,19 @@ fn decode(value: string, plus: bool) -> string:
         var c = input[i]
         if c==37:
             if i+2>=len(input):
-                throw Error("Failure", "invalid percent escape")
+                throw "invalid percent escape"
             c=web::digit(input[i+1])*16+web::digit(input[i+2])
             i+=2
         elif plus && c==43:
             c=32
         if c<32 || c==127:
-            throw Error("Failure", "invalid decoded control byte")
+            throw "invalid decoded control byte"
         out.append(c)
         i+=1
     let result = out.freeze().decode()
     # quote verifies UTF-8 on the original bytes as well (decode may replace).
     if result.encode()!=out.freeze():
-        throw Error("Failure", "invalid URL UTF-8")
+        throw "invalid URL UTF-8"
     json::quote(result)
     return result
 
@@ -133,19 +133,19 @@ struct Pair:
 
 fn query(text: string) -> []web::Pair:
     if len(text)>16384:
-        throw Error("Failure", "query limit")
+        throw "query limit"
     let out: []web::Pair = []web::Pair{}
     if len(text)==0:
         return out
     for part in split(text,"&"):
         if len(out)>=128:
-            throw Error("Failure", "query field limit")
+            throw "query field limit"
         let eq = part.find("=")
         var key = part
         var val = ""
         if eq>=0:
-            key=part.slice(0, eq)
-            val=part.slice(eq+1, len(part)-eq-1)
+            key=substr(part,0,eq)
+            val=substr(part,eq+1,len(part)-eq-1)
         push(out,web::Pair{key:web::decode(key,true),value:web::decode(val,true)})
     return out
 
@@ -154,7 +154,7 @@ private fn segments(path: string) -> []string:
     for part in split(path,"/"):
         let decoded = web::decode(part,false)
         if decoded.find("/")>=0 || decoded.find("\\")>=0 || decoded=="." || decoded=="..":
-            throw Error("Failure", "invalid path segment")
+            throw "invalid path segment"
         push(out,decoded)
     return out
 
@@ -255,7 +255,7 @@ private fn handle(router: web::Router, request: http::Request, parts: []string, 
             while j<len(route.parts):
                 let part = route.parts[j]
                 if part.startswith(":"):
-                    params[part.slice(1, len(part)-1)]=parts[j]
+                    params[substr(part,1,len(part)-1)]=parts[j]
                 j+=1
             request.params=params
         let status = web::authorization(router,request)
@@ -278,7 +278,7 @@ fn dispatch(router: web::Router, request: http::Request) -> http::Response:
             parts=web::segments(request.path)
         if len(request.query)>0:
             web::query(request.query)
-    catch err: Error:
+    catch err: string:
         return http::text(400,"bad request")
     var result=web::handle(router,request,parts,exact)
     for filter in router.filters:
@@ -304,7 +304,7 @@ fn localAuthority(request: http::Request, port: int) -> bool:
 fn serveStream(stream: tcp::Stream, router: web::Router, timeoutMs: int, maxRequests: int, port: int):
     let reader = http::reader()
     var i = 0
-    with tcp::close(stream):
+    try:
         while i<maxRequests:
             var request: http::Request = http::emptyRequest()
             var valid = false
@@ -335,7 +335,7 @@ fn serveStream(stream: tcp::Stream, router: web::Router, timeoutMs: int, maxRequ
                         try:
                             web::segments(request.path)
                             web::query(request.query)
-                        catch err: Error:
+                        catch err: string:
                             tcp::sendAll(stream,http::encode(http::text(400,"bad request"),false),tcp::deadline(timeoutMs))
                             return
                         let status = web::authorization(router,request)
@@ -356,6 +356,8 @@ fn serveStream(stream: tcp::Stream, router: web::Router, timeoutMs: int, maxRequ
             i+=1
             if !keep:
                 return
+    finally:
+        tcp::close(stream)
 
 fn serveOne(listener: tcp::Listener, router: web::Router, timeoutMs: int):
     var stream = tcp::acceptMaybe(listener,timeoutMs)
@@ -398,7 +400,7 @@ private fn joinSlot(tasks: []Option[Task], slot: int):
             join(task)
             tasks[slot] = Option[Task].None
         None:
-            throw Error("Failure", "inactive web worker slot")
+            throw "inactive web worker slot"
 
 # Count is accepted connections (0 = unlimited). Routes must be immutable while serving.
 # When every slot is occupied, stop accepting: kernel backlog supplies backpressure.
@@ -410,13 +412,13 @@ private fn reapCancelled(task: Task):
             join(task)
             return
         catch err:
-            if toString(err)!="task cancelled":
+            if !isString(err) || asString(err)!="task cancelled":
                 return
             taskYield()
 
 private fn runServer(listener: tcp::Listener, router: web::Router, count: int, concurrency: int, timeoutMs: int, maxRequests: int, context: tls::Context, stop: int):
     if count<0 || concurrency<1 || concurrency>128 || maxRequests<1 || maxRequests>100:
-        throw Error("Failure", "invalid web server limits")
+        throw "invalid web server limits"
     tcp::deadline(timeoutMs)
     let done = channelCreate(concurrency)
     let tasks = []Option[Task]{}
@@ -482,18 +484,20 @@ fn serve(listener: tcp::Listener, router: web::Router, count: int, concurrency: 
 
 fn serveTLS(listener: tcp::Listener, router: web::Router, count: int, concurrency: int, timeoutMs: int, maxRequests: int, cert: string, key: string):
     if !tls::available() || len(cert)==0 || len(key)==0:
-        throw Error("Failure", "TLS server provider or configuration unavailable")
+        throw "TLS server provider or configuration unavailable"
     let context = tls::serverContext(cert,key,"")
-    with tls::closeContext(context):
+    try:
         web::serveTLSContext(listener,router,count,concurrency,timeoutMs,maxRequests,context)
+    finally:
+        tls::closeContext(context)
 
 fn serveTLSContext(listener: tcp::Listener, router: web::Router, count: int, concurrency: int, timeoutMs: int, maxRequests: int, context: tls::Context):
     if !context.server || context.id<=0:
-        throw Error("Failure", "TLS server context required")
+        throw "TLS server context required"
     web::runServer(listener,router,count,concurrency,timeoutMs,maxRequests,context,-1)
 
 # Application-owned atomic integer: set nonzero to stop admission and drain.
 fn serveUntil(listener: tcp::Listener, router: web::Router, stop: int, concurrency: int, timeoutMs: int, maxRequests: int):
     if stop<1:
-        throw Error("Failure", "invalid stop handle")
+        throw "invalid stop handle"
     web::runServer(listener,router,0,concurrency,timeoutMs,maxRequests,tls::Context{id:-1,server:true},stop)

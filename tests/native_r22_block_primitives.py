@@ -20,10 +20,10 @@ def main():
     compilerPackedPush(ids,9)
     compilerPackedPush(ids,10)
     if compilerPackedRemap(dst,src,ids,0,3)!=0 || compilerPackedGet(dst,0)!=9 || compilerPackedGet(dst,1)!=7 || compilerPackedGet(dst,2)!=8:
-        throw "remap failed"
+        throw Error("Failure", "remap failed")
     compilerPackedSet(ids,1,0)
     if compilerPackedRemap(dst,src,ids,0,3)!=4294967295 || compilerPackedLen(dst)!=3:
-        throw "rollback failed"
+        throw Error("Failure", "rollback failed")
     let records=bytearray()
     let handles=bytearray()
     let locs=bytearray(16)
@@ -32,9 +32,9 @@ def main():
     compilerPackedPush(handles,0)
     compilerPackedPush(handles,1)
     if compilerPackedIndexBlock(records,handles,locs,9)!=0 || compilerPackedGet(locs,0)!=11 || compilerPackedGet(locs,1)!=2 || compilerPackedGet(locs,3)!=1:
-        throw "block index failed"
+        throw Error("Failure", "block index failed")
     if compilerPackedIndexBlock(records,handles,locs,9)!=1:
-        throw "duplicate accepted"
+        throw Error("Failure", "duplicate accepted")
     println("R22 PASS")
 ''')
         for cc in a.compilers:

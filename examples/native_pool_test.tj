@@ -12,6 +12,6 @@ fn main():
     while i < 100:
         let task = spawn(parent, i)
         if join(task) != 2 * i + 1:
-            throw "nested join mismatch"
+            throw Error("Failure", "nested join mismatch")
         i += 1
     println("Native pool reuse and nested join: PASS")

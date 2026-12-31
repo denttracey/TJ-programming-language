@@ -67,19 +67,19 @@ fn main():
     let old = [5,6]
     let newData = [9,10]
     if readUpdate(10,true,4,"old",old,"longer",newData) != 49:
-        throw "true CFG mutation mismatch"
+        throw Error("Failure", "true CFG mutation mismatch")
     if readUpdate(10,false,0,"old",old,"longer",newData) != 24:
-        throw "false CFG mutation mismatch"
+        throw Error("Failure", "false CFG mutation mismatch")
     if readBoth(10,true,"old",old,"longer",newData) != 67:
-        throw "distinct mutable identities mismatch"
+        throw Error("Failure", "distinct mutable identities mismatch")
     if aliasUpdate(10,true,"old",old,"longer",newData) != 60:
-        throw "aliased mutable identities mismatch"
+        throw Error("Failure", "aliased mutable identities mismatch")
     if handoff(10,newData)!=29:
-        throw "reference return handoff mismatch"
+        throw Error("Failure", "reference return handoff mismatch")
     if readLoop(10,0,"old",old,"longer",newData)!=28:
-        throw "zero-iteration reference loop mismatch"
+        throw Error("Failure", "zero-iteration reference loop mismatch")
     if readLoop(10,1,"old",old,"longer",newData)!=30:
-        throw "single-iteration reference loop mismatch"
+        throw Error("Failure", "single-iteration reference loop mismatch")
     if readLoop(10,3,"old",old,"longer",newData)!=37:
-        throw "early-return reference loop mismatch"
+        throw Error("Failure", "early-return reference loop mismatch")
     println("Native CFG mutable aggregates: PASS")

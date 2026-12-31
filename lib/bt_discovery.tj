@@ -8,11 +8,11 @@ fn btClientPeerId() -> string:
 fn btClientUdpTrackerParts(url: string) -> TrackerUrl:
     if url.find("\0") >= 0 || !url.startswith("udp://"):
         return btTrackerUrlError("invalid UDP tracker URL")
-    let rest = substr(url, 6, len(url) - 6)
+    let rest = url.slice(6, len(url) - 6)
     var end = 0
     while end < len(rest) && charAt(rest, end) != "/":
         end += 1
-    let authority = substr(rest, 0, end)
+    let authority = rest.slice(0, end)
     var colon = -1
     var i = 0
     while i < len(authority):
@@ -21,10 +21,10 @@ fn btClientUdpTrackerParts(url: string) -> TrackerUrl:
         i += 1
     if colon < 1:
         return btTrackerUrlError("invalid UDP tracker URL")
-    var host = substr(authority, 0, colon)
+    var host = authority.slice(0, colon)
     if host.startswith("[") && host.endswith("]"):
-        host = substr(host, 1, len(host) - 2)
-    let port = btDecimalOrInvalid(substr(authority, colon + 1, len(authority) - colon - 1))
+        host = host.slice(1, len(host) - 2)
+    let port = btDecimalOrInvalid(authority.slice(colon + 1, len(authority) - colon - 1))
     if host == "" || port < 1 || port > 65535:
         return btTrackerUrlError("invalid UDP tracker URL")
     return TrackerUrl{ok: true, error: "", scheme: "udp", host: host, port: port, path: ""}
@@ -118,9 +118,9 @@ fn btDhtCacheRecord(endpoint: string) -> string:
         let value = btDhtCacheDecimal(octets[i], 3)
         if value < 0 || value > 255:
             return ""
-        record = record + substr(btNetU32(value), 6, 2)
+        record = record + (btNetU32(value)).slice(6, 2)
         i += 1
-    record = record + substr(btNetU32(port), 4, 4)
+    record = record + (btNetU32(port)).slice(4, 4)
     if btCompactPeerAt(record, 0) != endpoint:
         return ""
     return record
@@ -171,7 +171,7 @@ fn btDhtCacheRecord6(endpoint: string) -> string:
     if len(parts) != 2:
         return ""
     let port = btDhtCacheDecimal(parts[1], 5)
-    let groups = split(substr(parts[0], 1, len(parts[0]) - 1), ":")
+    let groups = split((parts[0]).slice(1, len(parts[0]) - 1), ":")
     if len(groups) != 8 || port < 1 || port > 65535:
         return ""
     var record = ""
@@ -181,7 +181,7 @@ fn btDhtCacheRecord6(endpoint: string) -> string:
             return ""
         record = record + groups[i]
         i += 1
-    record = record + substr(btNetU32(port), 4, 4)
+    record = record + (btNetU32(port)).slice(4, 4)
     if btCompactPeer6At(record, 0) != endpoint:
         return ""
     return record
@@ -268,8 +268,8 @@ fn btDhtQueueRecords(initial_s: DhtState, records: string, width: int) -> DhtSta
         return s
     var i = 0
     while i + stride <= len(records) && s.count < 128:
-        let id = substr(records, i, 40)
-        let compact = substr(records, i + 40, width * 2)
+        let id = records.slice(i, 40)
+        let compact = records.slice(i + 40, width * 2)
         var endpoint = ""
         if width == 6:
             endpoint = btCompactPeerAt(compact, 0)
@@ -335,7 +335,7 @@ fn btDhtAsyncStart(infoHashHex: string, maxQueries: int, cachePath: string) -> D
 fn btDhtRecordEndpoint(record: string, width: int) -> string:
     if len(record) != 48 + width * 2:
         return ""
-    let contact = substr(record, 48, width * 2)
+    let contact = record.slice(48, width * 2)
     if width == 6:
         return btCompactPeerAt(contact, 0)
     return btCompactPeer6At(contact, 0)
@@ -369,8 +369,8 @@ fn btDhtPromoteReplacement(s: DhtState, family: string, width: int, bucket: int)
     let stride = 48 + width * 2
     var i = 0
     while i + stride <= len(candidates):
-        let id = substr(candidates, i + 8, 40)
-        let contact = substr(candidates, i + 48, width * 2)
+        let id = candidates.slice(i + 8, 40)
+        let contact = candidates.slice(i + 48, width * 2)
         if btDhtBucket(local, id) == bucket:
             let records = btDhtRoutingTimedInsertAt(s.timed[family], local, id, contact, width, btReadU32(candidates, i), now)
             if btDhtRoutingFind(records, id, contact, width) != "":
@@ -393,10 +393,10 @@ fn btDhtStartJob(s: DhtState, slot: int, endpoint: string, kind: string, expecte
         i += 1
     if colon < 1:
         return s
-    var host = substr(endpoint, 0, colon)
+    var host = endpoint.slice(0, colon)
     if host.startswith("[") && host.endswith("]"):
-        host = substr(host, 1, len(host) - 2)
-    let port = btDecimalOrInvalid(substr(endpoint, colon + 1, len(endpoint) - colon - 1))
+        host = host.slice(1, len(host) - 2)
+    let port = btDecimalOrInvalid(endpoint.slice(colon + 1, len(endpoint) - colon - 1))
     let transaction = secureRandom(2).hex()
     let local = s.localId
     var query = dhtGetPeersQuery(local, target, transaction)
@@ -441,14 +441,14 @@ fn btDhtMaintenance(s: DhtState, slot: int) -> DhtState:
         let stride = 48 + width * 2
         var i = 0
         while i + stride <= len(candidates):
-            let candidate = substr(candidates, i + 8, 40)
+            let candidate = candidates.slice(i + 8, 40)
             let bucket = btDhtBucket(local, candidate)
             let record = btDhtRoutingOldest(records, local, bucket, width, now)
             if record != "":
                 let endpoint = btDhtRecordEndpoint(record, width)
                 if endpoint != "" && mapGet(s.probed, endpoint, false) != true:
                     s.probed[endpoint] = true
-                    return btDhtStartJob(s, slot, endpoint, "probe", substr(record, 8, 40), s.target, 1)
+                    return btDhtStartJob(s, slot, endpoint, "probe", record.slice(8, 40), s.target, 1)
             i += stride
         # Refresh one stale bucket per family in each maintenance round, using
         # a random target at that bucket's XOR distance.
@@ -460,7 +460,7 @@ fn btDhtMaintenance(s: DhtState, slot: int) -> DhtState:
                 let endpoint = btDhtRecordEndpoint(record, width)
                 let target = btDhtRefreshTarget(local, bucket, secureRandom(20).hex())
                 if endpoint != "" && target != "":
-                    return btDhtStartJob(s, slot, endpoint, "refresh", substr(record, 8, 40), target, 1)
+                    return btDhtStartJob(s, slot, endpoint, "refresh", record.slice(8, 40), target, 1)
         familyIndex += 1
     return s
 
@@ -479,7 +479,7 @@ fn btDhtAdvanceJob(initial_s: DhtState, slot: int) -> DhtState:
     s.active = s.active - 1
     var response = ""
     if polled.startswith("D"):
-        response = substr(polled, 1, len(polled) - 1)
+        response = polled.slice(1, len(polled) - 1)
     let result = dhtParseReply(response, s.jobs[slot].transaction)
     let endpoint = s.jobs[slot].endpoint
     let kind = s.jobs[slot].kind
@@ -589,7 +589,7 @@ fn btClientMergeCompact(existing: string, incoming: string, recordBytes: int, ma
     var out = existing
     var i = 0
     while i + recordBytes * 2 <= len(incoming) && len(out) / (recordBytes * 2) < maxRecords:
-        let record = substr(incoming, i, recordBytes * 2)
+        let record = incoming.slice(i, recordBytes * 2)
         var usable = true
         if (recordBytes == 6 && btCompactPeerAt(incoming, i / 12) == "") || (recordBytes == 18 && btCompactPeer6At(incoming, i / 36) == ""):
             usable = false
@@ -597,7 +597,7 @@ fn btClientMergeCompact(existing: string, incoming: string, recordBytes: int, ma
             var found = false
             var j = 0
             while j + recordBytes * 2 <= len(out):
-                if substr(out, j, recordBytes * 2) == record:
+                if out.slice(j, recordBytes * 2) == record:
                     found = true
                 j += recordBytes * 2
             if !found:

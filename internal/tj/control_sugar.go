@@ -63,6 +63,9 @@ func (p *Parser) tryStatement(pos Pos) (Stmt, error) {
 			if e != nil {
 				return nil, e
 			}
+			if typ == "string" {
+				return nil, diag(name.Pos, "catch string is obsolete; catch Error")
+			}
 		}
 		handler, e := p.block()
 		if e != nil {
@@ -253,7 +256,11 @@ func lowerFinally(b base, prefix, ret string, protected, cleanup []Stmt) (Stmt, 
 		stmts = append(stmts, f.branch(3, []Stmt{Flow{b, "continue"}}))
 	}
 	if definite && !f.breaks && !f.continues {
-		stmts = append(stmts, Throw{b, Lit{b, "unreachable finally continuation"}})
+		stmts = append(stmts, throwCheckedError(b, "InvalidControlFlow", "unreachable finally continuation"))
 	}
 	return If{b, Lit{b, true}, stmts, nil}, nil
+}
+
+func throwCheckedError(b base, code, message string) Throw {
+	return Throw{b, Call{b, Name{b, "Error", new(int)}, []Expr{Lit{b, code}, Lit{b, message}}, nil}}
 }

@@ -16,32 +16,32 @@ fn main():
     f.blocks[merge].end=SIRTerminator{kind:"ret",value:id,targets:[]int{}}
     let cfg=sirControlFlow(f)
     if !cfg.ok || compilerPackedGet(cfg.predOffsets,merge+1)-compilerPackedGet(cfg.predOffsets,merge)!=2:
-        throw "packed predecessor count"
+        throw Error("Failure", "packed predecessor count")
     let off=compilerPackedGet(cfg.predOffsets,merge)
     if compilerPackedGet(cfg.predEdges,off)!=left || compilerPackedGet(cfg.predEdges,off+1)!=right:
-        throw "packed predecessor order"
+        throw Error("Failure", "packed predecessor order")
     if !sirDominates(cfg,0,0,left,0) || sirDominates(cfg,left,0,merge,0):
-        throw "dominator intervals"
+        throw Error("Failure", "dominator intervals")
     let ix=sirBuildPackedIndex(f)
     if !ix.ok || compilerPackedLen(ix.definitions)/4!=4 || compilerPackedLen(ix.uses)/4!=6:
-        throw "packed def/use count"
+        throw Error("Failure", "packed def/use count")
     let parameter=sirSiteAt(ix.definitions,0)
     if parameter.block!=-1 || parameter.instruction!=-1 || parameter.id!=0:
-        throw "signed site encoding"
+        throw Error("Failure", "signed site encoding")
     let phi=compilerPackedGet(f.blocks[merge].instructions,0)
     let arena=sirNewTypeArena()
     let args:[]int=[l,1]
     let row=sirMakeInstructionWithPred(arena,id,"i64",sirOpPhi(),args,"",f.typeArena,phi)
     args[0]=99
     if sirInstArgGet(arena,row,0)!=l || sirInstPredGet(arena,row,1)!=right || compilerPackedLen(arena.words)!=4:
-        throw "direct operand snapshot"
+        throw Error("Failure", "direct operand snapshot")
     sirSetInstPredIDs(f.typeArena,phi,[left,left])
     if sirVerifyFast(f).ok:
-        throw "duplicate phi accepted"
+        throw Error("Failure", "duplicate phi accepted")
     sirSetInstPredIDs(f.typeArena,phi,[left,right])
     if !sirVerifyFast(f).ok:
-        throw "valid phi rejected"
+        throw Error("Failure", "valid phi rejected")
     sirSetInstArgIDs(f.typeArena,phi,[l,-1])
     if sirVerifyFast(f).ok:
-        throw "invalid operand accepted"
+        throw Error("Failure", "invalid operand accepted")
     println("R9 direct numeric instructions, packed CFG and index: PASS")

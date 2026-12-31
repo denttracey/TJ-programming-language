@@ -27,46 +27,46 @@ fn main():
     let model=json::parse("{\"title\":\"<menu>\",\"show\":false,\"values\":[\"x&y\",\"Tea\"]}".encode())
     let advanced=webmvt::render(engine,webmvt::Page{status:201,template:"advanced",layout:"advanced-layout",model:model})
     if advanced.status!=201 || advanced.body.decode()!="<title>&lt;menu&gt;</title><main><ul><li>0 x&amp;y true false</li><li>1 Tea false true</li></ul></main>":
-        throw "MVT section, else, partial context or iteration metadata"
+        throw Error("Failure", "MVT section, else, partial context or iteration metadata")
     let empty=json::parse("{\"title\":\"Empty\",\"show\":false,\"values\":[]}".encode())
     if webmvt::render(engine,webmvt::Page{status:200,template:"advanced",layout:"",model:empty}).body.decode()!="<ul>empty</ul>":
-        throw "MVT empty loop"
+        throw Error("Failure", "MVT empty loop")
     let unsupported=http::parse("PUT /products HTTP/1.1\r\nHost: localhost\r\n\r\n".encode())
     let method=web::dispatch(router,unsupported)
     if method.status!=405 || http::encode(method,false).find("Allow: GET, HEAD\r\n".encode())<0:
-        throw "MVT route method advertisement"
+        throw Error("Failure", "MVT route method advertisement")
     var caught=false
     try:
         webmvt::add(engine,"bad","{{#if show}}{{#each products}}{{/if}}{{/each}}")
-    catch err:string:
+    catch err: Error:
         caught=true
     if !caught:
-        throw "MVT accepted mismatched block"
+        throw Error("Failure", "MVT accepted mismatched block")
     webmvt::add(engine,"cycle","{{> cycle}}")
     caught=false
     try:
         webmvt::render(engine,webmvt::Page{status:200,template:"cycle",layout:"",model:products()})
-    catch err:string:
+    catch err: Error:
         caught=true
     if !caught:
-        throw "MVT accepted recursive partial"
+        throw Error("Failure", "MVT accepted recursive partial")
     caught=false
     try:
         webmvt::validate(engine)
-    catch err:string:
+    catch err: Error:
         caught=true
     if !caught:
-        throw "MVT registry accepted recursive partial"
+        throw Error("Failure", "MVT registry accepted recursive partial")
     let buffer=bytearray()
     buffer.extend("prefix".encode())
     caught=false
     try:
         webfeatures::appendEscapedHtml(buffer,"<&",8)
-    catch err:string:
+    catch err: Error:
         caught=true
     if !caught || buffer.freeze().decode()!="prefix":
-        throw "overflow modified escaped output"
+        throw Error("Failure", "overflow modified escaped output")
     webfeatures::appendEscapedHtml(buffer,"<&",15)
     if buffer.freeze().decode()!="prefix&lt;&amp;":
-        throw "exact HTML output limit"
+        throw Error("Failure", "exact HTML output limit")
     println("MVT PASS")

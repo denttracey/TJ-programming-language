@@ -21,7 +21,7 @@ fn payloadText(n: int, flag: bool) -> string:
 
 fn main():
     if payloadProbe([1, 2], {1: 3}, 10, true) != 32 || payloadProbe([1, 2], {1: 3}, 10, false) != 17:
-        throw "payload mismatch"
+        throw Error("Failure", "payload mismatch")
     if payloadText(10, true) != "updated" || payloadText(10, false) != "initial":
-        throw "text mismatch"
+        throw Error("Failure", "text mismatch")
     println("Traced payloads: PASS")

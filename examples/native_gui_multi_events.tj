@@ -2,7 +2,7 @@ import "lib/gui"
 
 fn main():
     let first=gui::openWindow("TJ rendering event A",400,240)
-    try:
+    with gui::close():
         let layout=gui::column(12,12,360,8)
         let button=gui::button(layout,"Shortcut")
         gui::shortcut(button,"k")
@@ -11,7 +11,7 @@ fn main():
         gui::rectangle(canvas,10,10,40,40,16711680)
         gui::rectangle(canvas,25,25,40,40,65280)
         if !gui::setClipboard("TJ cross-process clipboard"):
-            throw "clipboard ownership"
+            throw Error("Failure", "clipboard ownership")
         let second=gui::openWindow("TJ rendering event B",240,180)
         let list=gui::list(gui::column(12,12,210,8),[]string{"one","two","three"},100)
         println("READY",first.id,second.id)
@@ -41,15 +41,13 @@ fn main():
                 Closed:
                     if e.widget==second.id:
                         if gui::useWindow(second) || !gui::useWindow(first):
-                            throw "multi-window close lifecycle"
+                            throw Error("Failure", "multi-window close lifecycle")
                         secondClosed=true
                         println("SECOND CLOSED")
                     if e.widget==first.id:
                         firstClosed=true
                 Failed:
-                    throw "GUI event failure"
+                    throw Error("Failure", "GUI event failure")
         if !shortcut || !selected || !secondClosed || !firstClosed:
-            throw "multi-window event timeout"
-    finally:
-        gui::close()
+            throw Error("Failure", "multi-window event timeout")
     println("Native GUI multi events: PASS")

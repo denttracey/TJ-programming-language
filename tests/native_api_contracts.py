@@ -17,14 +17,14 @@ struct Payload:
 
 fn verify(value: bool, message: string):
     if !value:
-        throw message
+        throw Error("Assertion", message)
 
 fn record(log: []int, item: int):
     push(log, item)
 
 fn reject(log: []int):
     record(log, 5)
-    raiseError("Cleanup", "late cleanup failure")
+    throw Error("Cleanup", "late cleanup failure")
 
 fn leave(log: []int) -> Payload:
     with record(log, 1), record(log, 2):
@@ -34,7 +34,7 @@ fn leave(log: []int) -> Payload:
 fn unwind(log: []int):
     try:
         with record(log, 4), reject(log):
-            raiseError("Body", "earlier body failure")
+            throw Error("Body", "earlier body failure")
     catch error: Error:
         verify(errorCode(error) == "Cleanup", "cleanup did not override pending failure")
     for step in 0..3:
@@ -57,7 +57,7 @@ fn receive(mailbox: concurrency::Mailbox[Payload], name: string, value: int):
         Some(payload):
             verify(payload.name == name && payload.values[0] == value, "mailbox order or reference handoff")
         None:
-            throw "mailbox lost payload"
+            throw Error("Failure", "mailbox lost payload")
 
 fn tasks():
     let mailbox = concurrency::mailbox[Payload](2)
@@ -70,7 +70,7 @@ fn tasks():
             Some(handle):
                 verify(join(handle) == 9, "unexpected task result")
             None:
-                throw "task missing"
+                throw Error("Failure", "task missing")
         verify(!concurrency::trySend[Payload](mailbox, Payload{name: "extra", values: []int{0}}), "full mailbox accepted value")
         receive(mailbox, "first", 40)
         concurrency::send[Payload](mailbox, Payload{name: "wrapped", values: []int{1}})
@@ -78,7 +78,7 @@ fn tasks():
         receive(mailbox, "wrapped", 1)
         match concurrency::tryReceive[Payload](mailbox):
             Some(payload):
-                throw "empty mailbox returned stale payload"
+                throw Error("Failure", "empty mailbox returned stale payload")
             None:
                 return
 
@@ -96,15 +96,18 @@ fn failure(mode: int, path: string):
         asInt(value)
     elif mode == 4:
         verify(5 / len("") == 0, "division returned")
-    else:
+    elif mode == 5:
         writeBytes(path, "cannot write here".encode())
+    else:
+        readBytes(path + "/missing-file")
 
 fn main():
+    let sample = Error("Sample", "example message")
+    verify(errorCode(sample) == "Sample" && errorMessage(sample) == "example message", "error value construction")
     let argv = args()
     verify(len(argv) == 4, "executable name or empty argument handling")
     verify(argv[0] == "" && argv[1] == "mid" && argv[2] == "", "empty arguments lost")
-    verify(arg(0) == "" && arg(4) == "", "legacy arg contract")
-    verify(parseInt("+42") == toInt("42"), "integer alias changed")
+    verify(parseInt("+42") == 42, "checked decimal parsing changed")
     verify("é猫x".slice(1, 2) == "猫x" && "é猫x".slice(-2, 1) == "é", "string slice")
     let log = []int{}
     let value = leave(log)
@@ -114,17 +117,24 @@ fn main():
     verify(len(log) == len(expected), "cleanup count")
     for i in 0..len(expected):
         verify(log[i] == expected[i], "cleanup order")
-    let codes = []string{"InvalidInteger", "IntegerRange", "MissingKey", "TypeMismatch", "DivisionByZero", "IOError"}
+    let codes = []string{"InvalidInteger", "IntegerRange", "MissingKey", "TypeMismatch", "DivisionByZero", "IOError", "RuntimeError"}
     for i in 0..len(codes):
         try:
             failure(i, argv[3])
-            throw "failure did not raise a typed error"
+            throw Error("Failure", "failure did not raise a typed error")
         catch error: Error:
             verify(errorCode(error) == codes[i] && len(errorMessage(error)) > 0, "wrong error code")
     tasks()
     println("API contracts: PASS")
 '''
 NEGATIVES = [
+    ("fn main():\n    arg(0)\n", "arg"),
+    ('fn main():\n    toInt("1")\n', "toInt"),
+    ('fn main():\n    substr("x", 0, 1)\n', "substr"),
+    ('fn main():\n    raiseError("Code", "message")\n', "raiseError"),
+    ('fn main():\n    throw "legacy"\n', "throw requires an Error"),
+    ('fn main():\n    try:\n        throw Error("Example", "message")\n'
+     '    catch raised: string:\n        println(raised)\n', "catch string"),
     ("fn main():\n    join(1)\n", "Task"),
     ("fn main():\n    taskCancel(1)\n", "Task"),
     ("fn main():\n    with 1:\n        println(1)\n", "with requires a cleanup call"),
@@ -167,7 +177,7 @@ def main():
                 source.write_text(program)
                 result = run([compiler, "check", source])
                 assert result.returncode == 1 and diagnostic in result.stderr, result.stderr
-        print(f"{compiler.name}: API contracts, 8 native profiles and 4 compile-time rejections PASS")
+        print(f"{compiler.name}: API contracts, 8 native profiles and {len(NEGATIVES)} compile-time rejections PASS")
 
 
 if __name__ == "__main__":

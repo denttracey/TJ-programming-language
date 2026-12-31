@@ -6,5 +6,5 @@ fn main():
         push(values, i)
         i += 1
     if len(values) != 60000 || values[0] != 0 || values[59999] != 59999:
-        throw "array construction failed"
+        throw Error("Failure", "array construction failed")
     println("Array growth: PASS")

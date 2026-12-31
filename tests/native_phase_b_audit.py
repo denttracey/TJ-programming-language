@@ -91,13 +91,13 @@ fn loopCheck(clear:bool)->bool:
 
 fn main():
     if !signatureCheck():
-        throw "numeric signature audit"
+        throw Error("Failure", "numeric signature audit")
     for kind in ["map","field"]:
         for sink in ["read","return","task","heap","unknown"]:
             if !childCheck(kind,sink):
-                throw "managed borrow audit: "+kind+"/"+sink
+                throw Error("Failure", "managed borrow audit: "+kind+"/"+sink)
     if !loopCheck(true) || !loopCheck(false):
-        throw "loop root audit"
+        throw Error("Failure", "loop root audit")
     println("Final Phase B audit: PASS")
 '''
 def main():

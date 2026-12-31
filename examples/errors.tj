@@ -1,12 +1,12 @@
 fn fail():
-    throw "deliberate failure"
+    throw Error("Failure", "deliberate failure")
 
 fn main():
     try:
         fail()
         println("this should not run")
-    catch err: string:
-        println("caught:", err)
+    catch err: Error:
+        println("caught:", errorMessage(err))
     finally:
         println("cleanup")
     println("recovered")

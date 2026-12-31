@@ -2,12 +2,13 @@ import "lib/sqlite"
 
 # Inspect a clean SQLite database snapshot without modifying it.
 fn main():
-    let db=sqlite::open(arg(0))
-    if arg(1)=="":
+    let argv = args()
+    let db=sqlite::open(argv[0])
+    if len(argv)<2:
         for table in sqlite::tables(db):
             println(table.name)
         return
-    for row in sqlite::scanTable(db,arg(1)):
+    for row in sqlite::scanTable(db,argv[1]):
         var line=toString(row.rowid)
         for v in row.values:
             line+="|"+v.kind+":"

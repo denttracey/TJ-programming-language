@@ -152,7 +152,7 @@ func (f *Function) borrowUse(fact *BorrowFact, types []Type, in Instruction, a i
 	case (in.Op == Root || in.Op == RootClear || in.Op == Unbox || in.Op == Widen || in.Op == TypeCast) && a == 0:
 	case in.Op == RootStore && a == 1:
 	case in.Op == StringBinary || in.Op == DynamicEq:
-	case in.Op == RuntimeCall && a == 0 && (in.Literal == "len" || in.Literal == "toInt" || in.Literal == "parseInt"):
+	case in.Op == RuntimeCall && a == 0 && (in.Literal == "len" || in.Literal == "parseInt"):
 	case (in.Op == ArrayRead || in.Op == MapRead || in.Op == FieldRead) && (ScalarType(in.Type()) || a == 0 && ManagedType(in.Type())):
 	default:
 		fact.Safe = false

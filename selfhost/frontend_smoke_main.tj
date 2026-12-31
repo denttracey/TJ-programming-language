@@ -5,5 +5,5 @@ fn main():
     println("frontend parse:", astKindName(compilerPackedGet(ast.kinds, tree)), "diagnostic:", astValue(ast, tree))
     println("checker diagnostic:", checkProgram(ast, tree))
     let ir = emitLLVM(ast, tree)
-    println("LLVM output starts:", substr(ir, 0, 60))
+    println("LLVM output starts:", ir.slice(0, 60))
     println("LLVM output bytes:", len(ir))

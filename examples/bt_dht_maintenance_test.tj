@@ -1,6 +1,7 @@
 import "lib/bt_discovery"
 fn main():
-    let path = arg(0)
+    let argv = args()
+    let path = argv[0]
     let result = btClientDiscoverDhtCached("37a6be7cc60aae45e6fc7e669b32663a296e4efd", btClientPeerId(), 32, path)
     if result.ok != true || result.done != true || result.probes < 2 || result.promoted != 1 || result.refreshed < 1:
         println("DHT maintenance counters: " + toString(result.probes) + "/" + toString(result.promoted) + "/" + toString(result.refreshed))

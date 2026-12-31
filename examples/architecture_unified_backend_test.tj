@@ -44,18 +44,18 @@ fn caught(n:int)->int:
     try:
         let a=[]int{3,5}
         if n==0:
-            throw "manual"
+            throw Error("Failure", "manual")
         return divide(a[1],n)
-    catch err:string:
-        println(err)
+    catch err: Error:
+        println(errorMessage(err))
         return -7
 
 fn nested(n:int)->int:
     try:
         try:
             return divide(8,n)
-        catch err:string:
-            throw "again"
+        catch err: Error:
+            throw Error("Failure", "again")
     catch err:
         return -9
 
@@ -63,7 +63,7 @@ fn mismatch()->int:
     try:
         try:
             throw 123
-        catch err:string:
+        catch err: Error:
             return -1
     catch err:
         return asType(err,"int")

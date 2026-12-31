@@ -34,7 +34,7 @@ fn main():
     let d = spawn(worker, N)
     println(join(a) + join(b) + join(c) + join(d))
 '''
-    variants={'reference':('toInt(toString(m["n"]))','0'),'text-gate':('toInt(toString(m["n"]))','1'),'map-int':('mapInt(m, "n")','0'),'combined':('mapInt(m, "n")','1')}
+    variants={'reference':('parseInt(toString(m["n"]))','0'),'text-gate':('parseInt(toString(m["n"]))','1'),'map-int':('mapInt(m, "n")','0'),'combined':('mapInt(m, "n")','1')}
     runtime=dict(base,TJ_GC_MODE='generational',TJ_GC_NURSERY_BYTES='262144',TJ_POOL_INITIAL_WORKERS='4')
     for name,(expr,flag) in variants.items():
         src.write_text(template.replace('LOOKUP',expr).replace(' N)',' '+str(a.iterations)+')'))

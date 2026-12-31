@@ -72,26 +72,26 @@ fn noPhiFixture(mode:int,compact:bool)->bool:
 
 fn main():
     if !fixture(0):
-        throw "valid phi graph rejected"
+        throw Error("Failure", "valid phi graph rejected")
     var mode=1
     while mode<=5:
         if fixture(mode):
-            throw "invalid phi graph accepted"
+            throw Error("Failure", "invalid phi graph accepted")
         mode+=1
     if !fixture(6):
-        throw "valid packed phi graph rejected"
+        throw Error("Failure", "valid packed phi graph rejected")
     mode=7
     while mode<=12:
         if fixture(mode):
-            throw "invalid packed graph accepted"
+            throw Error("Failure", "invalid packed graph accepted")
         mode+=1
     for compact in [false,true]:
         if !noPhiFixture(0,compact):
-            throw "valid branch-only graph rejected"
+            throw Error("Failure", "valid branch-only graph rejected")
         mode=1
         while mode<=6:
             if noPhiFixture(mode,compact):
-                throw "invalid branch-only graph accepted"
+                throw Error("Failure", "invalid branch-only graph accepted")
             mode+=1
     println("Retained target verifier: PASS (4 valid, 23 invalid)")
 '''

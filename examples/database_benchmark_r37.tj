@@ -3,11 +3,12 @@ import "lib/sqlite_wal"
 import "lib/redis"
 
 fn main():
-    let n=parseInt(arg(1))
+    let argv = args()
+    let n=parseInt(argv[1])
     if n<1 || n>20000:
-        throw "Benchmark size must be 1..20000"
-    let store=wal::create(arg(0))
-    try:
+        throw Error("Failure", "Benchmark size must be 1..20000")
+    let store=wal::create(argv[0])
+    with wal::close(store):
         let start=monotonicMillis()
         let rows=[]sqlite::Row{}
         var i=1
@@ -30,8 +31,6 @@ fn main():
         while i<10:
             let count=wal::querySnapshot(store.state,"SELECT COUNT(*) FROM items",[]sqlite::Value{})
             if count[0].values[0].integer!=n+1:
-                throw "Benchmark count mismatch"
+                throw Error("Failure", "Benchmark count mismatch")
             i+=1
         println("ten_count_queries_ms="+toString(monotonicMillis()-q))
-    finally:
-        wal::close(store)

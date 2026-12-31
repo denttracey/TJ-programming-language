@@ -15,7 +15,7 @@ private fn handshake(stream: tcp::Stream, until: int):
         elif state==-3:
             tcp::waitReady(stream.fd,2,until)
         else:
-            throw "TLS handshake or certificate verification failed"
+            throw Error("Failure", "TLS handshake or certificate verification failed")
     throw tcp::Timeout.Expired("TLS handshake")
 
 # TCP endpoint is numeric; verifyName may be DNS name or IP. CA empty selects
@@ -35,7 +35,7 @@ fn connect(host: string, port: int, verifyName: string, caFile: string, timeoutM
 fn wrapServer(stream: tcp::Stream, certFile: string, keyFile: string, timeoutMs: int):
     try:
         if stream.tlsHandle!=0:
-            throw "TLS stream already wrapped"
+            throw Error("Failure", "TLS stream already wrapped")
         let until = tcp::deadline(timeoutMs)
         stream.tlsHandle=tlsNativeOpen(stream.fd,true,"","",certFile,keyFile)
         tls::handshake(stream,until)
@@ -65,7 +65,7 @@ fn closeContext(context: tls::Context):
 fn wrapContext(context: tls::Context, stream: tcp::Stream, until: int):
     try:
         if context.id<=0 || stream.tlsHandle!=0:
-            throw "invalid TLS context or stream"
+            throw Error("Failure", "invalid TLS context or stream")
         stream.tlsHandle=tlsNativeContextOpen(context.id,stream.fd)
         tls::handshake(stream,until)
     catch err:
@@ -74,7 +74,7 @@ fn wrapContext(context: tls::Context, stream: tcp::Stream, until: int):
 
 fn connectContext(context: tls::Context, host: string, port: int, timeoutMs: int) -> tcp::Stream:
     if context.server:
-        throw "TLS client context required"
+        throw Error("Failure", "TLS client context required")
     let until = tcp::deadline(timeoutMs)
     let stream = tcp::connectHost(host,port,timeoutMs)
     tls::wrapContext(context,stream,until)

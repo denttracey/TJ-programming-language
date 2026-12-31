@@ -20,7 +20,7 @@ fn main():
     let alias=p
     mutate(p,-99,3.5,false)
     if alias.n != -99 || p.f != 3.5 || p.b || p.text != "retained" || escape(31)!=31:
-        throw "direct scalar fields mismatch"
+        throw Error("Failure", "direct scalar fields mismatch")
     println("Direct fields: PASS")
 '''
 def run(args,env,expect=None):

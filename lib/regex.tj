@@ -26,7 +26,7 @@ private fn peek(parser: regex::Parser) -> string:
 private fn take(parser: regex::Parser) -> string:
     let value = regex::peek(parser)
     if value == "":
-        throw "incomplete regex"
+        throw Error("Failure", "incomplete regex")
     parser.pos += 1
     return value
 
@@ -43,7 +43,7 @@ private fn hex(ch: string) -> int:
         return c - 55
     if c >= 97 && c <= 102:
         return c - 87
-    throw "invalid regex hex escape"
+    throw Error("Failure", "invalid regex hex escape")
     return 0
 
 private fn escaped(parser: regex::Parser, ch: string) -> []int:
@@ -71,7 +71,7 @@ private fn escaped(parser: regex::Parser, ch: string) -> []int:
     elif ch == "b":
         value = 8
     elif (value >= 48 && value <= 57) || (value >= 65 && value <= 90) || (value >= 97 && value <= 122):
-        throw "unsupported regex escape"
+        throw Error("Failure", "unsupported regex escape")
     return []int{value, value}
 
 private fn classItem(parser: regex::Parser) -> []int:
@@ -92,7 +92,7 @@ private fn parseClass(parser: regex::Parser) -> int:
             parser.pos += 1
             let tail = regex::classItem(parser)
             if len(item) != 2 || len(tail) != 2 || item[0] != item[1] || tail[0] != tail[1] || tail[0] < item[0]:
-                throw "invalid regex class range"
+                throw Error("Failure", "invalid regex class range")
             push(ranges, item[0])
             push(ranges, tail[0])
         else:
@@ -119,17 +119,17 @@ private fn atom(parser: regex::Parser) -> int:
                     assertion = "lookahead"
                 negate = prefix == "!"
             elif prefix != ":" || assertion != "":
-                throw "unsupported regex group"
+                throw Error("Failure", "unsupported regex group")
         else:
             parser.groups += 1
             group = parser.groups
         parser.depth += 1
         if parser.depth > 24 || group > 16:
-            throw "regex nesting or capture limit"
+            throw Error("Failure", "regex nesting or capture limit")
         let body = regex::alternation(parser)
         parser.depth -= 1
         if regex::take(parser) != ")":
-            throw "unterminated regex group"
+            throw Error("Failure", "unterminated regex group")
         if assertion != "":
             return regex::node(parser, assertion, 0, 0, negate, []int{body})
         if group == 0:
@@ -153,7 +153,7 @@ private fn atom(parser: regex::Parser) -> int:
         let ranges = regex::escaped(parser, escape)
         return regex::node(parser, "class", 0, 0, false, ranges)
     if value == "*" || value == "+" || value == "?" || value == "{" || value == "}":
-        throw "unexpected regex quantifier"
+        throw Error("Failure", "unexpected regex quantifier")
     return regex::node(parser, "char", ord(value), 0, false, empty)
 
 private fn number(parser: regex::Parser) -> int:
@@ -164,7 +164,7 @@ private fn number(parser: regex::Parser) -> int:
             n = 0
         n = n * 10 + ord(ch) - 48
         if n > 256:
-            throw "regex repeat limit"
+            throw Error("Failure", "regex repeat limit")
         parser.pos += 1
         ch = regex::peek(parser)
     return n
@@ -190,7 +190,7 @@ private fn quantified(parser: regex::Parser) -> int:
             parser.pos += 1
             high = regex::number(parser)
         if regex::take(parser) != "}" || low < 0 || (high >= 0 && high < low):
-            throw "invalid regex repeat"
+            throw Error("Failure", "invalid regex repeat")
     else:
         return item
     let lazy = regex::peek(parser) == "?"
@@ -226,7 +226,7 @@ struct Pattern:
 
 private fn instruction(code: []regex::Instruction, kind: string, a: int, b: int, flag: bool, ranges: []int) -> int:
     if len(code) >= 4096:
-        throw "regex instruction limit"
+        throw Error("Failure", "regex instruction limit")
     let pos = len(code)
     push(code, regex::Instruction{kind: kind, a: a, b: b, flag: flag, ranges: ranges})
     return pos
@@ -246,23 +246,23 @@ private fn fixedWidth(nodes: []regex::Node, id: int) -> int:
         if width == 0:
             return 0
         if node.value != node.high:
-            throw "regex lookbehind requires fixed width"
+            throw Error("Failure", "regex lookbehind requires fixed width")
         if width > 131072 / node.value:
-            throw "regex lookbehind width limit"
+            throw Error("Failure", "regex lookbehind width limit")
         return width * node.value
     if node.kind == "sequence":
         var width = 0
         for child in node.children:
             width += regex::fixedWidth(nodes, child)
             if width > 131072:
-                throw "regex lookbehind width limit"
+                throw Error("Failure", "regex lookbehind width limit")
         return width
     if node.kind == "choice":
         let width = regex::fixedWidth(nodes, node.children[0])
         var i = 1
         while i < len(node.children):
             if regex::fixedWidth(nodes, node.children[i]) != width:
-                throw "regex lookbehind requires fixed width"
+                throw Error("Failure", "regex lookbehind requires fixed width")
             i += 1
         return width
     # Anchors, boundaries and nested lookarounds consume no input.
@@ -328,11 +328,11 @@ private fn emit(nodes: []regex::Node, id: int, code: []regex::Instruction):
 
 fn compile(source: string) -> regex::Pattern:
     if len(source) > 512:
-        throw "regex pattern limit"
+        throw Error("Failure", "regex pattern limit")
     let parser = regex::Parser{source: source, pos: 0, depth: 0, groups: 0, nodes: []regex::Node{}}
     let root = regex::alternation(parser)
     if parser.pos != len(source):
-        throw "unexpected regex closing group"
+        throw Error("Failure", "unexpected regex closing group")
     let code = []regex::Instruction{}
     regex::emit(parser.nodes, root, code)
     regex::instruction(code, "accept", 0, 0, false, []int{})
@@ -356,7 +356,7 @@ private struct Input:
 
 private fn input(text: string) -> regex::Input:
     if len(text) > 131072:
-        throw "regex input limit"
+        throw Error("Failure", "regex input limit")
     let points = []int{}
     for ch in text:
         push(points, ord(ch))
@@ -398,7 +398,7 @@ private fn run(pattern: regex::Pattern, input: regex::Input, initial: regex::Fra
         while true:
             input.steps += 1
             if input.steps > 1000000:
-                throw "regex match budget"
+                throw Error("Failure", "regex match budget")
             let state = pos * len(pattern.code) + pc
             if mapHas(seen, state):
                 break
@@ -484,14 +484,14 @@ private fn attempt(pattern: regex::Pattern, input: regex::Input, start: int, ful
     let frame = regex::run(pattern, input, regex::Frame{pc: 0, pos: start, marks: marks}, goal)
     if frame.pos < 0:
         return regex::none()
-    let groups = []string{substr(input.text, start, frame.pos - start)}
+    let groups = []string{input.text.slice(start, frame.pos - start)}
     var group = 1
     while group <= pattern.captures:
         let a = frame.marks[2 * group]
         let b = frame.marks[2 * group + 1]
         var capture = ""
         if a >= 0 && b >= a:
-            capture = substr(input.text, a, b - a)
+            capture = input.text.slice(a, b - a)
         push(groups, capture)
         group += 1
     return regex::Match{found: true, start: start, end: frame.pos, groups: groups}
@@ -523,7 +523,7 @@ fn findAll(pattern: regex::Pattern, text: string) -> []regex::Match:
         if !found.found:
             break
         if len(matches) == 32768:
-            throw "regex result limit"
+            throw Error("Failure", "regex result limit")
         push(matches, found)
         offset = found.end
         if found.start == found.end:
@@ -534,15 +534,15 @@ fn split(pattern: regex::Pattern, text: string) -> []string:
     let pieces = []string{}
     var offset = 0
     for found in regex::findAll(pattern, text):
-        push(pieces, substr(text, offset, found.start - offset))
+        push(pieces, text.slice(offset, found.start - offset))
         offset = found.end
-    push(pieces, substr(text, offset, len(text) - offset))
+    push(pieces, text.slice(offset, len(text) - offset))
     return pieces
 
 private fn append(out: bytearray, text: string):
     let data = text.encode()
     if len(data) > 1048576 - len(out):
-        throw "regex replacement output limit"
+        throw Error("Failure", "regex replacement output limit")
     out.extend(data)
 
 private fn substitute(out: bytearray, replacement: string, found: regex::Match):
@@ -552,7 +552,7 @@ private fn substitute(out: bytearray, replacement: string, found: regex::Match):
         i += 1
         if ch == "\\":
             if i == len(replacement):
-                throw "incomplete regex replacement escape"
+                throw Error("Failure", "incomplete regex replacement escape")
             let next = replacement[i]
             i += 1
             if next == "\\":
@@ -560,21 +560,21 @@ private fn substitute(out: bytearray, replacement: string, found: regex::Match):
             elif next >= "0" && next <= "9":
                 let group = ord(next) - 48
                 if group >= len(found.groups):
-                    throw "unknown regex replacement group"
+                    throw Error("Failure", "unknown regex replacement group")
                 regex::append(out, found.groups[group])
             else:
-                throw "invalid regex replacement escape"
+                throw Error("Failure", "invalid regex replacement escape")
         else:
             regex::append(out, ch)
 
 fn replaceAll(pattern: regex::Pattern, text: string, replacement: string) -> string:
     if len(replacement) > 4096:
-        throw "regex replacement limit"
+        throw Error("Failure", "regex replacement limit")
     let out = bytearray()
     var offset = 0
     for found in regex::findAll(pattern, text):
-        regex::append(out, substr(text, offset, found.start - offset))
+        regex::append(out, text.slice(offset, found.start - offset))
         regex::substitute(out, replacement, found)
         offset = found.end
-    regex::append(out, substr(text, offset, len(text) - offset))
+    regex::append(out, text.slice(offset, len(text) - offset))
     return out.freeze().decode()

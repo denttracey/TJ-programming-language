@@ -13,18 +13,19 @@ fn output(rows:[]sqlite::Row):
         println(text)
 
 fn main():
-    let mode=arg(0)
-    let path=arg(1)
+    let argv = args()
+    let mode=argv[0]
+    let path=argv[1]
     let params=[]sqlite::Value{}
     if mode=="file":
-        output(sqlite::query(sqlite::open(path),arg(2),params))
+        output(sqlite::query(sqlite::open(path),argv[2],params))
         return
     if mode=="create":
         wal::createShared(path)
     let tx=wal::beginShared(path)
     var i=2
-    while i<len(args()):
-        let sql=arg(i)
+    while i<len(argv):
+        let sql=argv[i]
         if sql.startswith("@query "):
             let raw=sql.encode()
             output(wal::query(tx.tx,bytesSlice(raw,7,len(raw)-7).decode(),params))
@@ -35,12 +36,12 @@ fn main():
             var rejected=false
             try:
                 wal::commitShared(tx)
-            catch err:string:
-                if err.find("FOREIGN KEY")<0:
+            catch err: Error:
+                if errorMessage(err).find("FOREIGN KEY")<0:
                     throw err
                 rejected=true
             if !rejected:
-                throw "Invalid commit unexpectedly succeeded"
+                throw Error("Failure", "Invalid commit unexpectedly succeeded")
             println("rejected commit")
         elif sql.startswith("@reject "):
             let raw=sql.encode()
@@ -50,7 +51,7 @@ fn main():
             catch err:
                 rejected=true
             if !rejected:
-                throw "Invalid SQL unexpectedly succeeded"
+                throw Error("Failure", "Invalid SQL unexpectedly succeeded")
             println("rejected")
         elif sql.startswith("@bind "):
             let raw=sql.encode()

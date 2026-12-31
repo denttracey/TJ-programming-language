@@ -51,18 +51,18 @@ fn escapeWrite(n: int) -> []int:
     return a
 fn main():
     if mutate(40) != 47 || overwrite(40) != 49 || aliasMutate(40) != 53 || loopMutate(30) != 645:
-        throw "private mutation changed result"
+        throw Error("Failure", "private mutation changed result")
     if dynamicWrite(40, 1) != 47 || computedWrite(40) != 85 || stringWrite() != "xz":
-        throw "unsupported mutation changed result"
+        throw Error("Failure", "unsupported mutation changed result")
     try:
         badWrite(40)
-        throw "expected array index error"
+        throw Error("Failure", "expected array index error")
     catch err:
         if toString(err) != "array index out of range":
             throw err
     if branchWrite(40, true) != 47 || branchWrite(40, false) != 82:
-        throw "branch mutation changed result"
+        throw Error("Failure", "branch mutation changed result")
     let a = escapeWrite(40)
     if a[0] != 40 || a[1] != 7:
-        throw "escaping mutation changed result"
+        throw Error("Failure", "escaping mutation changed result")
     println("Private array mutation: PASS")

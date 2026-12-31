@@ -118,7 +118,10 @@ static void run_job(Job *job, void **roots) {
     active_db = NULL;
     if (tj_has_error()) {
         V *reason = tj_take_error();
-        snprintf(job->error, sizeof(job->error), "%s", reason->tag == S ? reason->x.s : "TJ SQLite error");
+        const char *message = reason->tag == TJ_ERROR_VALUE
+                                  ? tj_error_message(reason)->x.s
+                                  : "TJ SQLite error";
+        snprintf(job->error, sizeof(job->error), "%s", message);
         job->status = engine_error(job->error);
     } else {
         V *v = roots[2];

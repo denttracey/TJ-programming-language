@@ -17,8 +17,8 @@ fn main():
             println("DOC "+intToString(g.root)+" "+toString(g.explicit_start)+" "+toString(g.explicit_end))
             for n in g.nodes:
                 println("["+json::quote(n.kind).decode()+","+json::quote(n.tag).decode()+","+json::quote(n.anchor).decode()+","+json::quote(n.value).decode()+","+json::quote(n.style).decode()+","+toString(n.children)+"]")
-    catch err:string:
-        println("REJECT "+err)
+    catch err: Error:
+        println("REJECT "+errorMessage(err))
 '''
 ESC={'n':'\n','r':'\r','t':'\t','0':'\0','b':'\b','a':'\a','v':'\v','f':'\f','e':'\x1b','\\':'\\','N':'\x85','_':'\xa0','L':'\u2028','P':'\u2029'}
 def unescape(s):

@@ -77,12 +77,12 @@ fn escapePoint(n:int)->Point:
 fn main():
     let a=[8,9]
     if usePacket("abc",a,4)!=17 || usePoint(2)!=32 || useFloat(4)!=3.5 || !useBool(4) || aliasFallback(2)!=21 || escapePoint(2).x!=5 || useNested(escapePoint(2),"ok")!=7:
-        throw "native reference/mutation mismatch"
+        throw Error("Failure", "native reference/mutation mismatch")
     if useMutationResult(4)!=22 || useSnapshot(a)!=34:
-        throw "native copy-back and aggregate return mismatch"
+        throw Error("Failure", "native copy-back and aggregate return mismatch")
     try:
         usePacket("abc",[]int{},4)
-        throw "missing bounds error"
+        throw Error("Failure", "missing bounds error")
     catch err:
         if toString(err)!="array index out of range":
             throw err

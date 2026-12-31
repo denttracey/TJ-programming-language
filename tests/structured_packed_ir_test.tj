@@ -132,11 +132,11 @@ fn checkRetirement()->bool:
 
 fn main():
     if !checkRetirement():
-        throw "packed buffer retirement regression"
+        throw Error("Failure", "packed buffer retirement regression")
     if !checkReservedOperands():
-        throw "nested packed reservation or worker reuse regression"
+        throw Error("Failure", "nested packed reservation or worker reuse regression")
     if !checkBulkArena():
-        throw "bulk arena ABI regression"
+        throw Error("Failure", "bulk arena ABI regression")
     let registry = sirEmptyRegistry()
     let f = sirNew("packed", ["i64"], "i64", registry)
     var args: []int = [0, 0]
@@ -144,54 +144,54 @@ fn main():
     args[1] = 99
     let ins = compilerPackedGet(f.blocks[0].instructions,0)
     if sirInstTypeCode(f.typeArena,ins) != 1 || sirInstType(f.typeArena,ins) != "i64" || sirInstArgCount(f.typeArena,ins) != 2 || sirInstArgGet(f.typeArena,ins, 1) != 0:
-        throw "packed instruction did not preserve operand snapshot"
+        throw Error("Failure", "packed instruction did not preserve operand snapshot")
     f.blocks[0].end = SIRTerminator{kind: "ret", value: result, targets: []int{}}
     if !sirVerify(f).ok:
-        throw "packed instruction rejected"
+        throw Error("Failure", "packed instruction rejected")
     let bad = sirNew("bad", ["i64"], "i64", registry)
     let badID = sirEmit(bad, 0, "i64", "add", "", [0, -1])
     bad.blocks[0].end = SIRTerminator{kind: "ret", value: badID, targets: []int{}}
     if sirVerify(bad).ok:
-        throw "negative operand accepted"
+        throw Error("Failure", "negative operand accepted")
     let complexArena=sirNewTypeArena()
     let complex = sirMakeInstructionIn(complexArena,0, "array.i64", 0, sirPackVector([]int{}), "", sirPackVector([]int{}))
     if sirInstTypeCode(complexArena,complex) >= 0 || sirInstType(complexArena,complex) != "array.i64":
-        throw "complex numeric type identity lost"
+        throw Error("Failure", "complex numeric type identity lost")
     let shared=sirNew("shared",[],"void",registry)
     sirEmit(shared,0,"array.i64","array.new","",[]int{})
     sirEmit(shared,0,"array.i64","array.new","",[]int{})
     let first=compilerPackedGet(shared.blocks[0].instructions,0)
     let second=compilerPackedGet(shared.blocks[0].instructions,1)
     if sirInstTypeCode(shared.typeArena,first)!=sirInstTypeCode(shared.typeArena,second) || sirInstTypeCode(shared.typeArena,first)>=0 || len(shared.typeArena.names)!=4 || sirInstType(shared.typeArena,second)!="array.i64":
-        throw "mutable type arena not shared"
+        throw Error("Failure", "mutable type arena not shared")
     let slab=sirNew("slab",["i64"],"i64",registry)
     let a=sirEmit(slab,0,"i64","add","",[0,0])
     let b=sirEmit(slab,0,"i64","add","",[a,0])
     let sa=sirInstArgSpan(slab.typeArena,compilerPackedGet(slab.blocks[0].instructions,0))
     let sb=sirInstArgSpan(slab.typeArena,compilerPackedGet(slab.blocks[0].instructions,1))
     if sa.start!=1 || sb.start!=3 || compilerPackedLen(slab.typeArena.words)!=5 || sirVectorGet(sa,0)!=0 || sirVectorGet(sb,0)!=a || sirVectorGet(sa,2)!=4294967295:
-        throw "shared operand slab corrupted a prior span"
+        throw Error("Failure", "shared operand slab corrupted a prior span")
     slab.blocks[0].end=SIRTerminator{kind:"ret",value:b,targets:[]int{}}
     if !sirVerify(slab).ok:
-        throw "shared slab rejected"
+        throw Error("Failure", "shared slab rejected")
     sirInstSetArgCount(slab.typeArena,compilerPackedGet(slab.blocks[0].instructions,0),5)
     if sirVerify(slab).ok:
-        throw "invalid span accepted"
+        throw Error("Failure", "invalid span accepted")
     if compilerPackedLen(f.typeArena.records)!=7 || sirInstRowCount(f.typeArena)!=1:
-        throw "instruction row is not packed"
+        throw Error("Failure", "instruction row is not packed")
     sirResetTypeArena(f.typeArena)
     if sirVerify(f).ok || sirInstRowCount(f.typeArena)!=0:
-        throw "stale graph accepted after arena reset"
+        throw Error("Failure", "stale graph accepted after arena reset")
     let fresh=sirNewRegisteredIn(sirMakeSignature(registry,"fresh",["i64"],"i64"),registry,f.typeArena)
     let freshValue=sirEmit(fresh,0,"i64","add","",[0,0])
     fresh.blocks[0].end=SIRTerminator{kind:"ret",value:freshValue,targets:[]int{}}
     if !sirVerify(fresh).ok || sirVerify(f).ok:
-        throw "arena reuse did not isolate old generation"
+        throw Error("Failure", "arena reuse did not isolate old generation")
     compilerPackedSet(fresh.blocks[0].instructions,0,4294967295)
     if sirVerify(fresh).ok:
-        throw "invalid row accepted"
+        throw Error("Failure", "invalid row accepted")
     if !checkDerivedBorrow(false) || !checkDerivedBorrow(true):
-        throw "managed child alias proof mismatch"
+        throw Error("Failure", "managed child alias proof mismatch")
     if !checkPhiSpans():
-        throw "phi span copy/validation mismatch"
+        throw Error("Failure", "phi span copy/validation mismatch")
     println("Packed IR instruction and verifier: PASS")

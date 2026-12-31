@@ -9,4 +9,4 @@ fn dispatch(router: web::Router, raw: bytes) -> http::Response:
 fn expect(router: web::Router, raw: bytes, status: int, body: bytes):
     let response = webtest::dispatch(router,raw)
     if response.status!=status || response.body!=body:
-        throw "web test response mismatch"
+        throw Error("Failure", "web test response mismatch")

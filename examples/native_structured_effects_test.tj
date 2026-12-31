@@ -76,9 +76,9 @@ fn main():
     let q = EffectPair{x: 9, y: 10}
     let h = EffectHolder{first: p, second: q}
     if effectRecursiveA(p, 3) != 7 || effectAliasRead(p) != 8 || effectRecursiveAlias(p) != 7:
-        throw "interprocedural alias or recursion changed result"
+        throw Error("Failure", "interprocedural alias or recursion changed result")
     if effectChildWrite(h, 42) != 42 || p.y != 42 || effectChoose(h, false).x != 9:
-        throw "field effect changed result"
+        throw Error("Failure", "field effect changed result")
     if effectRetain(h, q) != 9 || effectReadArray([p, q]) != 7 || effectOpaqueA(q, 2) != 9:
-        throw "retain or opaque effect changed result"
+        throw Error("Failure", "retain or opaque effect changed result")
     println("Structured effects: PASS")

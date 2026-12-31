@@ -452,9 +452,6 @@ V *tj_parse_int_checked(V *x) {
                           : tj_builtin_error("InvalidInteger", "invalid decimal integer");
     return tj_int(n);
 }
-V *tj_to_int(V *x) {
-    return tj_parse_int_checked(x);
-}
 /* Missing and malformed map values are distinct from a valid zero. Check
  * under the map's read guard, then release it before allocating an error. */
 long long tj_map_int_i64(V *map, V *key) {
@@ -2863,11 +2860,6 @@ V *tj_args(void) {
         tj_push(a, tj_string(tj_argv[i]));
     return a;
 }
-V *tj_arg(V *index) {
-    if (!index || index->tag != I || index->x.i < 0 || index->x.i >= (long long)tj_argc - 1)
-        return tj_string("");
-    return tj_string(tj_argv[index->x.i + 1]);
-}
 _Bool tj_has_error(void);
 void tj_report_error(void);
 V *tj_exit(V *status) {
@@ -3045,15 +3037,21 @@ V *tj_run_process_env(V *program, V *arguments, V *env) {
    calls until the nearest generated try/catch checks tj_has_error(). */
 static _Thread_local V *tj_pending_error = NULL;
 V *tj_throw(V *value) {
-    tj_pending_error = value ? value : tj_string("unknown error");
-    tj_gc_error_root = tj_pending_error;
+    if (!value)
+        value = tj_string("unknown error");
+    if (value->tag == S)
+        value = tj_error_value(tj_string("RuntimeError"), value);
+    tj_pending_error = value;
+    tj_gc_error_root = value;
     return tj_null();
 }
 _Bool tj_has_error(void) {
     return tj_pending_error != NULL;
 }
 V *tj_take_error(void) {
-    V *value = tj_pending_error ? tj_pending_error : tj_string("unknown error");
+    V *value = tj_pending_error;
+    if (!value)
+        value = tj_error_value(tj_string("RuntimeError"), tj_string("unknown error"));
     tj_pending_error = NULL;
     tj_gc_error_root = NULL;
     return value;

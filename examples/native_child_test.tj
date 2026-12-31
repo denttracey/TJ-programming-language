@@ -15,24 +15,24 @@ fn main():
         output=output.concat(data)
         if status>=0 && len(data)==0:
             if status!=7:
-                throw "child exit status"
+                throw Error("Failure", "child exit status")
             done=true
         taskYield()
     if !done || output.decode()!="literal [a]; $b:stderr" || !child::close(process):
-        throw "child output"
+        throw Error("Failure", "child output")
     var stale=false
     try:
         childNativeStatus(original)
     catch err:
         stale=true
     if !stale:
-        throw "stale child handle"
+        throw Error("Failure", "stale child handle")
     let pending=child::start("/bin/sleep",[]string{"60"})
     if pending.id==original || child::close(pending) || !child::terminate(pending):
-        throw "child termination"
+        throw Error("Failure", "child termination")
     let deadline=monotonicMillis()+5000
     while child::status(pending)<0 && monotonicMillis()<deadline:
         taskYield()
     if child::status(pending)!=143 || !child::close(pending):
-        throw "child reap"
+        throw Error("Failure", "child reap")
     println("Native child: PASS")

@@ -2,34 +2,34 @@ import "lib/bt_discovery"
 fn main():
     let url = btHttpSplitUrl("https://[::1]:8443/announce?x=1")
     if !url.ok || url.host != "[::1]" || url.port != 8443 || url.scheme != "https":
-        throw "typed URL"
+        throw Error("Failure", "typed URL")
     let invalid = btHttpSplitUrl("http://host\0.example/announce")
     if invalid.ok || invalid.error == "":
-        throw "embedded NUL URL"
+        throw Error("Failure", "embedded NUL URL")
     let udp = btClientUdpTrackerParts("udp://[::1]:6969/announce")
     if !udp.ok || udp.host != "::1" || udp.port != 6969:
-        throw "typed UDP URL"
+        throw Error("Failure", "typed UDP URL")
     # HTTP transport returns status followed by hex bencoded body.
     let malformed = btHttpTrackerResponse("200|" + "d5:peers1:xe".encode().hex())
     if malformed.ok || malformed.error != "malformed compact tracker peer data":
-        throw "malformed compact peers"
+        throw Error("Failure", "malformed compact peers")
     let good = btHttpTrackerResponse("200|" + "d8:intervali60e5:peers0:e".encode().hex())
     if !good.ok || good.interval != 60 || len(good.peers) != 0:
-        throw "typed empty peers"
+        throw Error("Failure", "typed empty peers")
     let valid = btPeerDecodeFrame("0000000b07000000020000040000ff")
     if !valid.ok || valid.kind != "piece" || valid.piece != 2 || valid.begin != 1024 || valid.blockBytes.hex() != "00ff":
-        throw "typed binary peer decoder"
+        throw Error("Failure", "typed binary peer decoder")
     if btPeerDecodeFrame("0000000100ff").ok || btPeerDecodeFrame("000000010z").ok:
-        throw "invalid hex frame accepted"
+        throw Error("Failure", "invalid hex frame accepted")
     let peer = btPeerNew()
     peer.connected = true
     peer.pieceCountExpected = 17
     let have = btPeerDecodeFrame("000000050400000010")
     btPeerApplyMessage(peer,have)
     if !peer.connected || peer.bitfield != "000080":
-        throw "valid HAVE did not allocate bounded full bitfield"
+        throw Error("Failure", "valid HAVE did not allocate bounded full bitfield")
     let oversized = btPeerDecodeFrame("0000000504ffffffff")
     btPeerApplyMessage(peer,oversized)
     if peer.connected || peer.bitfield != "000080" || peer.eventError == "":
-        throw "oversized HAVE expanded bitfield"
+        throw Error("Failure", "oversized HAVE expanded bitfield")
     println("typed tracker: PASS")

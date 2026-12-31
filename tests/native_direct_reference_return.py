@@ -61,7 +61,7 @@ fn useData(n:int,data:[]int)->int:
 fn main():
     let data=[5,6]
     if useName(1,true,data)!=6 || useName(1,false,data)!=14 || useLoop(0,data)!=6 || useLoop(4,data)!=10 || useTwo(0,data)!=5 || useTwo(3,data)!=20 || useAlias(0,data)!=5 || useAlias(3,data)!=14 || useData(1,data)!=7:
-        throw "native reference return mismatch"
+        throw Error("Failure", "native reference return mismatch")
     println("Native reference return and aliasing: PASS")
 """
 

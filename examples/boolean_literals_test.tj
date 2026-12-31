@@ -3,13 +3,13 @@ fn main():
     if true:
         n += 1
     else:
-        throw "unreachable else"
+        throw Error("Failure", "unreachable else")
     if false:
-        throw "unreachable if"
+        throw Error("Failure", "unreachable if")
     elif true:
         n += 2
     while false:
-        throw "unreachable while"
+        throw Error("Failure", "unreachable while")
     while true:
         n += 4
         break
@@ -19,7 +19,7 @@ fn main():
         n += 8
         break
     for var i: int = 0; false; i += 1:
-        throw "unreachable for"
+        throw Error("Failure", "unreachable for")
     if n != 15:
-        throw "boolean literal control flow mismatch"
+        throw Error("Failure", "boolean literal control flow mismatch")
     println("Boolean literal control flow: PASS")

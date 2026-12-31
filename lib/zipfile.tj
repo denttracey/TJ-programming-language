@@ -49,7 +49,7 @@ private fn header(out: bytearray, record: zipfile::Record, central: bool):
 
 fn encode(entries: []archive::Entry) -> bytes:
     if len(entries) > 4096:
-        throw "ZIP entry limit"
+        throw Error("Failure", "ZIP entry limit")
     let records = []zipfile::Record{}
     let out = bytearray()
     var total = 0
@@ -60,7 +60,7 @@ fn encode(entries: []archive::Entry) -> bytes:
             storedName += "/"
         let size = len(entry.data)
         if (entry.directory && size != 0) || size > 16777216 - total:
-            throw "invalid ZIP entry size"
+            throw Error("Failure", "invalid ZIP entry size")
         total += size
         var encoded = entry.data
         var method = 0
@@ -94,7 +94,7 @@ private fn findEnd(data: bytes) -> int:
             if binary::little(data, pos + 20, 2) == len(data) - pos - 22:
                 return pos
         pos -= 1
-    throw "ZIP end record missing"
+    throw Error("Failure", "ZIP end record missing")
     return 0
 
 private fn decodeName(raw: bytes, flags: int) -> string:
@@ -119,57 +119,57 @@ private fn decodeName(raw: bytes, flags: int) -> string:
 private fn member(data: bytes, record: zipfile::Record, central: int) -> archive::Entry:
     let local = record.offset
     if local > central - 30 || binary::little(data, local, 4) != 67324752:
-        throw "invalid ZIP local header"
+        throw Error("Failure", "invalid ZIP local header")
     if record.flags != binary::little(data, local + 6, 2) || record.method != binary::little(data, local + 8, 2):
-        throw "ZIP local header disagrees with directory"
+        throw Error("Failure", "ZIP local header disagrees with directory")
     let nameSize = binary::little(data, local + 26, 2)
     let payload = local + 30 + nameSize + binary::little(data, local + 28, 2)
     if payload > central || record.compressed > central - payload || data.slice(local + 30, nameSize) != record.name:
-        throw "invalid ZIP member bounds or name"
+        throw Error("Failure", "invalid ZIP member bounds or name")
     if record.flags / 8 % 2 == 0:
         if binary::little(data, local + 14, 4) != record.crc || binary::little(data, local + 18, 4) != record.compressed || binary::little(data, local + 22, 4) != record.size:
-            throw "ZIP local size or checksum disagrees with directory"
+            throw Error("Failure", "ZIP local size or checksum disagrees with directory")
     var content = data.slice(payload, record.compressed)
     if record.method == 8:
         content = deflate::decompress(content, record.size)
     if len(content) != record.size || binary::crc32(content, 0, len(content)) != record.crc || (record.directory && len(content) != 0):
-        throw "ZIP member checksum or size mismatch"
+        throw Error("Failure", "ZIP member checksum or size mismatch")
     let name = archive::name(zipfile::decodeName(record.name, record.flags), record.directory)
     return archive::Entry{name: name, data: content, directory: record.directory}
 
 private fn decodeEntries(data: bytes, limit: int) -> []archive::Entry:
     if limit < 0 || limit > 67108864:
-        throw "invalid ZIP output limit"
+        throw Error("Failure", "invalid ZIP output limit")
     let end = zipfile::findEnd(data)
     let count = binary::little(data, end + 10, 2)
     let central = binary::little(data, end + 16, 4)
     if binary::little(data, end + 4, 4) != 0 || binary::little(data, end + 8, 2) != count || count > 4096:
-        throw "multi-volume ZIP or entry limit"
+        throw Error("Failure", "multi-volume ZIP or entry limit")
     if central > end || binary::little(data, end + 12, 4) != end - central:
-        throw "invalid ZIP directory bounds"
+        throw Error("Failure", "invalid ZIP directory bounds")
     let entries = []archive::Entry{}
     var total = 0
     var pos = central
     while len(entries) < count:
         if pos > end - 46 || binary::little(data, pos, 4) != 33639248:
-            throw "invalid ZIP central record"
+            throw Error("Failure", "invalid ZIP central record")
         let flag = binary::little(data, pos + 8, 2)
         let method = binary::little(data, pos + 10, 2)
         let permitted = flag % 16 - flag % 2 + flag / 2048 % 2 * 2048
         if flag != permitted || (method != 0 && method != 8) || binary::little(data, pos + 34, 2) != 0:
-            throw "unsupported ZIP member flags, volume, or compression"
+            throw Error("Failure", "unsupported ZIP member flags, volume, or compression")
         let nameSize = binary::little(data, pos + 28, 2)
         let next = pos + 46 + nameSize + binary::little(data, pos + 30, 2) + binary::little(data, pos + 32, 2)
         let size = binary::little(data, pos + 24, 4)
         if next > end || nameSize == 0 || nameSize > 4096 || size > limit - total:
-            throw "invalid ZIP entry size or output limit"
+            throw Error("Failure", "invalid ZIP entry size or output limit")
         let raw = data.slice(pos + 46, nameSize)
         let record = zipfile::Record{name: raw, flags: flag, method: method, crc: binary::little(data, pos + 16, 4), compressed: binary::little(data, pos + 20, 4), size: size, offset: binary::little(data, pos + 42, 4), directory: raw[nameSize - 1] == 47, metadata: archive::normalized(false)}
         push(entries, zipfile::member(data, record, central))
         total += size
         pos = next
     if pos != end:
-        throw "unexpected ZIP directory records"
+        throw Error("Failure", "unexpected ZIP directory records")
     return entries
 
 # Decoded entries are checked as a whole, so every caller gets the same guarantees
@@ -253,11 +253,11 @@ fn addFile(zip: zipfile::Stream, path: string, name: string, directory: bool, si
     let start = output.offset
     if !directory:
         let handle = archiveOpenInput(path)
-        try:
+        with dbFileClose(handle):
             let stamp = archiveInputStamp(handle)
             let input = archiveio::reader(handle, output.cancel)
             if input.size != size || stamp != approved:
-                throw "Archive input size changed: " + path
+                throw Error("Failure", "Archive input size changed: " + path)
             let bits = binary::writer(false)
             var done = 0
             while done < size:
@@ -278,9 +278,7 @@ fn addFile(zip: zipfile::Stream, path: string, name: string, directory: bool, si
                 if progress >= 0:
                     atomicAdd(progress, count)
             if stamp != archiveInputStamp(handle):
-                throw "Archive input changed during compression: " + path
-        finally:
-            dbFileClose(handle)
+                throw Error("Failure", "Archive input changed during compression: " + path)
     record.compressed = output.offset - start
     dbFileWrite(output.handle, record.offset, zipfile::streamHeader(record, false))
     push(zip.records, record)
@@ -329,7 +327,7 @@ fn finish(zip: zipfile::Stream):
 private fn u64(data: bytes, pos: int) -> int:
     binary::requireSpan(data, pos, 8)
     if data[pos + 7] > 127:
-        throw "ZIP64 integer exceeds signed file offsets."
+        throw Error("Failure", "ZIP64 integer exceeds signed file offsets.")
     return binary::little(data, pos, 7) + data[pos + 7] * 72057594037927936
 
 private fn extended(record: zipfile::Record, extra: bytes, offset: bool):
@@ -352,7 +350,7 @@ private fn extended(record: zipfile::Record, extra: bytes, offset: bool):
                 record.offset = zipfile::u64(data, i)
             return
         pos += size
-    throw "Missing ZIP64 extended information."
+    throw Error("Failure", "Missing ZIP64 extended information.")
 
 fn readDirectory(input: archiveio::Reader) -> []archive::Member:
     var tailSize = input.size
@@ -365,69 +363,69 @@ fn readDirectory(input: archiveio::Reader) -> []archive::Member:
     var start = binary::little(tail, end + 16, 4)
     var size = binary::little(tail, end + 12, 4)
     if binary::little(tail, end + 4, 4) != 0 || count != binary::little(tail, end + 8, 2):
-        throw "Multi-volume ZIP is unsupported."
+        throw Error("Failure", "Multi-volume ZIP is unsupported.")
     if count == 65535 || start == 4294967295 || size == 4294967295:
         let locator = archiveio::read(input, boundary - 20, 20)
         if binary::little(locator, 0, 4) != 117853008 || binary::little(locator, 4, 4) != 0 || binary::little(locator, 16, 4) != 1:
-            throw "Invalid ZIP64 locator."
+            throw Error("Failure", "Invalid ZIP64 locator.")
         let marker = zipfile::u64(locator, 8)
         let header = archiveio::read(input, marker, 56)
         if binary::little(header, 0, 4) != 101075792 || marker > boundary - 76 || zipfile::u64(header, 4) != boundary - marker - 32:
-            throw "Invalid ZIP64 end record."
+            throw Error("Failure", "Invalid ZIP64 end record.")
         if binary::little(header, 16, 4) != 0 || binary::little(header, 20, 4) != 0 || zipfile::u64(header, 24) != zipfile::u64(header, 32):
-            throw "Multi-volume ZIP64 is unsupported."
+            throw Error("Failure", "Multi-volume ZIP64 is unsupported.")
         count = zipfile::u64(header, 32)
         size = zipfile::u64(header, 40)
         start = zipfile::u64(header, 48)
         boundary = marker
     if start > boundary || size != boundary - start || count > size / 46:
-        throw "ZIP central directory exceeds archive bounds."
+        throw Error("Failure", "ZIP central directory exceeds archive bounds.")
     let members = []archive::Member{}
     let tree = archive::paths()
     var pos = start
     while len(members) < count:
         if pos > boundary - 46:
-            throw "Truncated ZIP central directory."
+            throw Error("Failure", "Truncated ZIP central directory.")
         let central = archiveio::read(input, pos, 46)
         let flags = binary::little(central, 8, 2)
         let method = binary::little(central, 10, 2)
         let permitted = flags % 16 - flags % 2 + flags / 2048 % 2 * 2048
         if binary::little(central, 0, 4) != 33639248 || flags != permitted || (method != 0 && method != 8) || binary::little(central, 34, 2) != 0:
-            throw "Unsupported ZIP member flags, volume, or compression."
+            throw Error("Failure", "Unsupported ZIP member flags, volume, or compression.")
         let nameSize = binary::little(central, 28, 2)
         let extraSize = binary::little(central, 30, 2)
         let next = pos + 46 + nameSize + extraSize + binary::little(central, 32, 2)
         if nameSize == 0 || nameSize > 4096 || next > boundary:
-            throw "Invalid ZIP central directory entry."
+            throw Error("Failure", "Invalid ZIP central directory entry.")
         let raw = archiveio::read(input, pos + 46, nameSize)
         let directory = raw[nameSize - 1] == 47
         # UNIX producers encode the file type in the high mode bits.
         if central[5] == 3:
             let kind = central[41] / 16
             if kind != 0 && ((!directory && kind != 8) || (directory && kind != 4)):
-                throw "ZIP links and special files are unsupported."
+                throw Error("Failure", "ZIP links and special files are unsupported.")
         let record = zipfile::Record{name: raw, flags: flags, method: method, crc: binary::little(central, 16, 4), compressed: binary::little(central, 20, 4), size: binary::little(central, 24, 4), offset: binary::little(central, 42, 4), directory: directory, metadata: archive::normalized(false)}
         if record.size == 4294967295 || record.compressed == 4294967295 || record.offset == 4294967295:
             zipfile::extended(record, archiveio::read(input, pos + 46 + nameSize, extraSize), true)
         if record.offset > start - 30 || (directory && record.size != 0) || (record.method == 0 && record.size != record.compressed):
-            throw "Invalid ZIP member bounds."
+            throw Error("Failure", "Invalid ZIP member bounds.")
         let local = archiveio::read(input, record.offset, 30)
         let localNameSize = binary::little(local, 26, 2)
         let localExtraSize = binary::little(local, 28, 2)
         let payload = record.offset + 30 + localNameSize + localExtraSize
         if binary::little(local, 0, 4) != 67324752 || binary::little(local, 6, 2) != flags || binary::little(local, 8, 2) != method || localNameSize != nameSize || payload > start || record.compressed > start - payload:
-            throw "ZIP local header disagrees with its central directory."
+            throw Error("Failure", "ZIP local header disagrees with its central directory.")
         if archiveio::read(input, record.offset + 30, nameSize) != raw:
-            throw "ZIP member name mismatch."
+            throw Error("Failure", "ZIP member name mismatch.")
         if flags / 8 % 2 == 0:
             let sizes = zipfile::Record{name: raw, flags: flags, method: method, crc: record.crc, offset: record.offset, directory: directory, size: binary::little(local, 22, 4), compressed: binary::little(local, 18, 4), metadata: record.metadata}
             if sizes.size == 4294967295 || sizes.compressed == 4294967295:
                 zipfile::extended(sizes, archiveio::read(input, payload - localExtraSize, localExtraSize), false)
             if binary::little(local, 14, 4) != record.crc || sizes.size != record.size || sizes.compressed != record.compressed:
-                throw "ZIP member size or checksum mismatch."
+                throw Error("Failure", "ZIP member size or checksum mismatch.")
         if directory:
             if record.crc != 0 || record.compressed > 65536:
-                throw "Invalid ZIP directory payload."
+                throw Error("Failure", "Invalid ZIP directory payload.")
             if method == 8:
                 deflate::decompress(archiveio::read(input, payload, record.compressed), 0)
         let name = archive::name(zipfile::decodeName(raw, flags), directory)
@@ -435,5 +433,5 @@ fn readDirectory(input: archiveio::Reader) -> []archive::Member:
         push(members, archive::Member{name: name, directory: directory, offset: payload, size: record.size, packed: record.compressed, method: method, crc: record.crc})
         pos = next
     if pos != boundary:
-        throw "Unexpected ZIP central directory records."
+        throw Error("Failure", "Unexpected ZIP central directory records.")
     return members

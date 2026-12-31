@@ -21,10 +21,10 @@ fn main():
         let task = spawn(addOne, handleAt(counters, i))
         mutexLock(handleAt(locks, i))
         if channelReceiveString(handleAt(channels, i)) != "root-" + intToString(i):
-            throw "channel root lost"
+            throw Error("Failure", "channel root lost")
         mutexUnlock(handleAt(locks, i))
         if join(task) != i + 1 || atomicLoad(handleAt(counters, i)) != i + 1:
-            throw "dynamic atomic mismatch"
+            throw Error("Failure", "dynamic atomic mismatch")
         channelClose(handleAt(channels, i))
         channelDestroy(handleAt(channels, i))
         mutexDestroy(handleAt(locks, i))
@@ -37,6 +37,6 @@ fn main():
     catch err:
         caught = true
     if !caught || atomicLoad(replacement) != 9:
-        throw "stale handle accepted"
+        throw Error("Failure", "stale handle accepted")
     atomicDestroy(replacement)
     println("1152 dynamic synchronization handles and stale IDs: PASS")

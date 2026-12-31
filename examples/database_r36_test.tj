@@ -7,7 +7,7 @@ fn check(client:redis::Client,db:redis::Database,words:[]string,expected:string)
         push(args,word.encode())
     let actual=redis::dispatch(db,client,args)
     if actual!=expected.encode():
-        throw "Redis R36 reply mismatch for "+words[0]+": "+actual.decode()
+        throw Error("Failure", "Redis R36 reply mismatch for "+words[0]+": "+actual.decode())
 
 fn main():
     let session=sqlite::newSession()
@@ -19,15 +19,15 @@ fn main():
     sqlite::execute(session,"INSERT INTO t VALUES (4, 'd', 20)",none)
     let rows=sqlite::querySession(session,"SELECT id FROM t WHERE (score >= ? AND score < 30) OR score IS NULL ORDER BY score DESC, id DESC LIMIT ? OFFSET ?",[sqlite::integerValue(20),sqlite::integerValue(2),sqlite::integerValue(1)])
     if len(rows)!=2 || rows[0].values[0].integer!=2 || rows[1].values[0].integer!=3:
-        throw "SQL predicate/order mismatch"
+        throw Error("Failure", "SQL predicate/order mismatch")
     let count=sqlite::querySession(session,"SELECT COUNT(*) FROM t WHERE NOT (score = 10) OR score IS NULL",none)
     if len(count)!=1 || count[0].values[0].integer!=3:
-        throw "SQL count mismatch"
+        throw Error("Failure", "SQL count mismatch")
     let changed=sqlite::execute(session,"UPDATE t SET score = 25 WHERE score >= 20 AND id != 4",none)
     if changed!=1:
-        throw "SQL update predicate mismatch"
+        throw Error("Failure", "SQL update predicate mismatch")
     if sqlite::execute(session,"DELETE FROM t WHERE score IS NULL OR score < 15",none)!=2:
-        throw "SQL delete predicate mismatch"
+        throw Error("Failure", "SQL delete predicate mismatch")
     let db=redis::new()
     let a=redis::client(1)
     let b=redis::client(2)

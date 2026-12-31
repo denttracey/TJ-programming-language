@@ -27,7 +27,7 @@ fn main():
     println(compilerPackedGet(b,0),compilerPackedGet(b,1))
     try:
         compilerPackedSet(b,2,1)
-    catch e:string:
+    catch e: Error:
         println("bounds")
 ''')
     generic=d/'indexed.tj'

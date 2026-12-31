@@ -22,5 +22,5 @@ fn right[T](value: T, count: int) -> T:
 fn main():
     let r = Record{T: 17}
     if member[string](r,"ignored") != 17 || recurse[int](42,4) != 42 || left[string]("ok",4) != "ok":
-        throw "generic hygiene or recursion"
+        throw Error("Failure", "generic hygiene or recursion")
     println("generic hygiene: PASS")

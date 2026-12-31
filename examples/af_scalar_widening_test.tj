@@ -14,26 +14,26 @@ fn accept(x: float64) -> float64:
 
 fn consume(x: float64):
     if x!=4.0:
-        throw "void parameter widening"
+        throw Error("Failure", "void parameter widening")
 
 fn main():
     let c=Counter{value:0}
     var x: float64=next(c)
     if x!=1.0 || c.value!=1:
-        throw "declaration widening"
+        throw Error("Failure", "declaration widening")
     x=next(c)
     if x!=2.0 || c.value!=2:
-        throw "assignment widening"
+        throw Error("Failure", "assignment widening")
     if accept(next(c))!=3.5 || c.value!=3:
-        throw "parameter widening"
+        throw Error("Failure", "parameter widening")
     consume(next(c))
     if c.value!=4:
-        throw "void call evaluation"
+        throw Error("Failure", "void call evaluation")
     if widen(c)!=5.0 || c.value!=5:
-        throw "return widening"
+        throw Error("Failure", "return widening")
     x+=next(c)
     if x!=8.0 || c.value!=6:
-        throw "compound widening"
+        throw Error("Failure", "compound widening")
     if next(c)+0.5!=7.5 || c.value!=7:
-        throw "mixed expression evaluation"
+        throw Error("Failure", "mixed expression evaluation")
     println("Scalar widening: PASS")

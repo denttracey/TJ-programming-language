@@ -5,11 +5,9 @@ fn number(ok: bool) -> Result[int,string]:
         return Result[int,string].Ok(42)
     return Result[int,string].Err("bad")
 fn text(ok: bool) -> Result[string,string]:
-    try:
+    with println("cleanup"):
         let n = number(ok)?
         return Result[string,string].Ok(toString(n))
-    finally:
-        println("cleanup")
 fn optional(ok: bool) -> Option[int]:
     if ok:
         return Option[int].Some(42)
@@ -28,20 +26,20 @@ fn main():
         Ok(v):
             println(v)
         Err(e):
-            throw e
+            throw Error("Failure", e)
     match text(false):
         Ok(v):
-            throw v
+            throw Error("Failure", v)
         Err(e):
             println(e)
     match optionalText(true):
         Some(v):
             println(v)
         None:
-            throw "missing"
+            throw Error("Failure", "missing")
     match optionalText(false):
         Some(v):
-            throw v
+            throw Error("Failure", v)
         None:
             println("none")
     var m: map[int]string = {4:"a",2:"b",9:"c"}

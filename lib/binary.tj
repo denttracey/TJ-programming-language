@@ -5,11 +5,11 @@ import "lib/archive_io"
 
 fn requireSpan(data: bytes, offset: int, count: int):
     if offset < 0 || count < 0 || offset > len(data) || count > len(data) - offset:
-        throw "truncated binary data"
+        throw Error("Failure", "truncated binary data")
 
 fn little(data: bytes, offset: int, width: int) -> int:
     if width < 0 || width > 7:
-        throw "invalid integer width"
+        throw Error("Failure", "invalid integer width")
     binary::requireSpan(data, offset, width)
     var value = 0
     var i = width
@@ -20,7 +20,7 @@ fn little(data: bytes, offset: int, width: int) -> int:
 
 fn big(data: bytes, offset: int, width: int) -> int:
     if width < 0 || width > 7:
-        throw "invalid integer width"
+        throw Error("Failure", "invalid integer width")
     binary::requireSpan(data, offset, width)
     var value = 0
     for i in 0..width:
@@ -88,24 +88,24 @@ struct BitReader:
 
 fn reader(data: bytes, start: int, end: int, msb: bool) -> binary::BitReader:
     if start < 0 || end < start || end > len(data):
-        throw "invalid bit stream bounds"
+        throw Error("Failure", "invalid bit stream bounds")
     return binary::BitReader{file: false, stream: archiveio::emptyReader(), source: data, pos: start, end: end, word: 0, bits: 0, msb: msb, powers: binary::powers()}
 
 fn fileReader(stream: archiveio::Reader, start: int, end: int, msb: bool) -> binary::BitReader:
     if start < 0 || end < start || end > stream.size:
-        throw "invalid file bit stream bounds"
+        throw Error("Failure", "invalid file bit stream bounds")
     return binary::BitReader{file: true, stream: stream, source: bytes.fromhex(""), pos: start, end: end, word: 0, bits: 0, msb: msb, powers: binary::powers()}
 
 fn readBits(input: binary::BitReader, width: int) -> int:
     if width < 0 || width > 32:
-        throw "invalid bit width"
+        throw Error("Failure", "invalid bit width")
     var left = width
     var value = 0
     var offset = 0
     while left > 0:
         if input.bits == 0:
             if input.pos == input.end:
-                throw "truncated bit stream"
+                throw Error("Failure", "truncated bit stream")
             if input.file:
                 input.word = archiveio::octet(input.stream, input.pos)
             else:

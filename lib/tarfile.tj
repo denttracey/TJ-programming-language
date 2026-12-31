@@ -16,12 +16,12 @@ private fn octal(data: bytes, at: int, width: int) -> int:
     var i = 0
     if data[at] >= 128:
         if data[at] >= 192:
-            throw "negative TAR header value"
+            throw Error("Failure", "negative TAR header value")
         value = data[at] - 128
         i = 1
         while i < width:
             if value > (9223372036854775807 - data[at + i]) / 256:
-                throw "TAR integer limit"
+                throw Error("Failure", "TAR integer limit")
             value = value * 256 + data[at + i]
             i += 1
         return value
@@ -29,12 +29,12 @@ private fn octal(data: bytes, at: int, width: int) -> int:
         i += 1
     while i < width && data[at + i] >= 48 && data[at + i] <= 55:
         if value > (9223372036854775807 - data[at + i] + 48) / 8:
-            throw "TAR integer limit"
+            throw Error("Failure", "TAR integer limit")
         value = value * 8 + data[at + i] - 48
         i += 1
     while i < width:
         if data[at + i] != 0 && data[at + i] != 32:
-            throw "invalid TAR octal value"
+            throw Error("Failure", "invalid TAR octal value")
         i += 1
     return value
 
@@ -50,13 +50,13 @@ private struct Metadata:
 
 private fn decimal(data: bytes, from: int, to: int) -> int:
     if from == to:
-        throw "empty TAR decimal value"
+        throw Error("Failure", "empty TAR decimal value")
     var value = 0
     var i = from
     while i < to:
         let octet = data[i]
         if octet < 48 || octet > 57 || value > (9223372036854775807 - octet + 48) / 10:
-            throw "invalid TAR decimal value"
+            throw Error("Failure", "invalid TAR decimal value")
         value = value * 10 + octet - 48
         i += 1
     return value
@@ -66,15 +66,15 @@ private fn pax(data: bytes, metadata: tarfile::Metadata):
     while pos < len(data):
         let space = data.slice(pos, len(data) - pos).find(" ".encode())
         if space <= 0:
-            throw "invalid PAX record"
+            throw Error("Failure", "invalid PAX record")
         let length = tarfile::decimal(data, pos, pos + space)
         if length <= space + 2 || length > len(data) - pos || data[pos + length - 1] != 10:
-            throw "invalid PAX record length"
+            throw Error("Failure", "invalid PAX record length")
         let start = pos + space + 1
         let count = pos + length - start - 1
         let equals = data.slice(start, count).find("=".encode())
         if equals <= 0:
-            throw "invalid PAX record key"
+            throw Error("Failure", "invalid PAX record key")
         let key = data.slice(start, equals).decode()
         if key == "path":
             metadata.path = data.slice(start + equals + 1, count - equals - 1).decode()
@@ -84,7 +84,7 @@ private fn pax(data: bytes, metadata: tarfile::Metadata):
 
 private fn decodeEntries(data: bytes, limit: int) -> []archive::Entry:
     if limit < 0 || limit > 67108864:
-        throw "invalid TAR output limit"
+        throw Error("Failure", "invalid TAR output limit")
     let entries = []archive::Entry{}
     let metadata = tarfile::Metadata{path: "", size: -1}
     var total = 0
@@ -92,10 +92,10 @@ private fn decodeEntries(data: bytes, limit: int) -> []archive::Entry:
     while len(data) - pos >= 512:
         if tarfile::allZero(data, pos, 512):
             if len(data) - pos < 1024 || !tarfile::allZero(data, pos, len(data) - pos) || metadata.path != "" || metadata.size >= 0:
-                throw "invalid TAR end markers"
+                throw Error("Failure", "invalid TAR end markers")
             return entries
         if tarfile::checksum(data, pos) != tarfile::octal(data, pos + 148, 8):
-            throw "TAR header checksum mismatch"
+            throw Error("Failure", "TAR header checksum mismatch")
         let kind = data[pos + 156]
         var length = tarfile::octal(data, pos + 124, 12)
         let auxiliary = kind == 120 || kind == 103 || kind == 76
@@ -103,12 +103,12 @@ private fn decodeEntries(data: bytes, limit: int) -> []archive::Entry:
             length = metadata.size
         let start = pos + 512
         if length > len(data) - start:
-            throw "invalid TAR member size"
+            throw Error("Failure", "invalid TAR member size")
         let padded = (length + 511) / 512 * 512
         binary::requireSpan(data, start, padded)
         if auxiliary:
             if length > 65536:
-                throw "TAR metadata limit"
+                throw Error("Failure", "TAR metadata limit")
             if kind == 120:
                 tarfile::pax(data.slice(start, length), metadata)
             elif kind == 76:
@@ -117,13 +117,13 @@ private fn decodeEntries(data: bytes, limit: int) -> []archive::Entry:
                 let globalMetadata = tarfile::Metadata{path: "", size: -1}
                 tarfile::pax(data.slice(start, length), globalMetadata)
                 if globalMetadata.path != "" || globalMetadata.size >= 0:
-                    throw "unsupported global PAX path or size"
+                    throw Error("Failure", "unsupported global PAX path or size")
         else:
             if len(entries) == 4096 || length > limit - total || (kind != 0 && kind != 48 && kind != 53):
-                throw "unsupported TAR entry or archive limit"
+                throw Error("Failure", "unsupported TAR entry or archive limit")
             let isDirectory = kind == 53
             if isDirectory && length != 0:
-                throw "invalid TAR directory size"
+                throw Error("Failure", "invalid TAR directory size")
             var name = metadata.path
             if name == "":
                 name = tarfile::field(data, pos, 100)
@@ -134,7 +134,7 @@ private fn decodeEntries(data: bytes, limit: int) -> []archive::Entry:
             # tar -cf archive.tar . commonly emits ./ as a directory
             # followed by ./name entries. Treat that directory as the root.
             while name.startswith("./"):
-                name = substr(name, 2, len(name) - 2)
+                name = name.slice(2, len(name) - 2)
             if !(isDirectory && (name == "" || name == ".")):
                 let clean = archive::name(name, isDirectory)
                 push(entries, archive::Entry{name: clean, data: data.slice(start, length), directory: isDirectory})
@@ -142,7 +142,7 @@ private fn decodeEntries(data: bytes, limit: int) -> []archive::Entry:
             metadata.path = ""
             metadata.size = -1
         pos = start + padded
-    throw "missing TAR end markers"
+    throw Error("Failure", "missing TAR end markers")
     return entries
 
 # Decoded entries are checked as a whole, so every caller gets the same guarantees
@@ -154,7 +154,7 @@ fn decode(data: bytes, limit: int) -> []archive::Entry:
 
 private fn padText(out: bytearray, data: bytes, width: int):
     if len(data) > width:
-        throw "TAR field overflow"
+        throw Error("Failure", "TAR field overflow")
     out.extend(data)
     out.extend(bytearray(width - len(data)).freeze())
 
@@ -273,7 +273,7 @@ fn memberHeader(name: string, size: int, directory: bool, metadata: archive::Met
 
 fn encode(entries: []archive::Entry) -> bytes:
     if len(entries) > 4096:
-        throw "TAR entry limit"
+        throw Error("Failure", "TAR entry limit")
     let out = bytearray()
     let empty = bytes.fromhex("")
     var total = 0
@@ -281,7 +281,7 @@ fn encode(entries: []archive::Entry) -> bytes:
         let name = archive::name(entry.name, entry.directory)
         let size = len(entry.data)
         if (entry.directory && size != 0) || size > 16777216 - total:
-            throw "invalid TAR entry size"
+            throw Error("Failure", "invalid TAR entry size")
         total += size
         out.extend(tarfile::memberHeader(name, size, entry.directory, archive::normalized(entry.directory)))
         tarfile::putBody(out, entry.data)
@@ -305,17 +305,17 @@ fn readDirectory(input: archiveio::Reader) -> []archive::Member:
         let header = archiveio::metadata(input, pos, 512)
         if tarfile::allZero(header, 0, 512):
             if metadata.path != "" || metadata.size >= 0 || input.size - pos < 1024:
-                throw "invalid TAR end markers"
+                throw Error("Failure", "invalid TAR end markers")
             while pos < input.size:
                 var count = input.size - pos
                 if count > 65536:
                     count = 65536
                 if !tarfile::allZero(archiveio::read(input, pos, count), 0, count):
-                    throw "invalid data after TAR end markers"
+                    throw Error("Failure", "invalid data after TAR end markers")
                 pos += count
             return members
         if tarfile::checksum(header, 0) != tarfile::octal(header, 148, 8):
-            throw "TAR header checksum mismatch"
+            throw Error("Failure", "TAR header checksum mismatch")
         let kind = header[156]
         let auxiliary = kind == 120 || kind == 103 || kind == 76
         var size = tarfile::octal(header, 124, 12)
@@ -323,13 +323,13 @@ fn readDirectory(input: archiveio::Reader) -> []archive::Member:
             size = metadata.size
         let offset = pos + 512
         if size > input.size - offset:
-            throw "TAR member exceeds archive bounds"
+            throw Error("Failure", "TAR member exceeds archive bounds")
         let padding = (512 - size % 512) % 512
         if padding > input.size - offset - size:
-            throw "truncated TAR padding"
+            throw Error("Failure", "truncated TAR padding")
         if auxiliary:
             if size > 65536:
-                throw "TAR metadata exceeds size limit"
+                throw Error("Failure", "TAR metadata exceeds size limit")
             let data = archiveio::read(input, offset, size)
             if kind == 120:
                 tarfile::pax(data, metadata)
@@ -339,11 +339,11 @@ fn readDirectory(input: archiveio::Reader) -> []archive::Member:
                 let global = tarfile::Metadata{path: "", size: -1}
                 tarfile::pax(data, global)
                 if global.path != "" || global.size >= 0:
-                    throw "unsupported global PAX path or size"
+                    throw Error("Failure", "unsupported global PAX path or size")
         else:
             let directory = kind == 53
             if (kind != 48 && kind != 0 && !directory) || (directory && size != 0):
-                throw "unsupported TAR member type or size"
+                throw Error("Failure", "unsupported TAR member type or size")
             var found = metadata.path
             if found == "":
                 found = tarfile::field(header, 0, 100)
@@ -352,7 +352,7 @@ fn readDirectory(input: archiveio::Reader) -> []archive::Member:
                     if prefix != "":
                         found = prefix + "/" + found
             while found.startswith("./"):
-                found = substr(found, 2, len(found) - 2)
+                found = found.slice(2, len(found) - 2)
             if !(directory && (found == "" || found == ".")):
                 let name = archive::name(found, directory)
                 archive::addPath(tree, name, directory)
@@ -360,5 +360,5 @@ fn readDirectory(input: archiveio::Reader) -> []archive::Member:
             metadata.path = ""
             metadata.size = -1
         pos = offset + size + padding
-    throw "missing TAR end markers"
+    throw Error("Failure", "missing TAR end markers")
     return members

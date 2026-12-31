@@ -17,10 +17,10 @@ fn main():
     let ch = channelCreate(1)
     let waiter = spawn(waitForPoll, ch)
     if channelReceiveInt(ch) != 1:
-        throw "poll startup failed"
+        throw Error("Failure", "poll startup failed")
     let worker = spawn(managedWork, 100)
     if join(worker) != 700 || join(waiter) != 0:
-        throw "parked native poll or concurrent managed work failed"
+        throw Error("Failure", "parked native poll or concurrent managed work failed")
     channelClose(ch)
     channelDestroy(ch)
     println("Native parked poll and concurrent GC: PASS")

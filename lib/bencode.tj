@@ -99,7 +99,7 @@ fn beStringBytes(encoded: bytes) -> bytes:
 
 fn beIntegerBytes(encoded: bytes) -> int:
     if len(encoded) < 3 || beByte(encoded, 0) != 105 || beSkipBytes(encoded, 0, 0) != len(encoded):
-        throw "invalid bencode integer"
+        throw Error("Failure", "invalid bencode integer")
     return parseInt(encoded.slice(1, len(encoded) - 2).decode())
 
 fn bencodeValidBytes(data: bytes) -> bool:

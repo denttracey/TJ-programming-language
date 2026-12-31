@@ -27,8 +27,10 @@ int main(void) {
     require(err->tag==S && !strcmp(err->x.s,"0|756e737570706f7274656420485454502055524c"),"uniform URL error");
     V *raw_error = tj_https_get_raw(tj_string("file:///tmp/not-allowed"), tj_string(""));
     require(raw_error->tag==N && tj_has_error(),"raw URL error uses exception");
-    V *message = tj_take_error();
-    require(message->tag==S && !strcmp(message->x.s,"unsupported HTTP URL"),"raw error plain text");
+    V *error = tj_take_error();
+    require(error->tag == TJ_ERROR_VALUE, "raw URL error is typed");
+    V *message = tj_error_message(error);
+    require(!strcmp(message->x.s, "unsupported HTTP URL"), "raw URL error message");
     setenv("TJ_HTTP_USER_AGENT","R11-test",1);
     require(!strcmp(tj_http_user_agent(),"R11-test"),"custom agent"); unsetenv("TJ_HTTP_USER_AGENT");
     require(!strcmp(tj_http_user_agent(),"TJ-HTTP/1.0"),"default agent");

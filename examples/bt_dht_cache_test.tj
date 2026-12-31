@@ -1,11 +1,12 @@
 import "lib/bt_discovery"
 fn main():
-    let path = arg(0)
-    let port = parseInt(arg(1))
+    let argv = args()
+    let path = argv[0]
+    let port = parseInt(argv[1])
     let record = btDhtCacheRecord("127.0.0.1:" + toString(port))
     if len(record) != 12 || btDhtCacheRecord("bad:80") != "" || btDhtCacheRecord("127.0.0.1:65536") != "" || btDhtCacheRecord("256.1.1.1:80") != "":
         exit(1)
-    if arg(2) == "seed":
+    if len(argv) > 2 && argv[2] == "seed":
         if !writeFileHex(path, record + record + "000000000000" + "ff"):
             exit(2)
     if btDhtCacheLoad(path) != record:

@@ -10,7 +10,7 @@ def fixture():
         lines.extend([f'fn managed{i}(x:int)->string:',f'    return "item-{i}-"+intToString(x+{i})',f'fn scalar{i}(x:int)->int:',f'    if x=={i}:',f'        return {i}+1',f'    return x+{i}'])
     lines+=['fn main():','    var sum=0']
     for i in range(32):
-        lines.extend([f'    if managed{i}({i})!="item-{i}-{2*i}":',f'        throw "managed-{i}"',f'    sum+=scalar{i}({i})'])
+        lines.extend([f'    if managed{i}({i})!="item-{i}-{2*i}":',f'        throw Error("Failure", "managed-{i}")',f'    sum+=scalar{i}({i})'])
     lines+=['    println(sum)']
     return '\n'.join(lines)+'\n'
 

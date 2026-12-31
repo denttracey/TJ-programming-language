@@ -1,7 +1,8 @@
 import "lib/bt_download"
 
 fn main():
-    let dest = arg(0)
+    let argv = args()
+    let dest = argv[0]
     let first = bytes.fromhex("0080ff01")
     let second = bytes.fromhex("020304fe")
     let torrent = torrentFromLayout("bundle", 8, 4, bytes.fromhex(sha1Bytes(first) + sha1Bytes(second)), []TorrentFile{TorrentFile{path: "one/a.bin", length: 3, offset: 0}, TorrentFile{path: "empty.bin", length: 0, offset: 3}, TorrentFile{path: "two/b.bin", length: 5, offset: 3}}, bytes.fromhex("0123456789012345678901234567890123456789"))

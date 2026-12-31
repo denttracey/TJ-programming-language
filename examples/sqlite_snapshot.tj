@@ -2,9 +2,10 @@ import "lib/sqlite"
 
 # Replaces the specified private file with a small SQLite database snapshot.
 fn main():
-    let path=arg(0)
+    let argv = args()
+    let path=argv[0]
     if path=="":
-        throw "Pass a private output path"
+        throw Error("Failure", "Pass a private output path")
     let rows=[]sqlite::Row{}
     push(rows,sqlite::Row{rowid:1,values:[sqlite::integerValue(1),sqlite::textValue("Ada")]})
     push(rows,sqlite::Row{rowid:2,values:[sqlite::integerValue(2),sqlite::textValue("Grace")]})

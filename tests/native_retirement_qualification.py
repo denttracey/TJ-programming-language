@@ -19,7 +19,7 @@ fn main():
         let scratch = [intToString(i),"scratch"]
         i += 1
     if !safeSlot(7) || safeSlot(8) || kept != 7:
-        throw "private-slot alias mismatch"
+        throw Error("Failure", "private-slot alias mismatch")
     println("Private-slot aliases: PASS")
 '''
 

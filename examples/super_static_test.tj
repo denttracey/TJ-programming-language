@@ -24,7 +24,7 @@ class Child extends Parent:
 fn main():
     let child = Child("TJ")
     if child.speak() != "TJ child" || child.count(40) != 42:
-        throw "super dispatch failed"
+        throw Error("Failure", "super dispatch failed")
     if Child.add(20, 22) != 42 || Child.label() != "parent child":
-        throw "static dispatch failed"
+        throw Error("Failure", "static dispatch failed")
     println("super and static methods: PASS")

@@ -51,7 +51,7 @@ fn appendLog(ui: DownloadUI,line: string,visible: bool):
         if end<0:
             ui.logText=""
         else:
-            ui.logText=substr(ui.logText,end+1,len(ui.logText)-end-1)
+            ui.logText=ui.logText.slice(end+1, len(ui.logText)-end-1)
     if visible:
         gui::set(ui.log,ui.logText)
 
@@ -106,16 +106,16 @@ fn begin(ui: DownloadUI):
     let dest=gui::get(ui.destination)
     let cli=companion()
     if source=="" || !fileExists(source):
-        throw "Choose a readable .torrent file."
+        throw Error("Failure", "Choose a readable .torrent file.")
     if dest=="":
-        throw "Choose a destination file or directory."
+        throw Error("Failure", "Choose a destination file or directory.")
     if !fileExists(cli):
-        throw "Build tj-torrent beside the GUI first."
+        throw Error("Failure", "Build tj-torrent beside the GUI first.")
     let timeout=parseInt(gui::get(ui.timeout))
     let peers=parseInt(gui::get(ui.peers))
     let seed=parseInt(gui::get(ui.seed))
     if timeout<100 || timeout>120000 || peers<1 || peers>256 || seed<0 || seed>86400:
-        throw "Invalid timeout, peer limit, or seeding duration."
+        throw Error("Failure", "Invalid timeout, peer limit, or seeding duration.")
     ui.process=child::start(cli,[]string{"download",source,dest,toString(timeout),toString(peers),toString(seed)})
     ui.complete=false
     ui.stopping=false
@@ -172,17 +172,24 @@ fn tick(ui: DownloadUI,visible: bool) -> bool:
     return true
 
 fn main():
-    let mode=arg(0)
-    let auto=mode=="--test-download" || mode=="--test-cancel"
-    if mode!="" && !auto:
-        throw "Usage: tj-torrent-native-gui (no arguments)"
+    let argv = args()
+    var mode = ""
+    var sourcePath = ""
+    var destinationPath = ""
+    if len(argv) > 0:
+        mode = argv[0]
+        if len(argv) != 3 || (mode != "--test-download" && mode != "--test-cancel"):
+            throw Error("InvalidArgument", "Usage: tj-torrent-native-gui (no arguments)")
+        sourcePath = argv[1]
+        destinationPath = argv[2]
+    let auto = len(argv) > 0
     let window=gui::openWindow("TJ Torrent — native",780,640)
     let layout=gui::column(16,12,748,5)
     gui::label(layout,"Torrent file")
-    let source=gui::entry(layout,arg(1))
+    let source=gui::entry(layout,sourcePath)
     let pickSource=gui::button(layout,"Choose torrent…")
     gui::label(layout,"Destination")
-    let destination=gui::entry(layout,arg(2))
+    let destination=gui::entry(layout,destinationPath)
     let pickDir=gui::button(gui::gridCell(16,layout.y,748,32,8,2,0),"Choose folder…")
     let pickFile=gui::button(gui::gridCell(16,layout.y,748,32,8,2,1),"Choose file…")
     layout.y+=37
@@ -224,7 +231,7 @@ fn main():
                     closing=true
                     stopDownload(ui,false)
                 Failed:
-                    throw "GUI event failure"
+                    throw Error("Failure", "GUI event failure")
                 Click:
                     if !closing:
                         try:

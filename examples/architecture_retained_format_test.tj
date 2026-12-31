@@ -2,9 +2,9 @@ fn main():
     let fields=["ignore","a","héllo","\0x","$3","e","f","g","h","i","j","k"]
     let got=compilerFormatSpan(fields,1,12,"$0:$1:$2:$3:$$:$a:$v","Ω")
     if got!="a:héllo:\0x:$3:$:k:Ω":
-        throw "format span contents"
+        throw Error("Failure", "format span contents")
     if compilerFormatSpan(fields,3,3,"literal $$ $v","X")!="literal $ X":
-        throw "empty span"
+        throw Error("Failure", "empty span")
     var failures=0
     try:
         compilerFormatSpan(fields,1,2,"$1","")
@@ -19,5 +19,5 @@ fn main():
     catch e:
         failures+=1
     if failures!=3:
-        throw "formatter bounds"
+        throw Error("Failure", "formatter bounds")
     println("Retained format: PASS")

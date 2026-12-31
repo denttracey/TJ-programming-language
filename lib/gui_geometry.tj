@@ -59,7 +59,7 @@ private fn validClip(r: geometry::Clip) -> bool:
 # products in range. The closed rectangle includes its far edges.
 fn clipLine(r: geometry::Clip,p: geometry::Point,q: geometry::Point) -> Option[geometry::Segment]:
     if !geometry::validClip(r) || !geometry::valid(p) || !geometry::valid(q):
-        throw "invalid GUI path geometry"
+        throw Error("Failure", "invalid GUI path geometry")
     let dx=q.x-p.x
     let dy=q.y-p.y
     let slopes=[]float64{-dx,dx,-dy,dy}
@@ -89,12 +89,12 @@ fn clipLine(r: geometry::Clip,p: geometry::Point,q: geometry::Point) -> Option[g
 # Backend capacity exhaustion can still leave a prefix of the path displayed.
 fn path(points: []geometry::Point,t: geometry::Transform,r: geometry::Clip,closed: bool) -> []geometry::Segment:
     if len(points)<2 || len(points)>64 || !geometry::validClip(r):
-        throw "GUI path bounds"
+        throw Error("Failure", "GUI path bounds")
     let transformed=[]geometry::Point{}
     for point in points:
         let p=geometry::transform(t,point)
         if !geometry::valid(p):
-            throw "GUI transformed point bounds"
+            throw Error("Failure", "GUI transformed point bounds")
         push(transformed,p)
     let segments=[]geometry::Segment{}
     var count=len(points)-1
@@ -124,7 +124,7 @@ fn stroke(canvas: gui::Canvas,segments: []geometry::Segment,rgb: int) -> bool:
 # Bounded fixed tessellation of a cubic Bezier, not a full vector renderer.
 fn cubic(p0: geometry::Point,p1: geometry::Point,p2: geometry::Point,p3: geometry::Point,steps: int) -> []geometry::Point:
     if steps<1 || steps>63 || !geometry::valid(p0) || !geometry::valid(p1) || !geometry::valid(p2) || !geometry::valid(p3):
-        throw "GUI cubic bounds"
+        throw Error("Failure", "GUI cubic bounds")
     let result=[]geometry::Point{}
     var i=0
     while i<=steps:
@@ -138,13 +138,13 @@ fn cubic(p0: geometry::Point,p1: geometry::Point,p2: geometry::Point,p3: geometr
 # weight, avoiding gaps from independent rounding. No minimum violation.
 fn rowWidths(total: int,gap: int,minimums: []int,weights: []int) -> []int:
     if total<12 || total>4096 || gap<0 || gap>4096 || len(minimums)<1 || len(minimums)>128 || len(minimums)!=len(weights):
-        throw "GUI responsive row bounds"
+        throw Error("Failure", "GUI responsive row bounds")
     var room=total-gap*(len(minimums)-1)
     var weight=0
     var i=0
     while i<len(minimums):
         if minimums[i]<12 || minimums[i]>4096 || weights[i]<1 || weights[i]>1000:
-            throw "GUI responsive row constraints"
+            throw Error("Failure", "GUI responsive row constraints")
         room-=minimums[i]
         weight+=weights[i]
         i+=1
@@ -175,7 +175,7 @@ struct ResponsiveRow:
 
 fn responsiveRow(window: gui::Window,widgets: []gui::Widget,minimums: []int,weights: []int,margin: int,y: int,height: int,gap: int) -> geometry::ResponsiveRow:
     if len(widgets)!=len(minimums) || margin<0 || margin>2048 || y<0 || y>4096 || height<12 || height>4096:
-        throw "GUI responsive row bounds"
+        throw Error("Failure", "GUI responsive row bounds")
     geometry::rowWidths(4096,gap,minimums,weights)
     return geometry::ResponsiveRow{window:window,widgets:widgets,minimums:minimums,weights:weights,margin:margin,y:y,height:height,gap:gap,lastWidth:-1}
 

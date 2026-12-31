@@ -50,7 +50,7 @@ private fn validKey(key: string) -> bool:
 
 fn acceptKey(key: string) -> string:
     if !ws::validKey(key):
-        throw "invalid WebSocket key"
+        throw Error("Failure", "invalid WebSocket key")
     return ws::base64(bytesFromHex(sha1Bytes((key+"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode())))
 
 # expectedOrigin must be an explicit trusted browser origin. Empty does not
@@ -99,7 +99,7 @@ private fn textValid(data: bytes) -> bool:
             return false
         json::quote(value)
         return true
-    catch err: string:
+    catch err: Error:
         return false
 
 # Read one masked frame and reject RSV bits, invalid lengths and control framing.
@@ -188,11 +188,11 @@ fn read(stream: tcp::Stream, reader: http::Reader, until: int) -> ws::Frame:
 fn send(stream: tcp::Stream, op: int, data: bytes, until: int):
     let n = len(data)
     if (op!=1 && op!=2 && op!=8 && op!=9 && op!=10) || n>131072 || (op>=8 && n>125) || (op==8 && n==1) || (op==1 && !ws::textValid(data)):
-        throw "invalid WebSocket send"
+        throw Error("Failure", "invalid WebSocket send")
     if op==8 && n>=2:
         let code = data[0]*256+data[1]
         if code<1000 || code>=5000 || code==1004 || code==1005 || code==1006 || code==1015 || (code>=1016 && code<3000) || !ws::textValid(bytesSlice(data,2,n-2)):
-            throw "invalid outgoing WebSocket close payload"
+            throw Error("Failure", "invalid outgoing WebSocket close payload")
     let out = bytearray()
     out.append(128+op)
     if n<126:
@@ -212,7 +212,7 @@ fn send(stream: tcp::Stream, op: int, data: bytes, until: int):
 
 fn sendClose(stream: tcp::Stream, code: int, until: int):
     if code<1000 || code>=5000:
-        throw "invalid WebSocket close code"
+        throw Error("Failure", "invalid WebSocket close code")
     let data = bytearray()
     data.append(code/256)
     data.append(code%256)

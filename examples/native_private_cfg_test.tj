@@ -101,50 +101,50 @@ fn cfgWorker(n: int) -> int:
 
 fn main():
     if cfgPair(10, true) != 17 || cfgPair(10, false) != 27 || cfgLoop(10) != 18:
-        throw "private CFG scalar mismatch"
+        throw Error("Failure", "private CFG scalar mismatch")
     let p = CFGPair{x: 1, y: 2}
     if cfgChild(p, 10, true) != 34 || cfgChild(p, 10, false) != 15 || p.x != 1:
-        throw "private CFG managed child mismatch"
+        throw Error("Failure", "private CFG managed child mismatch")
     if cfgEscape(10, true).x != 15 || cfgEscape(10, false).x != 10:
-        throw "private CFG escaping result mismatch"
+        throw Error("Failure", "private CFG escaping result mismatch")
     if conditionalEscape(10, true) != 17 || conditionalEscape(10, false) != 25 || afterCall(10) != 14:
-        throw "conditional materialization mismatch"
+        throw Error("Failure", "conditional materialization mismatch")
     if escapedChild(p, 10, true).x != 20 || escapedChild(p, 10, false).x != 1:
-        throw "managed child lifetime mismatch"
+        throw Error("Failure", "managed child lifetime mismatch")
     if cfgArray(10, 1, true) != 62 || cfgArray(10, 0, false) != 62:
-        throw "private CFG array mismatch"
+        throw Error("Failure", "private CFG array mismatch")
     try:
         cfgArray(10, -1, true)
-        throw "expected index error"
+        throw Error("Failure", "expected index error")
     catch err:
         if toString(err) != "array index out of range":
             throw err
     try:
         cfgArray(10, -1, false)
-        throw "expected index error"
+        throw Error("Failure", "expected index error")
     catch err:
         if toString(err) != "array index out of range":
             throw err
     try:
         cfgArray(10, 3, true)
-        throw "expected index error"
+        throw Error("Failure", "expected index error")
     catch err:
         if toString(err) != "array index out of range":
             throw err
     try:
         cfgArray(10, 3, false)
-        throw "expected index error"
+        throw Error("Failure", "expected index error")
     catch err:
         if toString(err) != "array index out of range":
             throw err
     if rootAfterCall(10) != 22:
-        throw "caller root lifetime mismatch"
+        throw Error("Failure", "caller root lifetime mismatch")
     let h = conditionalHolder(p, 10, true)
     let other = conditionalHolder(p, 10, false)
     if h.child.x != 20 || h.label != 15 || other.child.x != 1 || other.label != 11 || twoEscapes(10, true).x != 10 || twoEscapes(10, false).x != 10:
-        throw "managed materialization or multiple escape mismatch"
+        throw Error("Failure", "managed materialization or multiple escape mismatch")
     let a = spawn(cfgWorker, 2)
     let b = spawn(cfgWorker, 3)
     if join(a) != 37 || join(b) != 41:
-        throw "private CFG task mismatch"
+        throw Error("Failure", "private CFG task mismatch")
     println("Private CFG: PASS")

@@ -35,15 +35,15 @@ fn directPhi(x:int)->bool:
 
 fn main():
     if directMutable(4)!=36 || directMutable(0)!=3:
-        throw "mutable root slots failed"
+        throw Error("Failure", "mutable root slots failed")
     let xs=[]int{9,8}
     if directForward(xs)!=9 || directKeep(xs)[1]!=8 || !directChecked(xs,7) || directChecked(xs,10):
-        throw "typed borrow or phi failed"
+        throw Error("Failure", "typed borrow or phi failed")
     var caught=false
     try:
         directChecked([]int{9},7)
-    catch err:string:
+    catch err: Error:
         caught=true
     if !caught || directScalar(4)!=10 || !directPhi(5) || directPhi(11):
-        throw "typed error edge failed"
+        throw Error("Failure", "typed error edge failed")
     println("Direct backend: PASS")

@@ -80,7 +80,7 @@ fn btClientMultiWebPoll(engine: DownloadEngine, state: MultiWebState) -> MultiWe
         if !result.startswith(prefix) || len(result) != len(prefix) + fragment * 2:
             state.done = true
             return state
-        let data = beTryHex(substr(result, len(prefix), len(result) - len(prefix)))
+        let data = beTryHex(result.slice(len(prefix), len(result) - len(prefix)))
         if len(data) != fragment:
             state.done = true
             return state
@@ -212,13 +212,13 @@ fn btClientStartEndpoint(endpoint: string, infoHash: string, peerId: string, tim
     if endpoint.startswith("["):
         let bracket = endpoint.find("]")
         if bracket > 1 && bracket + 2 < len(endpoint) && charAt(endpoint, bracket + 1) == ":":
-            host = substr(endpoint, 1, bracket - 1)
-            port = btDecimalOrInvalid(substr(endpoint, bracket + 2, len(endpoint) - bracket - 2))
+            host = endpoint.slice(1, bracket - 1)
+            port = btDecimalOrInvalid(endpoint.slice(bracket + 2, len(endpoint) - bracket - 2))
     else:
         let colon = endpoint.find(":")
         if colon > 0:
-            host = substr(endpoint, 0, colon)
-            port = btDecimalOrInvalid(substr(endpoint, colon + 1, len(endpoint) - colon - 1))
+            host = endpoint.slice(0, colon)
+            port = btDecimalOrInvalid(endpoint.slice(colon + 1, len(endpoint) - colon - 1))
     if host == "" || port < 1 || port > 65535:
         return btPeerFailure("invalid peer endpoint")
     return btPeerStartConnection(host, port, infoHash, peerId, timeoutMs)
@@ -449,14 +449,20 @@ fn btClientCancelPool(pool: PeerConnectPool):
         i += 1
     pool.pending = 0
 
-fn btClientDownloadWithSeedOptions(torrent: Torrent, destination: string, maxPeers: int, maxTicks: int, connectTimeoutMs: int, refreshTicks: int, dhtMaxQueries: int, seedSeconds: int) -> Result[DownloadReport, DownloadFailure]:
+fn btDownload(torrent: Torrent, destination: string, options: BTDownloadOptions) -> DownloadReport:
+    let maxPeers = options.maxPeers
+    let maxTicks = options.maxTicks
+    let connectTimeoutMs = options.connectTimeoutMs
+    let refreshTicks = options.refreshTicks
+    let dhtMaxQueries = options.dhtMaxQueries
+    let seedSeconds = options.seedSeconds
     if connectTimeoutMs < 1 || connectTimeoutMs > 300000 || refreshTicks < 1 || refreshTicks > 10000000 || dhtMaxQueries < 1 || dhtMaxQueries > 128 || maxPeers < 1 || maxPeers > 1024 || maxTicks < 1 || maxTicks > 1728000 || seedSeconds < 0 || seedSeconds > 86400:
-        return downloadFailure(DownloadError.InvalidOptions( "network limits, timeouts, or seed duration are invalid"), DownloadReport{downloadedBytes: 0, uploadedBytes: 0, discoveredPeers: 0, attemptedPeers: 0, connectedPeers: 0, trackerFailures: 0, peerFailures: 0, expiredRequests: 0, invalidBlocks: 0, pieceHashFailures: 0, diskWriteFailures: 0, resumeWriteFailures: 0, totalBytes: 0, writtenBytes: 0, duplicateRequests: 0, cancelledDuplicates: 0, badPieceCount: 0, reputationEvents: 0, adaptiveWindowChanges: 0, endgame: false})
+        throw downloadFailure(DownloadError.InvalidOptions("network limits, timeouts, or seed duration are invalid"), DownloadReport{downloadedBytes: 0, uploadedBytes: 0, discoveredPeers: 0, attemptedPeers: 0, connectedPeers: 0, trackerFailures: 0, peerFailures: 0, expiredRequests: 0, invalidBlocks: 0, pieceHashFailures: 0, diskWriteFailures: 0, resumeWriteFailures: 0, totalBytes: 0, writtenBytes: 0, duplicateRequests: 0, cancelledDuplicates: 0, badPieceCount: 0, reputationEvents: 0, adaptiveWindowChanges: 0, endgame: false})
     var engine = btDownloadResumeDisk(torrent, destination)
     if engine.ok != true:
-        return downloadFailure(DownloadError.InvalidMetadata( engine.error + engine.lastError), DownloadReport{downloadedBytes: 0, uploadedBytes: 0, discoveredPeers: 0, attemptedPeers: 0, connectedPeers: 0, trackerFailures: 0, peerFailures: 0, expiredRequests: 0, invalidBlocks: 0, pieceHashFailures: 0, diskWriteFailures: 0, resumeWriteFailures: 0, totalBytes: 0, writtenBytes: 0, duplicateRequests: 0, cancelledDuplicates: 0, badPieceCount: 0, reputationEvents: 0, adaptiveWindowChanges: 0, endgame: false})
+        throw downloadFailure(DownloadError.InvalidMetadata(engine.error + engine.lastError), DownloadReport{downloadedBytes: 0, uploadedBytes: 0, discoveredPeers: 0, attemptedPeers: 0, connectedPeers: 0, trackerFailures: 0, peerFailures: 0, expiredRequests: 0, invalidBlocks: 0, pieceHashFailures: 0, diskWriteFailures: 0, resumeWriteFailures: 0, totalBytes: 0, writtenBytes: 0, duplicateRequests: 0, cancelledDuplicates: 0, badPieceCount: 0, reputationEvents: 0, adaptiveWindowChanges: 0, endgame: false})
     if engine.complete == true && seedSeconds == 0:
-        return Result[DownloadReport, DownloadFailure].Ok(DownloadReport{downloadedBytes: engine.completedBytes, uploadedBytes: engine.uploadedBytes, discoveredPeers: 0, attemptedPeers: 0, connectedPeers: 0, trackerFailures: 0, peerFailures: 0, expiredRequests: 0, invalidBlocks: 0, pieceHashFailures: 0, diskWriteFailures: 0, resumeWriteFailures: 0, totalBytes: engine.totalLength, writtenBytes: 0, duplicateRequests: 0, cancelledDuplicates: 0, badPieceCount: 0, reputationEvents: 0, adaptiveWindowChanges: 0, endgame: false})
+        return DownloadReport{downloadedBytes: engine.completedBytes, uploadedBytes: engine.uploadedBytes, discoveredPeers: 0, attemptedPeers: 0, connectedPeers: 0, trackerFailures: 0, peerFailures: 0, expiredRequests: 0, invalidBlocks: 0, pieceHashFailures: 0, diskWriteFailures: 0, resumeWriteFailures: 0, totalBytes: engine.totalLength, writtenBytes: 0, duplicateRequests: 0, cancelledDuplicates: 0, badPieceCount: 0, reputationEvents: 0, adaptiveWindowChanges: 0, endgame: false}
     let peerId = btClientPeerId()
     var peerListHex = ""
     var peer6ListHex = ""
@@ -519,7 +525,7 @@ fn btClientDownloadWithSeedOptions(torrent: Torrent, destination: string, maxPee
                 if len(seedUrls) > 0:
                     let web = btClientWebSeedDownload(torrent, destination)
                     if web.ok == true:
-                        return Result[DownloadReport, DownloadFailure].Ok(DownloadReport{downloadedBytes: web.downloadedBytes, uploadedBytes: 0, discoveredPeers: peerListCount + peer6ListCount, attemptedPeers: pool.attempted, connectedPeers: 0, trackerFailures: trackerFailures, peerFailures: pool.attempted, expiredRequests: 0, invalidBlocks: 0, pieceHashFailures: 0, diskWriteFailures: 0, resumeWriteFailures: 0, totalBytes: 0, writtenBytes: 0, duplicateRequests: 0, cancelledDuplicates: 0, badPieceCount: 0, reputationEvents: 0, adaptiveWindowChanges: 0, endgame: false})
+                        return DownloadReport{downloadedBytes: web.downloadedBytes, uploadedBytes: 0, discoveredPeers: peerListCount + peer6ListCount, attemptedPeers: pool.attempted, connectedPeers: 0, trackerFailures: trackerFailures, peerFailures: pool.attempted, expiredRequests: 0, invalidBlocks: 0, pieceHashFailures: 0, diskWriteFailures: 0, resumeWriteFailures: 0, totalBytes: 0, writtenBytes: 0, duplicateRequests: 0, cancelledDuplicates: 0, badPieceCount: 0, reputationEvents: 0, adaptiveWindowChanges: 0, endgame: false}
                     println("Web seed fallback failed: " + web.error)
                 if !initialDht && dhtAllowed:
                     initialDht = true
@@ -535,8 +541,8 @@ fn btClientDownloadWithSeedOptions(torrent: Torrent, destination: string, maxPee
             var discoveryCategory = "peer-discovery"
             if trackerFailures > 0:
                 discoveryCategory = "tracker"
-            return downloadFailure(downloadErrorFromCategory(discoveryCategory, "all tracker tiers and DHT lookup returned no usable peers. " + trackerErrors), DownloadReport{downloadedBytes: 0, uploadedBytes: 0, discoveredPeers: peerListCount + peer6ListCount, attemptedPeers: pool.attempted, connectedPeers: 0, trackerFailures: trackerFailures, peerFailures: 0, expiredRequests: 0, invalidBlocks: 0, pieceHashFailures: 0, diskWriteFailures: 0, resumeWriteFailures: 0, totalBytes: 0, writtenBytes: 0, duplicateRequests: 0, cancelledDuplicates: 0, badPieceCount: 0, reputationEvents: 0, adaptiveWindowChanges: 0, endgame: false})
-        return downloadFailure(DownloadError.PeerConnection( "could not connect to discovered peers; last error: " + pool.lastError), DownloadReport{downloadedBytes: 0, uploadedBytes: 0, discoveredPeers: peerListCount + peer6ListCount, attemptedPeers: pool.attempted, connectedPeers: 0, trackerFailures: trackerFailures, peerFailures: pool.attempted, expiredRequests: 0, invalidBlocks: 0, pieceHashFailures: 0, diskWriteFailures: 0, resumeWriteFailures: 0, totalBytes: 0, writtenBytes: 0, duplicateRequests: 0, cancelledDuplicates: 0, badPieceCount: 0, reputationEvents: 0, adaptiveWindowChanges: 0, endgame: false})
+            throw downloadFailure(downloadErrorFromCategory(discoveryCategory, "all tracker tiers and DHT lookup returned no usable peers. " + trackerErrors), DownloadReport{downloadedBytes: 0, uploadedBytes: 0, discoveredPeers: peerListCount + peer6ListCount, attemptedPeers: pool.attempted, connectedPeers: 0, trackerFailures: trackerFailures, peerFailures: 0, expiredRequests: 0, invalidBlocks: 0, pieceHashFailures: 0, diskWriteFailures: 0, resumeWriteFailures: 0, totalBytes: 0, writtenBytes: 0, duplicateRequests: 0, cancelledDuplicates: 0, badPieceCount: 0, reputationEvents: 0, adaptiveWindowChanges: 0, endgame: false})
+        throw downloadFailure(DownloadError.PeerConnection("could not connect to discovered peers; last error: " + pool.lastError), DownloadReport{downloadedBytes: 0, uploadedBytes: 0, discoveredPeers: peerListCount + peer6ListCount, attemptedPeers: pool.attempted, connectedPeers: 0, trackerFailures: trackerFailures, peerFailures: pool.attempted, expiredRequests: 0, invalidBlocks: 0, pieceHashFailures: 0, diskWriteFailures: 0, resumeWriteFailures: 0, totalBytes: 0, writtenBytes: 0, duplicateRequests: 0, cancelledDuplicates: 0, badPieceCount: 0, reputationEvents: 0, adaptiveWindowChanges: 0, endgame: false})
     var activePeerCount: int = len(peerFds)
     println("Active peer connections: " + toString(activePeerCount))
     engine.wallClockRequests = true
@@ -851,16 +857,16 @@ fn btClientDownloadWithSeedOptions(torrent: Torrent, destination: string, maxPee
     if engine.complete != true && len(btClientWebSeedUrls(torrent)) > 0:
         let web = btClientWebSeedDownload(torrent, destination)
         if web.ok == true:
-            return Result[DownloadReport, DownloadFailure].Ok(DownloadReport{downloadedBytes: web.downloadedBytes, uploadedBytes: engine.uploadedBytes, discoveredPeers: peerListCount + peer6ListCount, attemptedPeers: pool.attempted, connectedPeers: pool.connected, trackerFailures: trackerFailures, peerFailures: pool.attempted - pool.connected, expiredRequests: engine.failures.expiredRequests, invalidBlocks: engine.failures.invalidBlocks, pieceHashFailures: engine.failures.pieceHashFailures, diskWriteFailures: engine.failures.diskWriteFailures, resumeWriteFailures: engine.failures.resumeWriteFailures, totalBytes: 0, writtenBytes: 0, duplicateRequests: 0, cancelledDuplicates: 0, badPieceCount: 0, reputationEvents: 0, adaptiveWindowChanges: 0, endgame: false})
+            return DownloadReport{downloadedBytes: web.downloadedBytes, uploadedBytes: engine.uploadedBytes, discoveredPeers: peerListCount + peer6ListCount, attemptedPeers: pool.attempted, connectedPeers: pool.connected, trackerFailures: trackerFailures, peerFailures: pool.attempted - pool.connected, expiredRequests: engine.failures.expiredRequests, invalidBlocks: engine.failures.invalidBlocks, pieceHashFailures: engine.failures.pieceHashFailures, diskWriteFailures: engine.failures.diskWriteFailures, resumeWriteFailures: engine.failures.resumeWriteFailures, totalBytes: 0, writtenBytes: 0, duplicateRequests: 0, cancelledDuplicates: 0, badPieceCount: 0, reputationEvents: 0, adaptiveWindowChanges: 0, endgame: false}
         println("Web seed fallback failed: " + web.error)
     if engine.complete == true:
         if engine.webVerifiedPieces > 0:
             println("Shared scheduler: completed with " + toString(engine.webVerifiedPieces) + " HTTP pieces and " + toString(engine.blocksReceived) + " TCP blocks")
-        return Result[DownloadReport, DownloadFailure].Ok(DownloadReport{downloadedBytes: engine.writtenBytes, uploadedBytes: engine.uploadedBytes, discoveredPeers: peerListCount + peer6ListCount, attemptedPeers: pool.attempted, connectedPeers: pool.connected, trackerFailures: trackerFailures, peerFailures: pool.attempted - pool.connected, expiredRequests: engine.failures.expiredRequests, invalidBlocks: engine.failures.invalidBlocks, pieceHashFailures: engine.failures.pieceHashFailures, diskWriteFailures: engine.failures.diskWriteFailures, resumeWriteFailures: engine.failures.resumeWriteFailures, totalBytes: engine.totalLength, writtenBytes: 0, duplicateRequests: engine.duplicateRequests, cancelledDuplicates: engine.cancelledDuplicates, badPieceCount: engine.failures.badPieceCount, reputationEvents: engine.reputationEvents, adaptiveWindowChanges: engine.adaptiveWindowChanges, endgame: engine.endgame})
+        return DownloadReport{downloadedBytes: engine.writtenBytes, uploadedBytes: engine.uploadedBytes, discoveredPeers: peerListCount + peer6ListCount, attemptedPeers: pool.attempted, connectedPeers: pool.connected, trackerFailures: trackerFailures, peerFailures: pool.attempted - pool.connected, expiredRequests: engine.failures.expiredRequests, invalidBlocks: engine.failures.invalidBlocks, pieceHashFailures: engine.failures.pieceHashFailures, diskWriteFailures: engine.failures.diskWriteFailures, resumeWriteFailures: engine.failures.resumeWriteFailures, totalBytes: engine.totalLength, writtenBytes: 0, duplicateRequests: engine.duplicateRequests, cancelledDuplicates: engine.cancelledDuplicates, badPieceCount: engine.failures.badPieceCount, reputationEvents: engine.reputationEvents, adaptiveWindowChanges: engine.adaptiveWindowChanges, endgame: engine.endgame}
     var stopError = "download stopped after inactivity or peer disconnection; verified pieces were saved for resume"
     if engine.lastError != "":
         stopError = engine.lastErrorCategory + ": " + engine.lastError
-    return downloadFailure(downloadErrorFromCategory(engine.lastErrorCategory, stopError), DownloadReport{downloadedBytes: engine.completedBytes, uploadedBytes: engine.uploadedBytes, discoveredPeers: peerListCount + peer6ListCount, attemptedPeers: pool.attempted, connectedPeers: pool.connected, trackerFailures: trackerFailures, peerFailures: pool.attempted - pool.connected, expiredRequests: engine.failures.expiredRequests, invalidBlocks: engine.failures.invalidBlocks, pieceHashFailures: engine.failures.pieceHashFailures, diskWriteFailures: engine.failures.diskWriteFailures, resumeWriteFailures: engine.failures.resumeWriteFailures, totalBytes: engine.totalLength, writtenBytes: engine.writtenBytes, duplicateRequests: engine.duplicateRequests, cancelledDuplicates: engine.cancelledDuplicates, badPieceCount: engine.failures.badPieceCount, reputationEvents: engine.reputationEvents, adaptiveWindowChanges: engine.adaptiveWindowChanges, endgame: engine.endgame})
+    throw downloadFailure(downloadErrorFromCategory(engine.lastErrorCategory, stopError), DownloadReport{downloadedBytes: engine.completedBytes, uploadedBytes: engine.uploadedBytes, discoveredPeers: peerListCount + peer6ListCount, attemptedPeers: pool.attempted, connectedPeers: pool.connected, trackerFailures: trackerFailures, peerFailures: pool.attempted - pool.connected, expiredRequests: engine.failures.expiredRequests, invalidBlocks: engine.failures.invalidBlocks, pieceHashFailures: engine.failures.pieceHashFailures, diskWriteFailures: engine.failures.diskWriteFailures, resumeWriteFailures: engine.failures.resumeWriteFailures, totalBytes: engine.totalLength, writtenBytes: engine.writtenBytes, duplicateRequests: engine.duplicateRequests, cancelledDuplicates: engine.cancelledDuplicates, badPieceCount: engine.failures.badPieceCount, reputationEvents: engine.reputationEvents, adaptiveWindowChanges: engine.adaptiveWindowChanges, endgame: engine.endgame})
 
 
 # Typed, named-field option record and fallible download result.
@@ -966,15 +972,5 @@ struct DownloadFailure:
     error: DownloadError
     report: DownloadReport
 
-fn downloadFailure(error: DownloadError, report: DownloadReport) -> Result[DownloadReport, DownloadFailure]:
-    return Result[DownloadReport, DownloadFailure].Err(DownloadFailure{error: error, report: report})
-
-fn btDownloadResult(torrent: Torrent, destination: string, options: BTDownloadOptions) -> Result[DownloadReport, DownloadFailure]:
-    return btClientDownloadWithSeedOptions(torrent, destination, options.maxPeers, options.maxTicks, options.connectTimeoutMs, options.refreshTicks, options.dhtMaxQueries, options.seedSeconds)
-
-fn btDownload(torrent: Torrent, destination: string, options: BTDownloadOptions) -> DownloadReport:
-    match btDownloadResult(torrent, destination, options):
-        Ok(report):
-            return report
-        Err(failure):
-            throw failure
+fn downloadFailure(error: DownloadError, report: DownloadReport) -> DownloadFailure:
+    return DownloadFailure{error: error, report: report}

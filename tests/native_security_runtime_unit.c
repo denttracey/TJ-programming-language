@@ -7,8 +7,9 @@ static void take_error(void) { require(tj_has_error(), "expected exception"); (v
 static void take_error_message(const char *message) {
     require(tj_has_error(), "expected exception");
     V *error = tj_take_error();
-    require(error && error->tag == S && error->text_len == strlen(message) &&
-                !memcmp(error->x.s, message, error->text_len), message);
+    require(error && error->tag == TJ_ERROR_VALUE, "expected typed error");
+    V *text = tj_error_message(error);
+    require(text->text_len == strlen(message) && !memcmp(text->x.s, message, text->text_len), message);
 }
 /* The listener is nonblocking. A successful connect does not guarantee
  * the accept queue has been populated at the instant of the next call.

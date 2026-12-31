@@ -1,11 +1,11 @@
 fn main():
     let data = bytes.fromhex("00ff00ff")
     if data.hex() != "00ff00ff" || data.find(bytes.fromhex("ff00")) != 1 || data.count(bytes.fromhex("00ff")) != 2:
-        throw "binary search failed"
+        throw Error("Failure", "binary search failed")
     if !data.startswith(bytes.fromhex("00")) || !data.endswith(bytes.fromhex("ff")) || data.find("x".encode()) != -1:
-        throw "binary prefix or suffix failed"
+        throw Error("Failure", "binary prefix or suffix failed")
     if data.slice(1, 2).concat("TJ".encode()).hex() != "ff00544a" || "TJ".encode().decode() != "TJ":
-        throw "binary conversion failed"
+        throw Error("Failure", "binary conversion failed")
     if data.count(bytes.fromhex("")) != 5:
-        throw "empty count failed"
+        throw Error("Failure", "empty count failed")
     println("Python-style binary methods: PASS")

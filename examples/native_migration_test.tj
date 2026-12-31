@@ -12,7 +12,7 @@ fn migrating(work: MigrationWork) -> int:
         let scratch = []string{"held", intToString(i)}
         taskYield()
         if payload[0] != "migration" || payload[1] != intToString(work.id) || scratch[1] != intToString(i):
-            throw "migrated GC roots lost"
+            throw Error("Failure", "migrated GC roots lost")
         mutexUnlock(work.mutex)
         taskYield()
         i += 1
@@ -34,6 +34,6 @@ fn main():
         sum += join(taskAt(tasks, i))
         i += 1
     if sum != 496:
-        throw "migration checksum mismatch"
+        throw Error("Failure", "migration checksum mismatch")
     mutexDestroy(mutex)
     println("Migrating tasks, mutex ownership and live roots: PASS checksum=496")

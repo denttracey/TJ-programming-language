@@ -46,7 +46,7 @@ fn main():
     let t=makeClass(43,"class reference")
     let e=escaping(21)
     if p.a != -17 || !p.b || p.f != 3.5 || p.text != "retained" || local(11)!=19 || t.a!=43 || t.b!=44 || t.c!="class reference" || e.a!=21 || e.b!=7 || loopLocal(10)!=115:
-        throw "constructor mismatch"
+        throw Error("Failure", "constructor mismatch")
     println("Typed constructor: PASS")
 '''
 FLAGS=('TJ_COMPILER_SCALAR_CONSTRUCTOR_IR','TJ_COMPILER_SCALAR_FIELD_IR','TJ_COMPILER_DIRECT_FIELDS','TJ_COMPILER_CLASS_NULL_REUSE','TJ_COMPILER_LOOP_ROOT_LIFETIME')

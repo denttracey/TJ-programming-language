@@ -1059,12 +1059,12 @@ private fn validArity(cmd:string,n:int)->bool:
 # Convert nulls inside nested RESP2 replies as well as top-level replies.
 private fn resp3Part(reply:bytes,start:int,depth:int)->[]bytes:
     if depth>16 || start>=len(reply):
-        throw "Invalid internal Redis reply"
+        throw Error("Failure", "Invalid internal Redis reply")
     var end=start
     while end+1<len(reply) && !(reply[end]==13 && reply[end+1]==10):
         end+=1
     if end+1>=len(reply):
-        throw "Invalid internal Redis reply line"
+        throw Error("Failure", "Invalid internal Redis reply line")
     let next=end+2
     let tag=reply[start]
     if tag!=36 && tag!=42:
@@ -1074,7 +1074,7 @@ private fn resp3Part(reply:bytes,start:int,depth:int)->[]bytes:
         return ["_\r\n".encode(),toString(next).encode()]
     if tag==36:
         if count>len(reply)-next-2:
-            throw "Invalid internal Redis bulk reply"
+            throw Error("Failure", "Invalid internal Redis bulk reply")
         return [bytesSlice(reply,start,next+count+2-start),toString(next+count+2).encode()]
     let out=bytearray()
     out.extend(bytesSlice(reply,start,next-start))
@@ -1096,7 +1096,7 @@ private fn formatReply(protocol:int,cmd:string,reply:bytes)->bytes:
         while end+1<len(reply) && reply[end]!=13:
             end+=1
         if end+2>len(reply)-2:
-            throw "Invalid internal INFO reply"
+            throw Error("Failure", "Invalid internal INFO reply")
         let body=bytesSlice(reply,end+2,len(reply)-end-4)
         return ("="+toString(len(body)+4)+"\r\ntxt:").encode().concat(body).concat("\r\n".encode())
     let converted=redis::resp3Part(reply,0,0)
@@ -1241,7 +1241,7 @@ fn dispatch(db:redis::Database,client:redis::Client,args:[]bytes)->bytes:
 
 private fn request(args:[]bytes)->bytes:
     if len(args)>1024:
-        throw "Redis AOF preview command exceeds 1024 arguments"
+        throw Error("Failure", "Redis AOF preview command exceeds 1024 arguments")
     let out=bytearray()
     out.extend(("*"+toString(len(args))+"\r\n").encode())
     for arg in args:
@@ -1277,15 +1277,15 @@ fn saveAof(db:redis::Database,path:string):
                 if entry.kind=="hash":
                     push(args,entry.fields[field])
         else:
-            throw "Unsupported Redis value for AOF"
+            throw Error("Failure", "Unsupported Redis value for AOF")
         let encoded=redis::request(args)
         if len(encoded)>1048576-len(out):
-            throw "Redis AOF preview exceeds 1 MiB"
+            throw Error("Failure", "Redis AOF preview exceeds 1 MiB")
         out.extend(encoded)
         if entry.expires!=0:
             let expiry=redis::request(["PEXPIREAT".encode(),bytesFromHex(key),toString(entry.expires).encode()])
             if len(expiry)>1048576-len(out):
-                throw "Redis AOF preview exceeds 1 MiB"
+                throw Error("Failure", "Redis AOF preview exceeds 1 MiB")
             out.extend(expiry)
     privateFileReplace(path,out.freeze())
 
@@ -1298,12 +1298,12 @@ fn loadAof(path:string)->redis::Database:
     while pos<len(data):
         let frame=redis::parse(bytesSlice(data,pos,len(data)-pos))
         if frame.status!=1 || len(frame.args)<1:
-            throw "Invalid Redis AOF frame"
+            throw Error("Failure", "Invalid Redis AOF frame")
         let cmd=redis::commandName(frame.args[0])
         if cmd!="set" && cmd!="hset" && cmd!="rpush" && cmd!="sadd" && cmd!="pexpireat":
-            throw "Unsupported Redis AOF command"
+            throw Error("Failure", "Unsupported Redis AOF command")
         let reply=redis::execute(db,frame.args)
         if len(reply)==0 || reply[0]==45:
-            throw "Invalid Redis AOF command"
+            throw Error("Failure", "Invalid Redis AOF command")
         pos+=frame.consumed
     return db

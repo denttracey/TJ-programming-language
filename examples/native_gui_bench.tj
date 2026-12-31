@@ -1,11 +1,12 @@
 import "lib/gui"
 
 fn main():
-    let n=parseInt(arg(0))
+    let argv = args()
+    let n=parseInt(argv[0])
     if n<1 || n>100000:
-        throw "invalid benchmark count"
+        throw Error("Failure", "invalid benchmark count")
     let window=gui::openWindow("TJ native GUI benchmark",320,180)
-    try:
+    with gui::close():
         let layout=gui::column(12,12,280,8)
         let label=gui::label(layout,"ready")
         let progress=gui::progress(layout,0)
@@ -18,13 +19,11 @@ fn main():
             let value="update "+toString(i)
             let number=i%101
             if !gui::set(label,value) || gui::get(label)!=value:
-                throw "GUI benchmark text mismatch"
+                throw Error("Failure", "GUI benchmark text mismatch")
             gui::setProgress(progress,number)
             if gui::getProgress(progress)!=number:
-                throw "GUI benchmark progress mismatch"
+                throw Error("Failure", "GUI benchmark progress mismatch")
             gui::pollNow()
             checksum+=number
             i+=1
         println("BENCH",n,checksum,monotonicMillis()-start)
-    finally:
-        gui::close()

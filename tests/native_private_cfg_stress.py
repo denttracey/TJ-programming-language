@@ -33,7 +33,7 @@ for n in (-11,0,7,101):
                 expected+=sum(a)+a[idx]
                 source+=f'    checksum += cfgArray({n}, {literal}, {tf})\n'
             else:
-                source+=f'    try:\n        cfgArray({n}, {literal}, {tf})\n        throw "expected bounds error"\n    catch err:\n        if toString(err) != "array index out of range":\n            throw err\n'
+                source+=f'    try:\n        cfgArray({n}, {literal}, {tf})\n        throw Error("Failure", "expected bounds error")\n    catch err:\n        if toString(err) != "array index out of range":\n            throw err\n'
             expected+=n+7 if flag else n+15
             source+=f'    checksum += conditionalEscape({n}, {tf})\n'
             cases+=2

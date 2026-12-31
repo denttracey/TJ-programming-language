@@ -44,7 +44,7 @@ NEG=[
  'fn fail() -> (int,int,int):\n    return 1,2\n',
  'fn fail() -> int:\n    return 1,2\n',
  'struct Bad:\n    field: []Missing\n',
- 'fn bad() -> Missing:\n    throw "bad"\n',
+ 'fn bad() -> Missing:\n    throw Error("Failure", "bad")\n',
  'fn bad(x: map[string][]Missing):\n    println(x)\n',
  'fn main():\n    let x = []Missing{}\n',
  'fn main():\n    let x: map[string]int = {"a":"wrong"}\n',

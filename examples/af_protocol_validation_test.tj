@@ -4,12 +4,12 @@ fn main():
     let bad = btTextHex("d1:rd2:id20:")+node+btTextHex("5:nodes1:xe1:t2:TJ1:y1:re")
     let valid = btTextHex("d1:rd2:id20:")+node+btTextHex("e1:t2:TJ1:y1:re")
     if dhtParseReply(bad,"544a").ok || !dhtParseReply(valid,"544a").ok || dhtParseReply(valid,"").ok:
-        throw "DHT reply validation"
+        throw Error("Failure", "DHT reply validation")
     if btClientMergeCompact("", "00", -9223372036854775807, 1) != "":
-        throw "compact width validation"
+        throw Error("Failure", "compact width validation")
     if btPeerPexDecode(0,btTextHex("d1:md6:ut_pexi1eee"),true).ok:
-        throw "private PEX"
+        throw Error("Failure", "private PEX")
     let idle = btDhtIdle()
     if !idle.done || !btDhtAsyncCancel(idle).done:
-        throw "DHT idle cancellation"
+        throw Error("Failure", "DHT idle cancellation")
     println("typed discovery validation: PASS")

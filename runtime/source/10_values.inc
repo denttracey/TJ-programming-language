@@ -1108,18 +1108,19 @@ static int eq(V *a, V *b) {
         return a == b;
     }
 }
-V *tj_raise_library_error(V *code, V *message) {
+V *tj_error_value(V *code, V *message) {
     if (!code || code->tag != S || !message || message->tag != S)
-        return tj_throw(tj_string("raiseError expects a code and message"));
+        return tj_throw(tj_string("Error expects a code and message"));
     V *error = make(TJ_ERROR_VALUE);
     error->x.error.code = code;
     error->x.error.message = message;
-    return tj_throw(error);
+    return error;
 }
 
 static V *tj_builtin_error(const char *code, const char *message) {
-    return tj_raise_library_error(tj_string_copy(code, strlen(code)),
-                                  tj_string_copy(message, strlen(message)));
+    V *value = tj_error_value(tj_string_copy(code, strlen(code)),
+                              tj_string_copy(message, strlen(message)));
+    return tj_throw(value);
 }
 
 V *tj_error_code(V *error) {

@@ -14,7 +14,7 @@ struct Listener:
 
 fn deadline(timeoutMs: int) -> int:
     if timeoutMs<1 || timeoutMs>120000:
-        throw "invalid TCP timeout"
+        throw Error("Failure", "invalid TCP timeout")
     return monotonicMillis()+timeoutMs
 
 fn waitReady(fd: int, mask: int, until: int):
@@ -29,14 +29,14 @@ fn connect(host: string, port: int, timeoutMs: int) -> tcp::Stream:
     let until = tcp::deadline(timeoutMs)
     let fd = tcpConnectStart(host,port)
     if fd<0:
-        throw "TCP numeric endpoint connection failed"
+        throw Error("Failure", "TCP numeric endpoint connection failed")
     try:
         var state = tcpConnectStatus(fd)
         while state==0:
             tcp::waitReady(fd,2,until)
             state = tcpConnectStatus(fd)
         if state!=1:
-            throw "TCP connect failed"
+            throw Error("Failure", "TCP connect failed")
         return tcp::Stream{fd:fd,tlsHandle:0}
     catch err:
         tcpClose(fd)
@@ -45,11 +45,11 @@ fn connect(host: string, port: int, timeoutMs: int) -> tcp::Stream:
 fn listenLocal(port: int) -> tcp::Listener:
     let fd = tcpListenLocal(port,64)
     if fd<0:
-        throw "TCP listen failed"
+        throw Error("Failure", "TCP listen failed")
     let actual = tcpLocalPort(fd)
     if actual<1:
         tcpClose(fd)
-        throw "TCP local port failed"
+        throw Error("Failure", "TCP local port failed")
     return tcp::Listener{fd:fd,port:actual}
 
 fn accept(listener: tcp::Listener, until: int) -> tcp::Stream:
@@ -58,7 +58,7 @@ fn accept(listener: tcp::Listener, until: int) -> tcp::Stream:
         if fd>=0:
             return tcp::Stream{fd:fd,tlsHandle:0}
         if fd!=-2:
-            throw "TCP accept failed"
+            throw Error("Failure", "TCP accept failed")
         tcp::waitReady(listener.fd,1,until)
     throw tcp::Timeout.Expired("accept")
 
@@ -94,7 +94,7 @@ fn sendAll(stream: tcp::Stream, data: bytes, until: int):
         else:
             n=tcpSendSomeBytes(stream.fd,data,offset)
         if n<0:
-            throw "TCP send failed"
+            throw Error("Failure", "TCP send failed")
         if n==0:
             tcp::waitReady(stream.fd,2,until)
         else:
@@ -103,7 +103,7 @@ fn sendAll(stream: tcp::Stream, data: bytes, until: int):
 # Returns -1 for EOF or receive error, otherwise positive progress.
 fn readInto(stream: tcp::Stream, buffer: bytearray, maximum: int, until: int) -> int:
     if maximum<1 || maximum>1048576:
-        throw "invalid TCP read size"
+        throw Error("Failure", "invalid TCP read size")
     while monotonicMillis()<until:
         var n = 0
         if stream.tlsHandle>0:
@@ -115,7 +115,7 @@ fn readInto(stream: tcp::Stream, buffer: bytearray, maximum: int, until: int) ->
                 tcp::waitReady(stream.fd,mask,until)
                 continue
             if n==-4:
-                throw "TLS receive failed"
+                throw Error("Failure", "TLS receive failed")
         else:
             n=tcpRecvInto(stream.fd,buffer,maximum)
         if n!=0:
@@ -125,11 +125,11 @@ fn readInto(stream: tcp::Stream, buffer: bytearray, maximum: int, until: int) ->
 
 fn receiveExact(stream: tcp::Stream, count: int, until: int) -> bytes:
     if count<0 || count>1048576:
-        throw "invalid TCP exact read size"
+        throw Error("Failure", "invalid TCP exact read size")
     let buffer = bytearray()
     while len(buffer)<count:
         if tcp::readInto(stream,buffer,count-len(buffer),until)<0:
-            throw "TCP premature EOF"
+            throw Error("Failure", "TCP premature EOF")
     return buffer.freeze()
 
 # A quiet listening socket is not an application error.
@@ -144,34 +144,32 @@ fn acceptMaybe(listener: tcp::Listener, timeoutMs: int) -> tcp::Stream:
 fn resolve(host: string, timeoutMs: int) -> []string:
     let until = tcp::deadline(timeoutMs)
     if len(host)<1 || len(host)>253:
-        throw "invalid DNS host"
+        throw Error("Failure", "invalid DNS host")
     for c in host.encode():
         if !((c>=48 && c<=57) || (c>=65 && c<=90) || (c>=97 && c<=122) || c==45 || c==46 || c==58):
-            throw "invalid DNS host"
+            throw Error("Failure", "invalid DNS host")
     let job = netJobStart(4,host,0,"",timeoutMs)
     if job<1:
-        throw "DNS worker unavailable"
-    try:
+        throw Error("Failure", "DNS worker unavailable")
+    with netJobCancel(job):
         while monotonicMillis()<until:
             let result = netJobPoll(job)
             if result.startswith("D"):
                 if len(result)==1:
-                    throw "DNS resolution failed"
+                    throw Error("Failure", "DNS resolution failed")
                 let values: []string = []string{}
                 let seen: map[string]bool = {}
-                for address in split(bytesFromHex(substr(result,1,len(result)-1)).decode(),"\n"):
+                for address in split(bytesFromHex(result.slice(1, len(result)-1)).decode(),"\n"):
                     if len(address)>0 && !mapHas(seen,address):
                         seen[address]=true
                         push(values,address)
                 if len(values)==0:
-                    throw "DNS resolution failed"
+                    throw Error("Failure", "DNS resolution failed")
                 return values
             if result!="P":
-                throw "DNS resolution failed"
+                throw Error("Failure", "DNS resolution failed")
             tcpPollMany([]int{-1},[]int{0},5)
         throw tcp::Timeout.Expired("DNS")
-    finally:
-        netJobCancel(job)
 
 fn connectHost(host: string, port: int, timeoutMs: int) -> tcp::Stream:
     let until = tcp::deadline(timeoutMs)
@@ -191,4 +189,4 @@ fn connectHost(host: string, port: int, timeoutMs: int) -> tcp::Stream:
             if taskCancelled():
                 throw err
         i+=1
-    throw "DNS endpoints connection failed"
+    throw Error("Failure", "DNS endpoints connection failed")

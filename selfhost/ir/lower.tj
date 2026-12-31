@@ -22,7 +22,7 @@ fn sirExprResult(f:SIRFunction,id:int,typ:string)->int:
         else:
             code=17+sirTypeArenaID(f.typeArena,typ)
     if id< -1 || id>=4294967295 || code<0 || code>=2147483648:
-        throw "invalid lowering expression result"
+        throw Error("Failure", "invalid lowering expression result")
     return code*4294967296+id+1
 
 fn sirExprID(result:int)->int:

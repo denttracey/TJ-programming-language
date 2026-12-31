@@ -33,7 +33,7 @@ private fn hex4(data: bytes, pos: int) -> int:
     while i<4:
         let digit = json::hex(json::at(data,pos+i))
         if digit<0:
-            throw "invalid JSON Unicode escape"
+            throw Error("Failure", "invalid JSON Unicode escape")
         v=v*16+digit
         i+=1
     return v
@@ -59,15 +59,15 @@ private fn utf8(data: bytes, pos: int) -> int:
         if lead==244:
             high=143
     else:
-        throw "invalid JSON UTF-8"
+        throw Error("Failure", "invalid JSON UTF-8")
     let second = json::at(data,pos+1)
     if second<low || second>high:
-        throw "invalid JSON UTF-8"
+        throw Error("Failure", "invalid JSON UTF-8")
     var i = 2
     while i<n:
         let c = json::at(data,pos+i)
         if c<128 || c>191:
-            throw "invalid JSON UTF-8"
+            throw Error("Failure", "invalid JSON UTF-8")
         i+=1
     return pos+n
 
@@ -78,7 +78,7 @@ private fn quoted(data: bytes, pos: int) -> int:
         if c==34:
             return i+1
         if c<32:
-            throw "invalid JSON string control"
+            throw Error("Failure", "invalid JSON string control")
         if c==92:
             i+=1
             let esc = json::at(data,i)
@@ -87,22 +87,22 @@ private fn quoted(data: bytes, pos: int) -> int:
                 i+=5
                 if scalar>=55296 && scalar<=56319:
                     if json::at(data,i)!=92 || json::at(data,i+1)!=117:
-                        throw "unpaired JSON surrogate"
+                        throw Error("Failure", "unpaired JSON surrogate")
                     let next = json::hex4(data,i+2)
                     if next<56320 || next>57343:
-                        throw "unpaired JSON surrogate"
+                        throw Error("Failure", "unpaired JSON surrogate")
                     i+=6
                 elif scalar>=56320 && scalar<=57343:
-                    throw "unpaired JSON surrogate"
+                    throw Error("Failure", "unpaired JSON surrogate")
             else:
                 if esc!=34 && esc!=92 && esc!=47 && esc!=98 && esc!=102 && esc!=110 && esc!=114 && esc!=116:
-                    throw "invalid JSON escape"
+                    throw Error("Failure", "invalid JSON escape")
                 i+=1
         elif c>=128:
             i=json::utf8(data,i)
         else:
             i+=1
-    throw "unterminated JSON string"
+    throw Error("Failure", "unterminated JSON string")
 
 private fn digit(c: int) -> bool:
     return c>=48 && c<=57
@@ -112,7 +112,7 @@ private fn digits(data: bytes, pos: int) -> int:
     while json::digit(json::at(data,i)):
         i+=1
     if i==pos:
-        throw "invalid JSON number"
+        throw Error("Failure", "invalid JSON number")
     return i
 
 private fn number(data: bytes, pos: int) -> int:
@@ -134,7 +134,7 @@ private fn number(data: bytes, pos: int) -> int:
 
 private fn value(data: bytes, pos: int, depth: int) -> int:
     if depth>64:
-        throw "JSON nesting limit"
+        throw Error("Failure", "JSON nesting limit")
     var i = json::space(data,pos)
     let c = json::at(data,i)
     if c==34:
@@ -148,7 +148,7 @@ private fn value(data: bytes, pos: int, depth: int) -> int:
     if c==110 && bytesSlice(data,i,4)=="null".encode():
         return i+4
     if c!=91 && c!=123:
-        throw "invalid JSON value"
+        throw Error("Failure", "invalid JSON value")
     var closing = 93
     if c==123:
         closing=125
@@ -158,38 +158,38 @@ private fn value(data: bytes, pos: int, depth: int) -> int:
     while i<len(data):
         if c==123:
             if json::at(data,i)!=34:
-                throw "JSON object requires a string key"
+                throw Error("Failure", "JSON object requires a string key")
             i=json::space(data,json::quoted(data,i))
             if json::at(data,i)!=58:
-                throw "JSON object requires colon"
+                throw Error("Failure", "JSON object requires colon")
             i+=1
         i=json::space(data,json::value(data,i,depth+1))
         if json::at(data,i)==closing:
             return i+1
         if json::at(data,i)!=44:
-            throw "JSON requires comma or closing delimiter"
+            throw Error("Failure", "JSON requires comma or closing delimiter")
         i=json::space(data,i+1)
-    throw "unterminated JSON container"
+    throw Error("Failure", "unterminated JSON container")
 
 fn parse(data: bytes) -> json::Document:
     if len(data)>1048576:
-        throw "JSON document too large"
+        throw Error("Failure", "JSON document too large")
     let end = json::space(data,json::value(data,0,0))
     if end!=len(data):
-        throw "trailing JSON data"
+        throw Error("Failure", "trailing JSON data")
     return json::Document{source:data}
 
 fn valid(data: bytes) -> bool:
     try:
         json::parse(data)
         return true
-    catch err: string:
+    catch err: Error:
         return false
 
 fn quote(text: string) -> bytes:
     let data = text.encode()
     if len(data)>131072:
-        throw "JSON string too large"
+        throw Error("Failure", "JSON string too large")
     let out = bytearray()
     out.append(34)
     var i = 0
@@ -283,29 +283,29 @@ private fn decodeQuoted(data: bytes, start: int, end: int) -> string:
 
 fn stringValue(doc: json::Document) -> string:
     if json::kind(doc)!="string":
-        throw "JSON string required"
+        throw Error("Failure", "JSON string required")
     let start = json::space(doc.source,0)
     return json::decodeQuoted(doc.source,start,json::quoted(doc.source,start))
 
 fn numberText(doc: json::Document) -> string:
     if json::kind(doc)!="number":
-        throw "JSON number required"
+        throw Error("Failure", "JSON number required")
     let start = json::space(doc.source,0)
     return bytesSlice(doc.source,start,json::number(doc.source,start)-start).decode()
 
 fn boolValue(doc: json::Document) -> bool:
     if json::kind(doc)!="bool":
-        throw "JSON boolean required"
+        throw Error("Failure", "JSON boolean required")
     return doc.source[json::space(doc.source,0)]==116
 
 fn items(doc: json::Document) -> []json::Document:
     if json::kind(doc)!="array":
-        throw "JSON array required"
+        throw Error("Failure", "JSON array required")
     let out: []json::Document = []json::Document{}
     var i = json::space(doc.source,json::space(doc.source,0)+1)
     while doc.source[i]!=93:
         if len(out)>=4096:
-            throw "JSON array materialization limit"
+            throw Error("Failure", "JSON array materialization limit")
         let end = json::value(doc.source,i,1)
         push(out,json::Document{source:bytesSlice(doc.source,i,end-i)})
         i=json::space(doc.source,end)
@@ -323,7 +323,7 @@ fn orderedMembers(doc: json::Document) -> []json::Member:
 
 private fn collectMembers(doc: json::Document, unique: bool) -> []json::Member:
     if json::kind(doc)!="object":
-        throw "JSON object required"
+        throw Error("Failure", "JSON object required")
     let out: []json::Member = []json::Member{}
     let seen: map[string]bool = {}
     var i = json::space(doc.source,json::space(doc.source,0)+1)
@@ -331,10 +331,10 @@ private fn collectMembers(doc: json::Document, unique: bool) -> []json::Member:
         let keyEnd = json::quoted(doc.source,i)
         let key = json::decodeQuoted(doc.source,i,keyEnd)
         if len(out)>=4096:
-            throw "JSON object member limit"
+            throw Error("Failure", "JSON object member limit")
         if unique:
             if mapHas(seen,key):
-                throw "duplicate JSON key"
+                throw Error("Failure", "duplicate JSON key")
             seen[key]=true
         i=json::space(doc.source,json::space(doc.source,keyEnd)+1)
         let end = json::value(doc.source,i,1)
@@ -346,14 +346,14 @@ private fn collectMembers(doc: json::Document, unique: bool) -> []json::Member:
 
 fn array(values: []json::Document) -> json::Document:
     if len(values)>4096:
-        throw "JSON array materialization limit"
+        throw Error("Failure", "JSON array materialization limit")
     let out = bytearray()
     out.append(91)
     var first = true
     for doc in values:
         json::parse(doc.source)
         if len(out)+len(doc.source)>1048574:
-            throw "JSON document too large"
+            throw Error("Failure", "JSON document too large")
         if !first:
             out.append(44)
         first=false
@@ -363,7 +363,7 @@ fn array(values: []json::Document) -> json::Document:
 
 fn object(members: []json::Member) -> json::Document:
     if len(members)>4096:
-        throw "JSON object member limit"
+        throw Error("Failure", "JSON object member limit")
     let out = bytearray()
     out.append(123)
     var first = true
@@ -371,7 +371,7 @@ fn object(members: []json::Member) -> json::Document:
         json::parse(member.value.source)
         let key = json::quote(member.key)
         if len(out)+len(key)+len(member.value.source)>1048572:
-            throw "JSON document too large"
+            throw Error("Failure", "JSON document too large")
         if !first:
             out.append(44)
         first=false
@@ -413,7 +413,7 @@ fn lineReader() -> json::LineReader:
 
 fn feedLines(reader: json::LineReader, chunk: bytes) -> []json::Document:
     if reader.closed || len(chunk)>1048576:
-        throw "invalid JSON stream input"
+        throw Error("Failure", "invalid JSON stream input")
     let result: []json::Document = []json::Document{}
     for c in chunk:
         if c==10:
@@ -421,16 +421,16 @@ fn feedLines(reader: json::LineReader, chunk: bytes) -> []json::Document:
                 push(result,json::parse(reader.pending.freeze()))
             reader.pending=bytearray()
             if len(result)>4096:
-                throw "JSON stream batch limit"
+                throw Error("Failure", "JSON stream batch limit")
         else:
             if len(reader.pending)>=1048576:
-                throw "JSON stream record limit"
+                throw Error("Failure", "JSON stream record limit")
             reader.pending.append(c)
     return result
 
 fn finishLines(reader: json::LineReader) -> []json::Document:
     if reader.closed:
-        throw "JSON stream already closed"
+        throw Error("Failure", "JSON stream already closed")
     reader.closed=true
     let out: []json::Document = []json::Document{}
     if len(reader.pending)>0:
@@ -441,7 +441,7 @@ fn finishLines(reader: json::LineReader) -> []json::Document:
 fn encodeLine(doc: json::Document) -> bytes:
     json::parse(doc.source)
     if doc.source.find("\n".encode())>=0 || doc.source.find("\r".encode())>=0:
-        throw "JSON stream record must be one line"
+        throw Error("Failure", "JSON stream record must be one line")
     return doc.source.concat("\n".encode())
 
 # Incremental single-document parser. A bounded grammar stack tracks syntax
@@ -473,11 +473,11 @@ private fn completeValue(reader: json::Incremental):
     elif state==8:
         reader.states[reader.level]=9
     else:
-        throw "invalid incremental JSON value"
+        throw Error("Failure", "invalid incremental JSON value")
 
 private fn closeContainer(reader: json::Incremental):
     if reader.level<1:
-        throw "invalid incremental JSON delimiter"
+        throw Error("Failure", "invalid incremental JSON delimiter")
     reader.level-=1
     json::completeValue(reader)
 
@@ -494,14 +494,14 @@ private fn incrementalByte(reader: json::Incremental, c: int):
                 json::completeValue(reader)
             reader.lexical=0
         elif c<32:
-            throw "invalid JSON string control"
+            throw Error("Failure", "invalid JSON string control")
         return
     if reader.lexical==3:
         # Scalar token lexical detail is checked at finish. Stop at its first
         # delimiter, then process the delimiter in the enclosing grammar.
         if c!=32 && c!=9 && c!=10 && c!=13 && c!=44 && c!=93 && c!=125:
             if !((c>=48 && c<=57) || (c>=97 && c<=122) || c==69 || c==43 || c==45 || c==46):
-                throw "invalid JSON scalar byte"
+                throw Error("Failure", "invalid JSON scalar byte")
             return
         reader.lexical=0
         json::completeValue(reader)
@@ -509,7 +509,7 @@ private fn incrementalByte(reader: json::Incremental, c: int):
         return
     let state = reader.states[reader.level]
     if state==1:
-        throw "trailing JSON data"
+        throw Error("Failure", "trailing JSON data")
     if state==3 || state==9:
         if c==44:
             if state==3:
@@ -520,18 +520,18 @@ private fn incrementalByte(reader: json::Incremental, c: int):
         if (state==3 && c==93) || (state==9 && c==125):
             json::closeContainer(reader)
             return
-        throw "JSON requires comma or closing delimiter"
+        throw Error("Failure", "JSON requires comma or closing delimiter")
     if state==5 || state==6:
         if state==5 && c==125:
             json::closeContainer(reader)
             return
         if c!=34:
-            throw "JSON object requires a string key"
+            throw Error("Failure", "JSON object requires a string key")
         reader.lexical=2
         return
     if state==7:
         if c!=58:
-            throw "JSON object requires colon"
+            throw Error("Failure", "JSON object requires colon")
         reader.states[reader.level]=8
         return
     if state==2 && c==93:
@@ -542,7 +542,7 @@ private fn incrementalByte(reader: json::Incremental, c: int):
         return
     if c==91 || c==123:
         if reader.level>=64:
-            throw "JSON nesting limit"
+            throw Error("Failure", "JSON nesting limit")
         reader.level+=1
         if c==91:
             reader.states[reader.level]=2
@@ -552,11 +552,11 @@ private fn incrementalByte(reader: json::Incremental, c: int):
     if c==45 || json::digit(c) || c==116 || c==102 || c==110:
         reader.lexical=3
         return
-    throw "invalid JSON value"
+    throw Error("Failure", "invalid JSON value")
 
 fn feed(reader: json::Incremental, chunk: bytes):
     if reader.closed || len(chunk)>1048576-len(reader.pending):
-        throw "invalid incremental JSON input"
+        throw Error("Failure", "invalid incremental JSON input")
     try:
         var i = 0
         while i<len(chunk):
@@ -570,13 +570,13 @@ fn feed(reader: json::Incremental, chunk: bytes):
 
 fn finish(reader: json::Incremental) -> json::Document:
     if reader.closed:
-        throw "incremental JSON reader closed"
+        throw Error("Failure", "incremental JSON reader closed")
     reader.closed=true
     if reader.lexical==3:
         reader.lexical=0
         json::completeValue(reader)
     if reader.level!=0 || reader.lexical!=0 || reader.states[0]!=1:
-        throw "incomplete JSON document"
+        throw Error("Failure", "incomplete JSON document")
     let data = reader.pending.freeze()
     reader.pending.clear()
     return json::parse(data)

@@ -121,7 +121,7 @@ fn main():
     for i in 0..3:
         try:
             if i == 1:
-                throw "caught"
+                throw Error("Failure", "caught")
             total += i
         catch err:
             total += 20

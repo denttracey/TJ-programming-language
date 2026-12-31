@@ -17,7 +17,6 @@ const builtinLLVMDeclarations = "declare ptr @tj_archive_byte_sum(ptr, ptr, ptr)
 	"declare ptr @tj_archive_publish(ptr, ptr, ptr)\n" +
 	"declare ptr @tj_archive_remove_directory(ptr)\n" +
 	"declare ptr @tj_archive_source_metadata(ptr)\n" +
-	"declare ptr @tj_arg(ptr)\n" +
 	"declare ptr @tj_args()\n" +
 	"declare ptr @tj_as_bool(ptr)\n" +
 	"declare ptr @tj_as_bytearray(ptr)\n" +
@@ -117,6 +116,7 @@ const builtinLLVMDeclarations = "declare ptr @tj_archive_byte_sum(ptr, ptr, ptr)
 	"declare ptr @tj_db_wal_reset(ptr, ptr, ptr)\n" +
 	"declare ptr @tj_error_code(ptr)\n" +
 	"declare ptr @tj_error_message(ptr)\n" +
+	"declare ptr @tj_error_value(ptr, ptr)\n" +
 	"declare ptr @tj_executable_path()\n" +
 	"declare ptr @tj_exit(ptr)\n" +
 	"declare ptr @tj_file_exists(ptr)\n" +
@@ -184,7 +184,6 @@ const builtinLLVMDeclarations = "declare ptr @tj_archive_byte_sum(ptr, ptr, ptr)
 	"declare ptr @tj_print_token(ptr, ptr, ptr, ptr)\n" +
 	"declare ptr @tj_private_file_read(ptr)\n" +
 	"declare ptr @tj_private_file_replace(ptr, ptr)\n" +
-	"declare ptr @tj_raise_library_error(ptr, ptr)\n" +
 	"declare ptr @tj_read_bytes(ptr)\n" +
 	"declare ptr @tj_read_file(ptr)\n" +
 	"declare ptr @tj_read_file_bytes_at(ptr, ptr, ptr)\n" +
@@ -306,7 +305,6 @@ var builtinLLVMDeclarationRecords = [][]string{
 	{"tj_archive_publish", "ptr", "ptr", "ptr", "ptr"},
 	{"tj_archive_remove_directory", "ptr", "ptr"},
 	{"tj_archive_source_metadata", "ptr", "ptr"},
-	{"tj_arg", "ptr", "ptr"},
 	{"tj_args", "ptr"},
 	{"tj_as_bool", "ptr", "ptr"},
 	{"tj_as_bytearray", "ptr", "ptr"},
@@ -406,6 +404,7 @@ var builtinLLVMDeclarationRecords = [][]string{
 	{"tj_db_wal_reset", "ptr", "ptr", "ptr", "ptr"},
 	{"tj_error_code", "ptr", "ptr"},
 	{"tj_error_message", "ptr", "ptr"},
+	{"tj_error_value", "ptr", "ptr", "ptr"},
 	{"tj_executable_path", "ptr"},
 	{"tj_exit", "ptr", "ptr"},
 	{"tj_file_exists", "ptr", "ptr"},
@@ -473,7 +472,6 @@ var builtinLLVMDeclarationRecords = [][]string{
 	{"tj_print_token", "ptr", "ptr", "ptr", "ptr", "ptr"},
 	{"tj_private_file_read", "ptr", "ptr"},
 	{"tj_private_file_replace", "ptr", "ptr", "ptr"},
-	{"tj_raise_library_error", "ptr", "ptr", "ptr"},
 	{"tj_read_bytes", "ptr", "ptr"},
 	{"tj_read_file", "ptr", "ptr"},
 	{"tj_read_file_bytes_at", "ptr", "ptr", "ptr", "ptr"},

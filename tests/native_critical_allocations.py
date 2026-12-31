@@ -3,7 +3,7 @@
 import argparse, itertools, os, pathlib, re, subprocess, tempfile
 from compiler_test_role import is_selfhost
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-FIXTURE='fn reader(a: any) -> bool:\n    return a == 7\nfn branch(x: int, yes: bool) -> bool:\n    if yes:\n        return reader(x)\n    return false\nfn looped(x: int, n: int) -> bool:\n    var i=0\n    var result=false\n    while i<n:\n        result=reader(x+i)\n        i+=1\n    return result\nfn escape(x: int, yes: bool) -> any:\n    if yes:\n        let a: any=x\n        return a\n    return 0\nfn main():\n    if !branch(7,true) || branch(7,false) || branch(9,true) || !looped(6,2) || escape(9,true)!=9:\n        throw "branch stack proof failed"\n    println("Branch stack boxes: PASS")\n'
+FIXTURE='fn reader(a: any) -> bool:\n    return a == 7\nfn branch(x: int, yes: bool) -> bool:\n    if yes:\n        return reader(x)\n    return false\nfn looped(x: int, n: int) -> bool:\n    var i=0\n    var result=false\n    while i<n:\n        result=reader(x+i)\n        i+=1\n    return result\nfn escape(x: int, yes: bool) -> any:\n    if yes:\n        let a: any=x\n        return a\n    return 0\nfn main():\n    if !branch(7,true) || branch(7,false) || branch(9,true) || !looped(6,2) || escape(9,true)!=9:\n        throw Error("Failure", "branch stack proof failed")\n    println("Branch stack boxes: PASS")\n'
 
 def run(args, env, expected=None):
     r=subprocess.run([str(x) for x in args],cwd=ROOT,env=env,capture_output=True,text=True,timeout=300)

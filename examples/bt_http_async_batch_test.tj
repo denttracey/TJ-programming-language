@@ -1,8 +1,9 @@
 fn main():
-    let url = arg(0)
-    let dest = arg(1)
-    let hashes = arg(2)
-    let expected = arg(3)
+    let argv = args()
+    let url = argv[0]
+    let dest = argv[1]
+    let hashes = argv[2]
+    let expected = argv[3]
     let before = monotonicMillis()
     if httpSeedBatchStart(url + "/slow", dest, 0, 65536, 262144, hashes) != 1:
         exit(1)

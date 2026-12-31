@@ -4,11 +4,12 @@ import "lib/tcp"
 fn health(request: http::Request) -> http::Response:
     return http::response(200,"application/json","{\"status\":\"ok\"}".encode())
 fn main():
-    let listener=tcp::listenLocal(parseInt(arg(0)))
+    let argv = args()
+    let listener=tcp::listenLocal(parseInt(argv[0]))
     let router=web::router()
     web::add(router,"GET","/health",fnref[http::Request,http::Response](health))
     try:
         println("Listening on 127.0.0.1:",listener.port)
-        web::serve(listener,router,parseInt(arg(1)),parseInt(arg(3)),parseInt(arg(4)),parseInt(arg(2)))
+        web::serve(listener,router,parseInt(argv[1]),parseInt(argv[3]),parseInt(argv[4]),parseInt(argv[2]))
     finally:
         tcp::closeListener(listener)

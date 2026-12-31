@@ -21,75 +21,73 @@ fn main():
     let request = http::parse("GET /user/%C3%A9?x=a+b%26c HTTP/1.1\r\nHost: localhost\r\n\r\n".encode())
     let response = web::dispatch(router,request)
     if response.body.decode()!="é:a b&c" || http::encode(response,false).find("X-Content-Type-Options: nosniff".encode())<0:
-        throw "route or filter failed"
+        throw Error("Failure", "route or filter failed")
     if web::dispatch(router,http::parse("GET /site.css HTTP/1.1\r\nHost: localhost\r\n\r\n".encode())).body.decode()!="body{}":
-        throw "static dispatch failed"
+        throw Error("Failure", "static dispatch failed")
     if web::dispatch(router,http::parse("GET /file.css HTTP/1.1\r\nHost: localhost\r\n\r\n".encode())).body.decode()!="body { color: #234a6e; }\n":
-        throw "static file dispatch failed"
+        throw Error("Failure", "static file dispatch failed")
     if web::dispatch(router,http::parse("GET /user/%2f?x=y HTTP/1.1\r\nHost: localhost\r\n\r\n".encode())).status!=400:
-        throw "encoded slash accepted"
+        throw Error("Failure", "encoded slash accepted")
     if web::dispatch(router,http::parse("GET /user/42?x=y HTTP/1.1\r\nHost: localhost\r\nX-Deny: yes\r\n\r\n".encode())).status!=403:
-        throw "guard failed"
+        throw Error("Failure", "guard failed")
     let values: map[string]string = {"name":"<script>&\"'"}
     if webfeatures::render("<p>{{name}}</p>",values)!="<p>&lt;script&gt;&amp;&quot;&#39;</p>":
-        throw "template escape failed"
+        throw Error("Failure", "template escape failed")
     let form = http::parse("POST / HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 8\r\nCookie: a=1; b=2\r\n\r\nx=a+b%21".encode())
     if webfeatures::form(form)[0].value!="a b!" || webfeatures::cookies(form)["b"]!="2":
-        throw "form or cookie failed"
+        throw Error("Failure", "form or cookie failed")
     webfeatures::setCookie(response,"id","abc",60,true)
     if http::encode(response,false).find("Set-Cookie: id=abc; Path=/; HttpOnly; SameSite=Strict; Max-Age=60; Secure".encode())<0:
-        throw "cookie flags failed"
+        throw Error("Failure", "cookie flags failed")
     let preflight = http::parse("OPTIONS / HTTP/1.1\r\nHost: localhost\r\nOrigin: https://example.test\r\nAccess-Control-Request-Method: POST\r\nAccess-Control-Request-Headers: X-CSRF-Token\r\n\r\n".encode())
     let allowed = webfeatures::preflight(preflight,"https://example.test",[]string{"POST"},[]string{"x-csrf-token"})
     if allowed.status!=204 || http::encode(allowed,false).find("Content-Length".encode())>=0 || http::encode(allowed,false).find("Access-Control-Allow-Origin: https://example.test".encode())<0:
-        throw "CORS preflight failed"
+        throw Error("Failure", "CORS preflight failed")
     if webfeatures::preflight(preflight,"https://other.test",[]string{"POST"},[]string{"x-csrf-token"}).status!=403:
-        throw "CORS invalid origin accepted"
+        throw Error("Failure", "CORS invalid origin accepted")
     let store = webfeatures::sessions(2)
-    try:
+    with webfeatures::closeSessions(store):
         let session = webfeatures::createSession(store,"alice",60)
         if len(session.id)!=64 || len(session.csrf)!=64 || session.id==session.csrf:
-            throw "session token failed"
+            throw Error("Failure", "session token failed")
         match webfeatures::findSession(store,session.id):
             Some(value):
                 if value.principal!="alice":
-                    throw "session principal failed"
+                    throw Error("Failure", "session principal failed")
             None:
-                throw "session missing"
+                throw Error("Failure", "session missing")
         if webfeatures::csrfAllowed(form,session,"https://localhost"):
-            throw "CSRF incorrectly allowed"
+            throw Error("Failure", "CSRF incorrectly allowed")
         let authorized = http::parse(("POST / HTTP/1.1\r\nHost: localhost\r\nOrigin: https://localhost\r\nX-CSRF-Token: "+session.csrf+"\r\n\r\n").encode())
         if !webfeatures::csrfAllowed(authorized,session,"https://localhost"):
-            throw "CSRF incorrectly rejected"
+            throw Error("Failure", "CSRF incorrectly rejected")
         let cookieRequest = http::parse(("GET / HTTP/1.1\r\nHost: localhost\r\nCookie: tj_session="+session.id+"\r\n\r\n").encode())
         match webfeatures::sessionFromRequest(store,cookieRequest,"tj_session"):
             Some(value):
                 if value.id!=session.id:
-                    throw "session cookie mismatch"
+                    throw Error("Failure", "session cookie mismatch")
             None:
-                throw "session cookie not found"
+                throw Error("Failure", "session cookie not found")
         webfeatures::setSessionCookie(response,session,true)
         webfeatures::clearSessionCookie(response,true)
         webfeatures::revoke(store,session.id)
         match webfeatures::findSession(store,session.id):
             Some(value):
-                throw "revoked session returned"
+                throw Error("Failure", "revoked session returned")
             None:
                 println("sessions PASS")
-    finally:
-        webfeatures::closeSessions(store)
     let lines = json::lineReader()
     let a = json::feedLines(lines,"{\"n\":42}\n[".encode())
     let b = json::feedLines(lines,"true]\nnull".encode())
     let c = json::finishLines(lines)
     if len(a)!=1 || len(b)!=1 || len(c)!=1 || json::numberText(json::members(a[0])[0].value)!="42" || !json::boolValue(json::items(b[0])[0]) || json::kind(c[0])!="null":
-        throw "streamed JSON failed"
+        throw Error("Failure", "streamed JSON failed")
     let doc = json::object([]json::Member{json::Member{key:"name",value:json::fromString("TJ")},json::Member{key:"number",value:json::fromInt(42)}})
     if json::encodeLine(doc).decode()!="{\"name\":\"TJ\",\"number\":42}\n":
-        throw "JSON serialization failed"
+        throw Error("Failure", "JSON serialization failed")
     let chunked = http::parse("POST /echo HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nab\r\n1\r\nc\r\n0\r\n\r\n".encode())
     if chunked.body.decode()!="abc":
-        throw "chunked parsing failed"
+        throw Error("Failure", "chunked parsing failed")
     if ws::acceptKey("dGhlIHNhbXBsZSBub25jZQ==")!="s3pPLMBiTxaQ9kYGzzhZRbK+xOo=":
-        throw "WebSocket RFC accept key failed"
+        throw Error("Failure", "WebSocket RFC accept key failed")
     println("web features PASS")

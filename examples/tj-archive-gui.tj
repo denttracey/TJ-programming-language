@@ -225,7 +225,7 @@ fn queuePaths(ui: ArchiveUI, paths: []string):
             push(combined, path)
             unique[path] = true
     if len(combined) > 64:
-        throw "The selection list holds up to 64 top-level items. Folders can contain more."
+        throw Error("Failure", "The selection list holds up to 64 top-level items. Folders can contain more.")
     ui.paths = combined
     refresh(ui)
     gui::set(ui.status, toString(len(combined)) + " items selected")
@@ -240,7 +240,7 @@ fn start(ui: ArchiveUI, formats: []string, action: string):
             if mapGet(ui.selected, item.name, false):
                 push(selected, item.name)
         if len(selected) == 0:
-            throw "Mark a file or folder with Toggle selection first."
+            throw Error("Failure", "Mark a file or folder with Toggle selection first.")
     elif action != "create":
         let path = gui::openFile("Choose an archive")
         if path == "":
@@ -465,7 +465,7 @@ fn archiveWindow():
                 Closed:
                     running = false
                 Failed:
-                    throw "GUI event failure"
+                    throw Error("Failure", "GUI event failure")
                 Click:
                     if !archiveTaskRunning(ui):
                         try:
@@ -500,7 +500,7 @@ fn archiveWindow():
 
 fn requiredArgument(arguments: []string, index: int) -> string:
     if index >= len(arguments):
-        raiseError("InvalidArgument", "Missing archive command argument " + toString(index) + ".")
+        throw Error("InvalidArgument", "Missing archive command argument " + toString(index) + ".")
     return arguments[index]
 
 fn remainingArguments(arguments: []string, start: int) -> []string:
@@ -512,38 +512,32 @@ fn remainingArguments(arguments: []string, start: int) -> []string:
 # The qualification fixture seeks past the 32-bit boundary on a sparse file.
 fn zip64Fixture(path: string, source: string):
     let handle = archiveio::startOutput(path)
-    try:
+    with dbFileClose(handle):
         let input = archiveOpenInput(source)
         var size = 0
         var stamp = ""
-        try:
+        with dbFileClose(input):
             size = dbFileSize(input)
             stamp = archiveInputStamp(input)
-        finally:
-            dbFileClose(input)
         let output = archiveio::writer(handle, -1, -1)
         output.offset = 4294967296
         let zip = zipfile::stream(output)
         zipfile::addFile(zip, source, "after-4gib.txt", false, size, stamp, 0, -1, archive::normalized(false))
         zipfile::finish(zip)
-    finally:
-        dbFileClose(handle)
 
 # Pause after inspection so a separate process can swap the pathname.
 fn replacementFixture(path: string, ready: string, proceed: string, target: string):
     let original = archiveOpenInput(path)
     var size = 0
     var stamp = ""
-    try:
+    with dbFileClose(original):
         size = dbFileSize(original)
         stamp = archiveInputStamp(original)
-    finally:
-        dbFileClose(original)
     writeBytes(ready, "ready".encode())
     let deadline = monotonicMillis() + 10000
     while !fileExists(proceed):
         if monotonicMillis() >= deadline:
-            throw "Input replacement fixture timed out."
+            throw Error("Failure", "Input replacement fixture timed out.")
         taskYield()
     let output = archiveio::startOutput(target)
     with dbFileClose(output), dbFileUnlink(output, target):
@@ -563,8 +557,8 @@ fn verifyArchiveCancellation(job: ArchiveJob):
                 println("cancelled")
                 return
         None:
-            throw "Cancelled worker sent no result."
-    throw "Cancellation did not interrupt the archive worker."
+            throw Error("Failure", "Cancelled worker sent no result.")
+    throw Error("Failure", "Cancellation did not interrupt the archive worker.")
 
 fn cancelFixture(folder: string, path: string, action: string):
     let mailbox = concurrency::mailbox[ArchiveReply](1)
@@ -620,7 +614,7 @@ fn main():
         if len(arguments) > 4:
             filter = arguments[4]
         if page < 0:
-            throw "Invalid archive page."
+            throw Error("Failure", "Invalid archive page.")
         let opened = archivemanager::open(requiredArgument(arguments, 1), requiredArgument(arguments, 2), archivemanager::quiet())
         with archivemanager::close(opened):
             let matches = matchingMembers(archive::withParents(opened.members), filter)
@@ -638,4 +632,4 @@ fn main():
     elif mode == "--test-cancel-browse":
         cancelFixture(requiredArgument(arguments, 1), requiredArgument(arguments, 2), "browse")
     else:
-        throw "Launch TJ Archive Manager without arguments."
+        throw Error("Failure", "Launch TJ Archive Manager without arguments.")

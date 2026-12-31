@@ -3,13 +3,11 @@ fn parse(s: string) -> Result[int,string]:
         return Result[int,string].Err("bad value")
     return Result[int,string].Ok(parseInt(s))
 fn compute(s: string) -> Result[int,string]:
-    try:
+    with println("cleanup"):
         let a = parse(s)?
         var b = parse("2")?
         b += a
         return Result[int,string].Ok(b)
-    finally:
-        println("cleanup")
 fn optional(flag: bool) -> Option[int]:
     if flag:
         return Option[int].Some(5)

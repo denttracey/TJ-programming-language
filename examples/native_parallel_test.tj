@@ -36,11 +36,11 @@ fn main():
         push(labels, "root-" + intToString(i))
         i += 1
     if join(a) != expected || join(b) != expected || join(c) != expected || join(d) != expected:
-        throw "parallel scalar checksum mismatch"
+        throw Error("Failure", "parallel scalar checksum mismatch")
     if join(e) != 100 || len(shared) != 100:
-        throw "managed task did not retain its heap values"
+        throw Error("Failure", "managed task did not retain its heap values")
     if labels[0] != "root-0" || labels[99] != "root-99":
-        throw "main managed root lost"
+        throw Error("Failure", "main managed root lost")
     if callsManaged(12345) != 5:
-        throw "managed call fallback broken"
+        throw Error("Failure", "managed call fallback broken")
     println("Native parallel scalar regions and managed GC: PASS")

@@ -9,9 +9,9 @@ fn wrongThread(unused: int) -> int:
 
 fn main():
     if !gui::open("TJ native GUI smoke",320,300):
-        throw "native GUI unavailable"
+        throw Error("Failure", "native GUI unavailable")
     var old: gui::Widget = gui::Widget{id:0}
-    try:
+    with gui::close():
         let layout=gui::column(12,12,280,8)
         let label=gui::label(layout,"TJ native GUI")
         let entry=gui::entry(layout,"initial")
@@ -19,36 +19,32 @@ fn main():
         let check=gui::checkbox(layout,"Select",true)
         let progress=gui::progress(layout,30)
         if !gui::checked(check) || gui::getProgress(progress)!=30:
-            throw "GUI state initialization"
+            throw Error("Failure", "GUI state initialization")
         gui::setChecked(check,false)
         gui::setProgress(progress,100)
         if gui::checked(check) || gui::getProgress(progress)!=100:
-            throw "GUI state round trip"
+            throw Error("Failure", "GUI state round trip")
         old=entry
         if !gui::set(entry,"héllo $ [TJ] \\" ) || gui::get(entry)!="héllo $ [TJ] \\" || gui::get(button)!="OK":
-            throw "GUI round trip"
+            throw Error("Failure", "GUI round trip")
         let job=spawn(wrongThread,0)
         if join(job)!=1:
-            throw "GUI thread affinity not enforced"
+            throw Error("Failure", "GUI thread affinity not enforced")
         let event=gui::poll()
         match event.kind:
             Idle:
                 println("idle")
             Click:
-                throw "unexpected click"
+                throw Error("Failure", "unexpected click")
             Closed:
-                throw "unexpected close"
+                throw Error("Failure", "unexpected close")
             Failed:
-                throw "unexpected failure"
-    finally:
-        gui::close()
+                throw Error("Failure", "unexpected failure")
     if !gui::open("TJ second window",320,300):
-        throw "GUI reopen failed"
-    try:
+        throw Error("Failure", "GUI reopen failed")
+    with gui::close():
         let layout=gui::column(12,12,280,8)
         let entry=gui::entry(layout,"second")
         if entry.id==old.id || gui::set(old,"stale"):
-            throw "stale widget accepted"
-    finally:
-        gui::close()
+            throw Error("Failure", "stale widget accepted")
     println("Native GUI smoke: PASS")

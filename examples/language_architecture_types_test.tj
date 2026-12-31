@@ -16,7 +16,7 @@ fn combine(flag: bool) -> Result[int,string]:
     let counter = []int{0}
     let rows, count = build(counter)
     if count != 1 || counter[0] != 1:
-        throw "tuple RHS repeated"
+        throw Error("Failure", "tuple RHS repeated")
     let data: []map[string][]Entry = rows
     let total: int = data[0]["one"][0].value
     let f: Callable[int,int] = lambda[int,int](x: total+x)
@@ -25,13 +25,13 @@ fn main():
     match combine(true):
         Ok(v):
             if v != 42:
-                throw "typed composition"
+                throw Error("Failure", "typed composition")
         Err(e):
-            throw e
+            throw Error("Failure", e)
     match combine(false):
         Ok(v):
-            throw "unexpected success"
+            throw Error("Failure", "unexpected success")
         Err(e):
             if e != "failure":
-                throw "wrong error"
+                throw Error("Failure", "wrong error")
     println("Language architecture composition: PASS")

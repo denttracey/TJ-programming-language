@@ -70,7 +70,7 @@ fn btTrackerUdpConnect(s: TrackerBatch, key: int, ipv6: bool) -> TrackerBatch:
         phase = "connect6"
     let tx = secureRandom(4).hex()
     let announceTx = secureRandom(4).hex()
-    let request = "000000000000000000000001" + announceTx + s.infoHash + s.peerId + btNetU64(s.downloaded) + btNetU64(s.left) + btNetU64(s.uploaded) + "0000000000000000ffffffff00000000" + substr(btNetU32(6881), 4, 4)
+    let request = "000000000000000000000001" + announceTx + s.infoHash + s.peerId + btNetU64(s.downloaded) + btNetU64(s.left) + btNetU64(s.uploaded) + "0000000000000000ffffffff00000000" + (btNetU32(6881)).slice(4, 4)
     let id = netJobStart(2, family + host, port, "000004172710198000000000" + tx + request, 6000)
     s.jobs[key].phase = phase
     s.jobs[key].job = id
@@ -118,15 +118,15 @@ fn btTrackerAdvanceOne(s: TrackerBatch, key: int) -> TrackerBatch:
         result = "D"
     var response = ""
     if result.startswith("D"):
-        response = substr(result, 1, len(result) - 1)
+        response = result.slice(1, len(result) - 1)
     if phase == "http":
         return btTrackerFinish(s, key, btHttpTrackerResponse(response))
     let tx = s.jobs[key].tx
-    if len(tx) != 8 || len(response) < 16 || substr(response, 8, 8) != tx:
+    if len(tx) != 8 || len(response) < 16 || response.slice(8, 8) != tx:
         return btTrackerUdpFailed(s, key, phase)
     if len(response) < 40 || btReadU32(response, 0) != 1:
         return btTrackerUdpFailed(s, key, phase)
-    let peers = substr(response, 40, len(response) - 40)
+    let peers = response.slice(40, len(response) - 40)
     if phase == "connect4" && len(peers) % 12 == 0:
         return btTrackerFinish(s, key, btTrackerSuccess(btReadU32(response, 16), btReadU32(response, 32), btReadU32(response, 24), peers, ""))
     if phase == "connect6" && len(peers) % 36 == 0:

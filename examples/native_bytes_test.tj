@@ -1,14 +1,14 @@
 fn main():
     let b: bytes = bytesFromHex("00017f80ff")
     if len(b) != 5 || b[0] != 0 || b[4] != 255 || bytesHex(b) != "00017f80ff":
-        throw "binary indexing or length failed"
+        throw Error("Failure", "binary indexing or length failed")
     if bytesHex(bytesSlice(b, 1, 3)) != "017f80":
-        throw "binary slice failed"
+        throw Error("Failure", "binary slice failed")
     if bytesDecode(bytesEncode("TJ")) != "TJ":
-        throw "encoding failed"
+        throw Error("Failure", "encoding failed")
     writeBytes("/tmp/tj-native-bytes-test.bin", b)
     if readBytes("/tmp/tj-native-bytes-test.bin") != b:
-        throw "binary file roundtrip failed"
+        throw Error("Failure", "binary file roundtrip failed")
     if hexByteAt("00fF", 2) != 255 || hexByteAt("00", 2) != -1:
-        throw "hex byte failed"
+        throw Error("Failure", "hex byte failed")
     println("Native bytes: PASS")

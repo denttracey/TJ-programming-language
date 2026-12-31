@@ -69,7 +69,7 @@ fn main():
 Strings are length-aware UTF-8 text (see [language specification](LANGUAGE_SPEC.md)); immutable bytes and mutable bytearray support arbitrary binary values including NUL. Use bytearrays for builders and `joinStrings` for text rather than repeated prefix copying. Native OS string arguments reject embedded NUL. Network and database buffers, file/child handles, synchronization objects and GUI handles have explicit ownership and lifetime rules; GC is not an automatic external-resource finalizer.
 
 - `readFile(path)` and `writeFile(path, text)` handle text; errors throw. `readBytes` / `writeBytes` handle raw bytes. File offset helpers use checked bounds; validate sizes before wrapping arithmetic.
-- `args()` excludes argv[0]; zero-based `arg(i)` returns an empty string if out of range.
+- `args()` excludes argv[0] and preserves every application argument, including empty strings.
 - `runProcess(program, arguments)` executes an explicit argument vector (not a shell). It inherits standard streams/environment, returns status or 128+signal, and reports exec-not-found as 127 and other exec failure as 126.
 - Database file tokens identify a slot and generation; stale tokens fail even if the OS reused its descriptor. Close invalidates the token immediately and defers the descriptor release until pinned operations finish. The opener owns the handle. `dbFileSync` and `dbSyncParent` retry interrupted sync operations; macOS builds can request `TJ_DB_FULLFSYNC=1` with fallback when unavailable.
 - Socket/TLS, archive readers/writers and GUI resources have additional limits and caller cleanup in [libraries](LIBRARIES.md).

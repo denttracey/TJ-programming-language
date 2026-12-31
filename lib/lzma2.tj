@@ -15,7 +15,7 @@ private struct RangeReader:
 private fn normalize(r: lzma2::RangeReader):
     if r.width < 16777216:
         if r.pos == r.end:
-            throw "truncated LZMA range stream"
+            throw Error("Failure", "truncated LZMA range stream")
         r.width *= 256
         r.code = (r.code * 256 + r.data[r.pos]) % 4294967296
         r.pos += 1
@@ -102,7 +102,7 @@ private fn model(properties: int) -> lzma2::Model:
     let lp = properties / 9 % 5
     let pb = properties / 45
     if pb > 4 || lc + lp > 4:
-        throw "invalid LZMA2 literal properties"
+        throw Error("Failure", "invalid LZMA2 literal properties")
     let powers = binary::powers()
     let literal = lzma2::probabilities(768 * powers[lc + lp])
     return lzma2::Model{lc: lc, lp: lp, pb: pb, powers: powers, state: 0, reps: []int{0, 0, 0, 0}, matchFlag: lzma2::probabilities(192), repeated: lzma2::probabilities(12), rep0: lzma2::probabilities(12), rep1: lzma2::probabilities(12), rep2: lzma2::probabilities(12), repByte: lzma2::probabilities(192), literal: literal, length: lzma2::probabilities(514), repLength: lzma2::probabilities(514), distance: lzma2::probabilities(256), special: lzma2::probabilities(128), align: lzma2::probabilities(16)}
@@ -204,10 +204,10 @@ private fn reference(r: lzma2::RangeReader, model: lzma2::Model, i: int, posStat
 
 private fn decompressChunk(data: bytes, start: int, end: int, out: bytearray, model: lzma2::Model, dictionaryStart: int, dictionarySize: int, size: int):
     if end - start < 5 || data[start] != 0:
-        throw "invalid LZMA range header"
+        throw Error("Failure", "invalid LZMA range header")
     let r = lzma2::RangeReader{data: data, pos: start + 5, end: end, width: 4294967295, code: binary::big(data, start + 1, 4)}
     if r.code >= r.width:
-        throw "invalid LZMA range value"
+        throw Error("Failure", "invalid LZMA range value")
     let finish = len(out) + size
     while len(out) < finish:
         let position = len(out) - dictionaryStart
@@ -221,17 +221,17 @@ private fn decompressChunk(data: bytes, start: int, end: int, out: bytearray, mo
             if model.state >= 7:
                 let back = model.reps[0] + 1
                 if back > position || back > dictionarySize:
-                    throw "invalid LZMA matched literal distance"
+                    throw Error("Failure", "invalid LZMA matched literal distance")
                 matchByte = out[len(out) - back]
             out.append(lzma2::literal(r, model, position, previous, matchByte))
         else:
             let matchFlag = lzma2::reference(r, model, slot, posState)
             if matchFlag.back > position || matchFlag.back > dictionarySize || matchFlag.count > finish - len(out):
-                throw "invalid LZMA match bounds"
+                throw Error("Failure", "invalid LZMA match bounds")
             archiveCopyMatch(out, matchFlag.back, matchFlag.count)
     lzma2::normalize(r)
     if r.pos != end || r.code != 0:
-        throw "invalid LZMA range stream end"
+        throw Error("Failure", "invalid LZMA range stream end")
 
 struct Decoded:
     data: bytes
@@ -239,7 +239,7 @@ struct Decoded:
 
 fn decodeAt(source: bytes, start: int, dictionaryProperty: int, limit: int) -> lzma2::Decoded:
     if dictionaryProperty < 0 || dictionaryProperty > 40 || limit < 0 || limit > 67108864:
-        throw "invalid LZMA2 dictionary or output limit"
+        throw Error("Failure", "invalid LZMA2 dictionary or output limit")
     let scale = binary::powers()
     var dictionarySize = 4294967295
     if dictionaryProperty < 40:
@@ -261,13 +261,13 @@ fn decodeAt(source: bytes, start: int, dictionaryProperty: int, limit: int) -> l
             needDictionary = false
             properties = -1
         if needDictionary:
-            throw "LZMA2 dictionary must be initialized"
+            throw Error("Failure", "LZMA2 dictionary must be initialized")
         if control == 1 || control == 2:
             let size = binary::big(source, pos, 2) + 1
             pos += 2
             binary::requireSpan(source, pos, size)
             if size > limit - len(out):
-                throw "LZMA2 output limit"
+                throw Error("Failure", "LZMA2 output limit")
             out.extend(source.slice(pos, size))
             pos += size
             needState = true
@@ -283,13 +283,13 @@ fn decodeAt(source: bytes, start: int, dictionaryProperty: int, limit: int) -> l
                 current = lzma2::model(properties)
                 needState = false
             if needState || properties < 0 || size > limit - len(out):
-                throw "missing LZMA2 state or output limit"
+                throw Error("Failure", "missing LZMA2 state or output limit")
             binary::requireSpan(source, pos, packed)
             lzma2::decompressChunk(source, pos, pos + packed, out, current, dictionaryStart, dictionarySize, size)
             pos += packed
         else:
-            throw "invalid LZMA2 chunk control byte"
-    throw "missing LZMA2 end marker"
+            throw Error("Failure", "invalid LZMA2 chunk control byte")
+    throw Error("Failure", "missing LZMA2 end marker")
     return lzma2::Decoded{data: out.freeze(), next: pos}
 
 private struct RangeWriter:
@@ -450,7 +450,7 @@ fn encodeLevel(data: bytes, level: int) -> bytes:
     if level == 1:
         chunkSize = 8192
     if len(data) > 16777216:
-        throw "LZMA2 input limit"
+        throw Error("Failure", "LZMA2 input limit")
     let output = bytearray()
     var pos = 0
     while pos < len(data):
@@ -477,7 +477,7 @@ fn encodeLevel(data: bytes, level: int) -> bytes:
 # Keep the LZMA2 dictionary and at most one decoded chunk in memory.
 fn decodeFile(source: archiveio::Reader, start: int, dictionaryProperty: int, limit: int, output: archiveio::Writer) -> int:
     if dictionaryProperty < 0 || dictionaryProperty > 27 || limit < 0:
-        throw "XZ dictionary exceeds the streaming decoder's 48 MiB limit."
+        throw Error("Failure", "XZ dictionary exceeds the streaming decoder's 48 MiB limit.")
     let powers = binary::powers()
     let dictionary = (2 + dictionaryProperty % 2) * powers[11 + dictionaryProperty / 2]
     var window = bytearray()
@@ -499,14 +499,14 @@ fn decodeFile(source: archiveio::Reader, start: int, dictionaryProperty: int, li
             needDictionary = false
             properties = -1
         if needDictionary:
-            throw "LZMA2 dictionary must be initialized."
+            throw Error("Failure", "LZMA2 dictionary must be initialized.")
         let previous = len(window)
         var size = 0
         if control == 1 || control == 2:
             size = binary::big(archiveio::read(source, pos, 2), 0, 2) + 1
             pos += 2
             if size > limit - total:
-                throw "LZMA2 output exceeds the archive limit."
+                throw Error("Failure", "LZMA2 output exceeds the archive limit.")
             window.extend(archiveio::read(source, pos, size))
             pos += size
             needState = true
@@ -522,12 +522,12 @@ fn decodeFile(source: archiveio::Reader, start: int, dictionaryProperty: int, li
                 current = lzma2::model(properties)
                 needState = false
             if needState || properties < 0 || size > limit - total:
-                throw "Missing LZMA2 decoder state or invalid output size."
+                throw Error("Failure", "Missing LZMA2 decoder state or invalid output size.")
             let data = archiveio::read(source, pos, packed)
             lzma2::decompressChunk(data, 0, packed, window, current, dictionaryStart, dictionary, size)
             pos += packed
         else:
-            throw "Invalid LZMA2 control byte."
+            throw Error("Failure", "Invalid LZMA2 control byte.")
         archiveio::write(output, window.readAt(previous, size))
         total += size
         if len(window) > dictionary + 2097152:
@@ -536,5 +536,5 @@ fn decodeFile(source: archiveio::Reader, start: int, dictionaryProperty: int, li
             window = bytearray()
             window.extend(tail)
             dictionaryStart -= drop
-    throw "Missing LZMA2 end marker."
+    throw Error("Failure", "Missing LZMA2 end marker.")
     return pos

@@ -15,9 +15,9 @@ fn main():
     let items = []string{"[1,]","{\"a\":}","{\"a\":1,}","{\"a\" 1}","[true false]","true false","01","1e","1.","-","nullx","\"\\uD800\"","\"\\q\"","\"unterminated","{","["}
     for item in items:
         if accepted(item.encode()):
-            throw "invalid incremental JSON accepted"
+            throw Error("Failure", "invalid incremental JSON accepted")
     if accepted(bytesFromHex("22ff22")):
-        throw "invalid UTF8 accepted"
+        throw Error("Failure", "invalid UTF8 accepted")
     var deep = ""
     var i = 0
     while i<65:
@@ -29,7 +29,7 @@ fn main():
         deep+="]"
         i+=1
     if accepted(deep.encode()):
-        throw "JSON depth limit not applied"
+        throw Error("Failure", "JSON depth limit not applied")
     if !accepted(" [null,true,\"\\uD83D\\uDE00\",-1.2E+4] ".encode()):
-        throw "valid incremental JSON rejected"
+        throw Error("Failure", "valid incremental JSON rejected")
     println("security edges PASS")

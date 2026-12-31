@@ -21,7 +21,7 @@ fn main():
     var real: float64
     var flag: bool
     if unset != 0 || real != 0.0 || flag:
-        throw "scalar default mismatch"
+        throw Error("Failure", "scalar default mismatch")
     while i < 5:
         total += addOne(i)
         i += 1

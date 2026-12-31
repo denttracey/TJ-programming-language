@@ -17,4 +17,4 @@ fn main():
         println(ch)
         break
     for ch in "":
-        throw "empty string iterated"
+        throw Error("Failure", "empty string iterated")

@@ -3,10 +3,11 @@ import "lib/sqlite_rollback"
 import "lib/sqlite_wal"
 
 fn main():
-    let mode=arg(0)
-    let path=arg(1)
+    let argv = args()
+    let mode=argv[0]
+    let path=argv[1]
     let first=rollback::open(path)
-    let second=rollback::open(arg(2))
+    let second=rollback::open(argv[2])
     let firstTx=rollback::begin(first)
     let secondTx=rollback::begin(second)
     wal::execute(firstTx,"UPDATE items SET v='new' WHERE id=1",[]sqlite::Value{})
@@ -16,8 +17,8 @@ fn main():
         dbFileUnlink(group.handle,group.path)
         dbSyncParent(group.path)
     if !writeFile(path+".prepared","ready"):
-        throw "Cannot write SQLite group qualification marker"
+        throw Error("Failure", "Cannot write SQLite group qualification marker")
     let start=monotonicMillis()
     while monotonicMillis()-start<30000:
         taskYield()
-    throw "Expected process termination"
+    throw Error("Failure", "Expected process termination")

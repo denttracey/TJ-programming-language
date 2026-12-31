@@ -18,10 +18,8 @@ fn classify(value: Outcome) -> int:
             return 0
 
 fn fail():
-    try:
+    with println("cleanup"):
         throw Outcome.Bad("failure")
-    finally:
-        println("cleanup")
 
 fn arithmetic(a: int, b: int) -> int:
     return a + b
@@ -35,12 +33,12 @@ fn checkParse(text: string):
         println("parse rejected")
 
 fn badTorrent(data: bytes):
-    match torrentFromBytes(data):
-        Ok(torrent):
-            println("UNREACHABLE torrent")
-            exit(1)
-        Err(error):
-            println(torrentDescribeError(error))
+    try:
+        torrentParse(data)
+        println("UNREACHABLE torrent")
+        exit(1)
+    catch error: TorrentError:
+        println(torrentDescribeError(error))
 
 fn main():
     println(classify(Outcome.Good([]int{2, 3, 4})))

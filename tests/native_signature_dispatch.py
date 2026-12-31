@@ -33,20 +33,20 @@ fn check(rows: [][]string, typed: bool, catalog: map[string][]string):
         else:
             got=fixedBuiltinSpec(row[0])
         if len(got)!=len(row)-1:
-            throw "signature length: "+row[0]
+            throw Error("Failure", "signature length: "+row[0])
         var i=0
         while i<len(got):
             if got[i]!=row[i+1]:
-                throw "signature value: "+row[0]
+                throw Error("Failure", "signature value: "+row[0])
             i+=1
         if typed:
             let shared=catalog[row[0]]
             if len(shared)!=len(got):
-                throw "catalog length: "+row[0]
+                throw Error("Failure", "catalog length: "+row[0])
             var j=0
             while j<len(shared):
                 if shared[j]!=got[j]:
-                    throw "catalog value: "+row[0]
+                    throw Error("Failure", "catalog value: "+row[0])
                 j+=1
         got[0]="mutated"
         if typed:
@@ -54,18 +54,18 @@ fn check(rows: [][]string, typed: bool, catalog: map[string][]string):
         else:
             got=fixedBuiltinSpec(row[0])
         if got[0]!=row[1]:
-            throw "signature storage alias: "+row[0]
+            throw Error("Failure", "signature storage alias: "+row[0])
 fn main():
     let catalog=sirBuildRuntimeCatalog()
     if !compilerSealGraph(catalog):
-        throw "catalog seal failed"
+        throw Error("Failure", "catalog seal failed")
     var rejected=false
     try:
         catalog["mapInt"][0]="mutated"
     catch err:
         rejected=true
     if !rejected:
-        throw "sealed catalog mutation accepted"
+        throw Error("Failure", "sealed catalog mutation accepted")
 '''
     for name,records in [('fixed',fixed),('typed',typed)]:
         # Small batches avoid imposing a large literal on the compiler.
@@ -73,7 +73,7 @@ fn main():
             source+='    check('+q(records[start:start+24])+', '+('true' if name=='typed' else 'false')+', catalog)\n'
     source+='''    for missing in ["", "not_a_builtin", "mapInx", "mapIné", "compilerPackedget", "lenX"]:
         if len(fixedBuiltinSpec(missing))!=0 || len(sirRuntimeSpec(missing))!=0:
-            throw "unknown signature accepted: "+missing
+            throw Error("Failure", "unknown signature accepted: "+missing)
     println("Signature dispatch: PASS")
 '''
     src.write_text(source)

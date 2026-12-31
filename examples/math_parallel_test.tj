@@ -3,7 +3,7 @@ fn worker(values: []float64) -> int:
     var i=0
     while i<50:
         if math::fsum(values)!=42.0 || !math::isclose(math::lgamma(5.0),math::log(24.0),0.000000000001,0.0):
-            throw "math calculation mismatch"
+            throw Error("Failure", "math calculation mismatch")
         i+=1
     return 42
 fn main():
@@ -11,5 +11,5 @@ fn main():
     let a=spawn(worker,values)
     let b=spawn(worker,values)
     if join(a)!=42 || join(b)!=42:
-        throw "math parallel mismatch"
+        throw Error("Failure", "math parallel mismatch")
     println("parallel math PASS")

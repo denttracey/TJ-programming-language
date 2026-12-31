@@ -23,9 +23,9 @@ fn main():
     let c = spawn(fill, shared)
     let d = spawn(fill, shared)
     if join(a) + join(b) + join(c) + join(d) != 1600 || shared.length() != 1600:
-        throw "shared buffer size corrupted"
+        throw Error("Failure", "shared buffer size corrupted")
     if shared.readAt(0, 4).hex() != "07070707":
-        throw "shared buffer content corrupted"
+        throw Error("Failure", "shared buffer content corrupted")
     let x = bytearray(128)
     let y = bytearray(128)
     x.writeAt(0, bytes.fromhex("01020304"))
@@ -33,8 +33,8 @@ fn main():
     let p = spawn(copyBuffer, BufferWork{target: x, source: y})
     let q = spawn(copyBuffer, BufferWork{target: y, source: x})
     if join(p) + join(q) != 200 || bytes(x) != bytes(y):
-        throw "opposing buffer copies corrupted"
+        throw Error("Failure", "opposing buffer copies corrupted")
     x.extend(x)
     if x.length() != 256 || x.readAt(0, 128) != x.readAt(128, 128):
-        throw "self extension failed"
+        throw Error("Failure", "self extension failed")
     println("Native parallel bytearrays and ordered copies: PASS")

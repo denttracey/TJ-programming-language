@@ -22,7 +22,7 @@ fn status[T](v:T,s:State)->T:
     return v
 fn guarded[T](v:T)->T:
     try:
-        throw "x"
+        throw Error("Failure", "x")
     catch e:
         return v
     return v

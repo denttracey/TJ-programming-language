@@ -2,7 +2,7 @@
 """Strict internal module-slot storage and selector qualification; not source-global lowering."""
 import argparse, json, tempfile
 from pathlib import Path
-from native_strict_cfg_regression import BASE, run, detail
+from native_strict_cfg_regression import BASE, STRICT, run, detail
 
 EXPECTED=b'Module global storage: PASS\n'
 SOURCE=Path('tests/fixtures/phase_b_module_slots.tj.in')
@@ -12,7 +12,7 @@ def main():
     p.add_argument('compilers',nargs='+');p.add_argument('--report-json',type=Path,required=True);a=p.parse_args()
     # Start without the individual strict flags. Conflicting legacy values
     # are intentionally set: the explicit strict selector must override them.
-    env=dict(BASE,TJ_COMPILER_BACKEND='strict',TJ_COMPILER_WORKERS='1',TJ_COMPILER_RETAIN_TARGET='0',TJ_COMPILER_EXTENDED_TYPED='0')
+    env=dict(STRICT,TJ_COMPILER_RETAIN_TARGET='0',TJ_COMPILER_EXTENDED_TYPED='0')
     report={'schema':1,'reports':[],'pass':False}
     def save(): a.report_json.write_text(json.dumps(report,indent=2)+'\n')
     with tempfile.TemporaryDirectory(prefix='tj-module-slots-') as td:

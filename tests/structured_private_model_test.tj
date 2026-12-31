@@ -43,5 +43,5 @@ fn main():
     let cases = ["valid", "arity", "bad-type", "too-large", "wrong-index", "wrong-value", "return", "root", "call", "nonentry", "box"]
     for i := 0; i < len(cases); i++:
         if !stackCase(cases[i]):
-            throw "private stack verifier failed " + cases[i]
+            throw Error("Failure", "private stack verifier failed " + cases[i])
     println("Private stack verifier: PASS (10 negative cases)")

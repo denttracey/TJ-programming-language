@@ -5,28 +5,26 @@ fn main():
     let t=geometry::compose(geometry::scaling(2.0,2.0),geometry::translate(10.0,20.0))
     let point=geometry::transform(t,geometry::point(3.0,4.0))
     if point.x!=16.0 || point.y!=28.0:
-        throw "affine transform"
+        throw Error("Failure", "affine transform")
     let segments=geometry::path([]geometry::Point{geometry::point(-50.0,25.0),geometry::point(150.0,25.0)},geometry::identity(),clip,false)
     if len(segments)!=1 || segments[0].start.x!=0.0 || segments[0].end.x!=100.0 || segments[0].start.y!=25.0:
-        throw "line clipping"
+        throw Error("Failure", "line clipping")
     if len(geometry::path([]geometry::Point{geometry::point(-50.0,25.0),geometry::point(-20.0,25.0)},geometry::identity(),clip,false))!=0:
-        throw "outside line accepted"
+        throw Error("Failure", "outside line accepted")
     let points=geometry::cubic(geometry::point(0.0,0.0),geometry::point(5.0,20.0),geometry::point(10.0,20.0),geometry::point(30.0,0.0),16)
     if len(points)!=17 || points[16].x!=30.0 || points[16].y!=0.0:
-        throw "cubic endpoints"
+        throw Error("Failure", "cubic endpoints")
     let sizes=geometry::rowWidths(100,5,[]int{20,20},[]int{1,2})
     if len(sizes)!=2 || sizes[0]!=38 || sizes[1]!=57 || len(geometry::rowWidths(30,5,[]int{20,20},[]int{1,2}))!=0:
-        throw "responsive layout allocation"
+        throw Error("Failure", "responsive layout allocation")
     let window=gui::openWindow("TJ geometry",240,180)
-    try:
+    with gui::close():
         let canvas=gui::canvas(gui::column(12,12,210,4),110)
         if !geometry::stroke(canvas,segments,16711680):
-            throw "stroke path"
+            throw Error("Failure", "stroke path")
         let left=gui::button(gui::column(12,130,80,4),"Left")
         let right=gui::button(gui::column(100,130,80,4),"Right")
         let row=geometry::responsiveRow(window,[]gui::Widget{left,right},[]int{40,40},[]int{1,2},12,130,32,8)
         if !geometry::refresh(row) || !geometry::refresh(row):
-            throw "responsive row"
-    finally:
-        gui::close()
+            throw Error("Failure", "responsive row")
     println("Native GUI geometry: PASS")

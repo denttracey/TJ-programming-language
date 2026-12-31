@@ -1,4 +1,5 @@
 import "lib/http"
 fn main():
-    let reply = http::get(arg(0))
+    let argv = args()
+    let reply = http::get(argv[0])
     println(reply.status,reply.body.hex())

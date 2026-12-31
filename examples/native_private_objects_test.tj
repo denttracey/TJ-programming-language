@@ -127,65 +127,65 @@ fn worker(n: int) -> int:
 fn main():
     let p = escapedPair(10)
     if localPair(10) != 13 || localNested(10) != 15 || localCalls(10) != 19 || localArray(10) != 38 || p.x != 10 || retainedPair(10) != 2 || dynamicArray(10, 1) != 11:
-        throw "private structure/array semantics changed"
+        throw Error("Failure", "private structure/array semantics changed")
     if localClass(10) != 26 || opaqueClass(5) != 5:
-        throw "private class semantics changed"
+        throw Error("Failure", "private class semantics changed")
     if dynamicMutation(10, 1) != 45 || dynamicMutation(10, 0) != 43:
-        throw "private array mutation semantics changed"
+        throw Error("Failure", "private array mutation semantics changed")
     if !dynamicBool(0) || dynamicBool(1) || dynamicFloat(1.5, 0) != 3.0:
-        throw "typed stack array semantics changed"
+        throw Error("Failure", "typed stack array semantics changed")
     if localMap(10) != 25 || dynamicMap(10, 2) != 11 || privateArrayCall(10, 1) != 11 || escapeThroughCall(10) != 10:
-        throw "private map or call escape semantics changed"
+        throw Error("Failure", "private map or call escape semantics changed")
     try:
         dynamicArray(10, 4)
-        throw "expected index error"
+        throw Error("Failure", "expected index error")
     catch err:
         if toString(err) != "array index out of range":
             throw err
     try:
         dynamicArray(10, -1)
-        throw "expected index error"
+        throw Error("Failure", "expected index error")
     catch err:
         if toString(err) != "array index out of range":
             throw err
     try:
         dynamicMutation(10, 2)
-        throw "expected index error"
+        throw Error("Failure", "expected index error")
     catch err:
         if toString(err) != "array index out of range":
             throw err
     try:
         dynamicMutation(10, -1)
-        throw "expected index error"
+        throw Error("Failure", "expected index error")
     catch err:
         if toString(err) != "array index out of range":
             throw err
     try:
         dynamicBool(-1)
-        throw "expected index error"
+        throw Error("Failure", "expected index error")
     catch err:
         if toString(err) != "array index out of range":
             throw err
     try:
         dynamicFloat(1.5, 2)
-        throw "expected index error"
+        throw Error("Failure", "expected index error")
     catch err:
         if toString(err) != "array index out of range":
             throw err
     try:
         dynamicMap(10, -1)
-        throw "expected index error"
+        throw Error("Failure", "expected index error")
     catch err:
         if toString(err) != "map key does not exist":
             throw err
     try:
         privateArrayCall(10, -1)
-        throw "expected index error"
+        throw Error("Failure", "expected index error")
     catch err:
         if toString(err) != "array index out of range":
             throw err
     let first = spawn(worker, 2)
     let second = spawn(worker, 3)
     if join(first) != 56 || join(second) != 65:
-        throw "private object task semantics changed"
+        throw Error("Failure", "private object task semantics changed")
     println("Private objects: PASS")

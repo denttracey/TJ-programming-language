@@ -1,9 +1,10 @@
 import "lib/redis"
 
 fn main():
-    let path=arg(0)
+    let argv = args()
+    let path=argv[0]
     if path=="":
-        throw "Pass a private AOF output path"
+        throw Error("Failure", "Pass a private AOF output path")
     let db=redis::new()
     redis::execute(db,["SET".encode(),"key".encode(),bytesFromHex("00ff")])
     redis::execute(db,["HSET".encode(),"hash".encode(),"field".encode(),"value".encode()])
@@ -12,11 +13,11 @@ fn main():
     redis::saveAof(db,path)
     let loaded=redis::loadAof(path)
     if redis::execute(loaded,["GET".encode(),"key".encode()]).hex()!="24320d0a00ff0d0a":
-        throw "AOF string mismatch"
+        throw Error("Failure", "AOF string mismatch")
     if redis::execute(loaded,["HGET".encode(),"hash".encode(),"field".encode()])!="$5\r\nvalue\r\n".encode():
-        throw "AOF hash mismatch"
+        throw Error("Failure", "AOF hash mismatch")
     if redis::execute(loaded,["LRANGE".encode(),"list".encode(),"0".encode(),"-1".encode()])!="*2\r\n$3\r\none\r\n$3\r\ntwo\r\n".encode():
-        throw "AOF list mismatch"
+        throw Error("Failure", "AOF list mismatch")
     if redis::execute(loaded,["SISMEMBER".encode(),"set".encode(),"one".encode()])!=":1\r\n".encode():
-        throw "AOF set mismatch"
+        throw Error("Failure", "AOF set mismatch")
     println("Redis AOF roundtrip: PASS")

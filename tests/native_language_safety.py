@@ -18,7 +18,7 @@ TEXT=r'''fn main():
     println(m["a\0b"], m["a\0c"], mapHas(m,"a"))
     println(joinStrings(split(s,"\0"),"\0").encode().hex(), toUpper(s).encode().hex())
     println(f"{s}\0".encode().hex())
-    println("\0x".encode().hex(), "\\0".encode().hex(), substr(s,1,2).encode().hex())
+    println("\0x".encode().hex(), "\\0".encode().hex(), s.slice(1, 2).encode().hex())
     print("N\0Z")
 '''
 TEXT_OUT=('5 0 猫 1 2\n6100e78cab007a 6100e78cab007a\ntrue true true true\n4 5 false\n6100e78cab007a 4100e78cab005a\n6100e78cab007a00\n0078 5c30 00e78cab\nN\0Z').encode()
@@ -58,7 +58,7 @@ fn main():
         println(toString(err))
     try:
         try:
-            throw "inner"
+            throw Error("Failure", "inner")
         catch err:
             throw err
         println("UNREACHABLE handler")
@@ -73,7 +73,7 @@ fn main():
 '''
 ERROR_OUT=b'array index out of range\nmap key does not exist\narray index out of range\ninner\narray index out of range\ndone\n'
 FILE=r'''fn main():
-    let path = arg(0)
+    let path = args()[0]
     let s = "A\0猫\0Z"
     writeFile(path,s)
     println(readFile(path).encode().hex())

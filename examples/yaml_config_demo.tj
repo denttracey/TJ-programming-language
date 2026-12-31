@@ -5,7 +5,7 @@ fn field(doc:json::Document,key:string)->json::Document:
     for item in json::members(doc):
         if item.key==key:
             return item.value
-    throw "missing configuration key: "+key
+    throw Error("Failure", "missing configuration key: "+key)
     return json::nullValue()
 
 fn main():

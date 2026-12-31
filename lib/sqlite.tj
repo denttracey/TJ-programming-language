@@ -37,12 +37,12 @@ struct Table:
 
 private fn u16(b:bytes,p:int)->int:
     if p<0 || p>len(b)-2:
-        throw "SQLite truncated 16-bit field"
+        throw Error("Failure", "SQLite truncated 16-bit field")
     return b[p]*256+b[p+1]
 
 private fn u32(b:bytes,p:int)->int:
     if p<0 || p>len(b)-4:
-        throw "SQLite truncated 32-bit field"
+        throw Error("Failure", "SQLite truncated 32-bit field")
     return ((b[p]*256+b[p+1])*256+b[p+2])*256+b[p+3]
 
 # SQLite varints use seven bits in each of the first eight bytes and
@@ -53,7 +53,7 @@ private fn varint(b:bytes,p:int)->[]int:
     var count=0
     while count<8:
         if i<0 || i>=len(b):
-            throw "SQLite truncated varint"
+            throw Error("Failure", "SQLite truncated varint")
         let c=b[i]
         n=n*128+(c%128)
         i+=1
@@ -61,7 +61,7 @@ private fn varint(b:bytes,p:int)->[]int:
         if c<128:
             return [n,i]
     if i>=len(b):
-        throw "SQLite truncated ninth varint byte"
+        throw Error("Failure", "SQLite truncated ninth varint byte")
     if b[p]>=192:
         n-=72057594037927936
     return [n*256+b[i],i+1]
@@ -77,7 +77,7 @@ fn headerPageSize(header:bytes)->int:
     if recorded==1:
         return 65536
     if !sqlite::validPageSize(recorded):
-        throw "Invalid SQLite page size"
+        throw Error("Failure", "Invalid SQLite page size")
     return recorded
 
 fn headerEncoding(header:bytes)->int:
@@ -86,26 +86,26 @@ fn headerEncoding(header:bytes)->int:
         return encoding
     if encoding==0 && sqlite::u32(header,28)==1 && sqlite::u32(header,44)==0:
         return 1
-    throw "Unsupported SQLite database encoding"
+    throw Error("Failure", "Unsupported SQLite database encoding")
 
 fn open(path:string)->sqlite::Database:
     if fileExists(path+"-wal") || fileExists(path+"-journal"):
-        throw "SQLite sidecar present; use a clean, checkpointed snapshot"
+        throw Error("Failure", "SQLite sidecar present; use a clean, checkpointed snapshot")
     let h=readFileBytesAt(path,0,100)
     if len(h)!=100 || bytesSlice(h,0,16).hex()!="53514c69746520666f726d6174203300":
-        throw "Invalid SQLite database header"
+        throw Error("Failure", "Invalid SQLite database header")
     if h[18]!=1 || h[19]!=1:
-        throw "SQLite WAL or unsupported file version"
+        throw Error("Failure", "SQLite WAL or unsupported file version")
     let size=sqlite::headerPageSize(h)
     let usable=size-h[20]
     let pages=sqlite::u32(h,28)
     if usable<480 || pages<1 || sqlite::u32(h,24)!=sqlite::u32(h,92):
-        throw "Invalid or stale SQLite page count"
+        throw Error("Failure", "Invalid or stale SQLite page count")
     return sqlite::Database{path:path,handle:-1,pageSize:size,usable:usable,encoding:sqlite::headerEncoding(h),pageCount:pages,overlay:{},walShm:-1,walLog:-1,walLimit:0,walSalt:bytesFromHex(""),walLittle:true,walSeed0:0,walSeed1:0}
 
 private fn page(db:sqlite::Database,n:int)->bytes:
     if n<1 || n>db.pageCount:
-        throw "SQLite page number out of range"
+        throw Error("Failure", "SQLite page number out of range")
     if mapHas(db.overlay,n):
         return db.overlay[n]
     if db.walShm>=0:
@@ -114,19 +114,19 @@ private fn page(db:sqlite::Database,n:int)->bytes:
             let frameSize=db.pageSize+24
             let data=dbFileRead(db.walLog,32+(frame-1)*frameSize,frameSize)
             if len(data)!=frameSize || sqlite::u32(data,0)!=n || bytesSlice(data,8,8)!=db.walSalt:
-                throw "Invalid indexed SQLite WAL frame"
+                throw Error("Failure", "Invalid indexed SQLite WAL frame")
             var a=db.walSeed0
             var b=db.walSeed1
             if frame>1:
                 let prev=dbFileRead(db.walLog,32+(frame-2)*frameSize+16,8)
                 if len(prev)!=8:
-                    throw "Truncated SQLite WAL checksum"
+                    throw Error("Failure", "Truncated SQLite WAL checksum")
                 a=sqlite::u32(prev,0)
                 b=sqlite::u32(prev,4)
             let part=dbWalChecksum(bytesSlice(data,0,8),a,b,db.walLittle)
             let sum=dbWalChecksum(bytesSlice(data,24,db.pageSize),part[0],part[1],db.walLittle)
             if sum[0]!=sqlite::u32(data,16) || sum[1]!=sqlite::u32(data,20):
-                throw "Invalid indexed SQLite WAL checksum"
+                throw Error("Failure", "Invalid indexed SQLite WAL checksum")
             return bytesSlice(data,24,db.pageSize)
     var data=bytesFromHex("")
     if db.handle>=0:
@@ -134,7 +134,7 @@ private fn page(db:sqlite::Database,n:int)->bytes:
     else:
         data=readFileBytesAt(db.path,(n-1)*db.pageSize,db.pageSize)
     if len(data)!=db.pageSize:
-        throw "SQLite truncated page"
+        throw Error("Failure", "SQLite truncated page")
     return data
 
 private fn payload(db:sqlite::Database,b:bytes,p:int,size:int)->bytes:
@@ -142,7 +142,7 @@ private fn payload(db:sqlite::Database,b:bytes,p:int,size:int)->bytes:
 
 private fn payloadMode(db:sqlite::Database,b:bytes,p:int,size:int,index:bool)->bytes:
     if size<0 || size>16777216:
-        throw "SQLite payload exceeds 16 MiB limit"
+        throw Error("Failure", "SQLite payload exceeds 16 MiB limit")
     var maxLocal=db.usable-35
     if index:
         maxLocal=((db.usable-12)*64)/255-23
@@ -153,7 +153,7 @@ private fn payloadMode(db:sqlite::Database,b:bytes,p:int,size:int,index:bool)->b
         if local>maxLocal:
             local=minLocal
     if p<0 || local>db.usable-p || (local<size && p+local>db.usable-4):
-        throw "SQLite invalid cell payload"
+        throw Error("Failure", "SQLite invalid cell payload")
     let result=bytearray()
     if local>0:
         result.extend(bytesSlice(b,p,local))
@@ -163,7 +163,7 @@ private fn payloadMode(db:sqlite::Database,b:bytes,p:int,size:int,index:bool)->b
     let seen:map[int]bool={}
     while len(result)<size:
         if next<1 || mapHas(seen,next):
-            throw "SQLite invalid overflow chain"
+            throw Error("Failure", "SQLite invalid overflow chain")
         seen[next]=true
         let overflow=sqlite::page(db,next)
         var count=size-len(result)
@@ -172,7 +172,7 @@ private fn payloadMode(db:sqlite::Database,b:bytes,p:int,size:int,index:bool)->b
         result.extend(bytesSlice(overflow,4,count))
         next=sqlite::u32(overflow,0)
     if next!=0:
-        throw "SQLite overlong overflow chain"
+        throw Error("Failure", "SQLite overlong overflow chain")
     return result.freeze()
 
 private fn serialLength(s:int)->int:
@@ -186,7 +186,7 @@ private fn serialLength(s:int)->int:
         return 8
     if s>=12:
         return (s-12)/2
-    throw "SQLite reserved serial type"
+    throw Error("Failure", "SQLite reserved serial type")
 
 private fn signed(b:bytes,p:int,n:int)->int:
     var value=b[p]
@@ -202,18 +202,18 @@ private fn record(data:bytes,encoding:int)->[]sqlite::Value:
     let header=sqlite::varint(data,0)
     let end=header[0]
     if end<header[1] || end>len(data):
-        throw "SQLite invalid record header"
+        throw Error("Failure", "SQLite invalid record header")
     let values=[]sqlite::Value{}
     var h=header[1]
     var p=end
     while h<end:
         let code=sqlite::varint(data,h)
         if code[1]>end:
-            throw "SQLite invalid serial type"
+            throw Error("Failure", "SQLite invalid serial type")
         let s=code[0]
         let n=sqlite::serialLength(s)
         if n<0 || n>len(data)-p:
-            throw "SQLite truncated record"
+            throw Error("Failure", "SQLite truncated record")
         var kind="null"
         var number=0
         var raw=bytesFromHex("")
@@ -238,12 +238,12 @@ private fn record(data:bytes,encoding:int)->[]sqlite::Value:
         p+=n
         h=code[1]
     if p!=len(data):
-        throw "SQLite trailing record bytes"
+        throw Error("Failure", "SQLite trailing record bytes")
     return values
 
 private fn visit(db:sqlite::Database,n:int,depth:int,seen:map[int]bool,rows:[]sqlite::Row):
     if depth>64 || mapHas(seen,n):
-        throw "SQLite cyclic or excessively deep b-tree"
+        throw Error("Failure", "SQLite cyclic or excessively deep b-tree")
     seen[n]=true
     let b=sqlite::page(db,n)
     var base=0
@@ -251,18 +251,18 @@ private fn visit(db:sqlite::Database,n:int,depth:int,seen:map[int]bool,rows:[]sq
         base=100
     let tag=b[base]
     if tag!=5 && tag!=13:
-        throw "SQLite expected rowid table b-tree"
+        throw Error("Failure", "SQLite expected rowid table b-tree")
     let count=sqlite::u16(b,base+3)
     var ptr=base+8
     if tag==5:
         ptr+=4
     if ptr+count*2>db.usable:
-        throw "SQLite invalid cell pointer array"
+        throw Error("Failure", "SQLite invalid cell pointer array")
     var i=0
     while i<count:
         let cell=sqlite::u16(b,ptr+i*2)
         if cell<ptr+count*2 || cell>=db.usable:
-            throw "SQLite invalid cell offset"
+            throw Error("Failure", "SQLite invalid cell offset")
         if tag==5:
             let child=sqlite::u32(b,cell)
             sqlite::varint(b,cell+4)
@@ -272,7 +272,7 @@ private fn visit(db:sqlite::Database,n:int,depth:int,seen:map[int]bool,rows:[]sq
             let rowid=sqlite::varint(b,size[1])
             let body=sqlite::payload(db,b,rowid[1],size[0])
             if len(rows)>=1000000:
-                throw "SQLite row limit exceeded"
+                throw Error("Failure", "SQLite row limit exceeded")
             push(rows,sqlite::Row{rowid:rowid[0],values:sqlite::record(body,db.encoding)})
         i+=1
     if tag==5:
@@ -288,7 +288,7 @@ fn tables(db:sqlite::Database)->[]sqlite::Table:
     let result=[]sqlite::Table{}
     for row in sqlite::scan(db,1):
         if len(row.values)!=5:
-            throw "SQLite invalid schema record"
+            throw Error("Failure", "SQLite invalid schema record")
         let v=row.values
         if v[0].kind=="text" && v[0].data.decode()=="table" && v[1].kind=="text" && v[3].kind=="integer":
             var sql=""
@@ -301,9 +301,9 @@ fn scanTable(db:sqlite::Database,name:string)->[]sqlite::Row:
     for table in sqlite::tables(db):
         if table.name.lower()==name.lower():
             if table.rootPage<1:
-                throw "SQLite virtual table is unsupported"
+                throw Error("Failure", "SQLite virtual table is unsupported")
             return sqlite::scanTableRoot(db,table.rootPage,table.sql)
-    throw "SQLite table not found"
+    throw Error("Failure", "SQLite table not found")
 
 # A deliberately small SELECT interpreter over checkpointed rowid tables.
 # Unsupported syntax is rejected before reading rows.
@@ -406,7 +406,7 @@ private fn decimal(b:bytes,start:int)->[]int:
 private fn lex(sql:string)->[]sqlite::Token:
     let b=sql.encode()
     if len(b)>65536:
-        throw "SQLite SQL length limit exceeded"
+        throw Error("Failure", "SQLite SQL length limit exceeded")
     let tokens=[]sqlite::Token{}
     var i=0
     while i<len(b):
@@ -425,7 +425,7 @@ private fn lex(sql:string)->[]sqlite::Token:
             while i+1<len(b) && !(b[i]==42 && b[i+1]==47):
                 i+=1
             if i+1>=len(b):
-                throw "Unterminated SQLite SQL comment"
+                throw Error("Failure", "Unterminated SQLite SQL comment")
             i+=2
             continue
         if (c==88 || c==120) && i+1<len(b) && b[i+1]==39:
@@ -434,10 +434,10 @@ private fn lex(sql:string)->[]sqlite::Token:
             while i<len(b) && b[i]!=39:
                 let digit=b[i]
                 if !(digit>=48 && digit<=57) && !(digit>=65 && digit<=70) && !(digit>=97 && digit<=102):
-                    throw "Invalid SQLite blob literal"
+                    throw Error("Failure", "Invalid SQLite blob literal")
                 i+=1
             if i>=len(b) || (i-digits)%2!=0:
-                throw "Invalid SQLite blob literal"
+                throw Error("Failure", "Invalid SQLite blob literal")
             let value=bytesSlice(b,digits,i-digits).decode()
             i+=1
             push(tokens,sqlite::Token{kind:"blob",text:value,start:start,end:i})
@@ -449,7 +449,7 @@ private fn lex(sql:string)->[]sqlite::Token:
         elif sqlite::digit(c) || (c==46 && i+1<len(b) && sqlite::digit(b[i+1])):
             let number=sqlite::decimal(b,i)
             if number[0]==i:
-                throw "Unsupported SQLite numeric token"
+                throw Error("Failure", "Unsupported SQLite numeric token")
             i=number[0]
             var kind="integer"
             if number[1]==1:
@@ -474,7 +474,7 @@ private fn lex(sql:string)->[]sqlite::Token:
                 value.extend(bytesSlice(b,i,1))
                 i+=1
             if !closed:
-                throw "Unterminated SQLite SQL quote"
+                throw Error("Failure", "Unterminated SQLite SQL quote")
             var kind="identifier"
             if c==39:
                 kind="string"
@@ -487,7 +487,7 @@ private fn lex(sql:string)->[]sqlite::Token:
             if op=="==":
                 op="="
             if op=="!":
-                throw "Unsupported SQLite SQL operator"
+                throw Error("Failure", "Unsupported SQLite SQL operator")
             push(tokens,sqlite::Token{kind:"symbol",text:op,start:start,end:i})
         elif c==124 && i+1<len(b) && b[i+1]==124:
             i+=2
@@ -496,9 +496,9 @@ private fn lex(sql:string)->[]sqlite::Token:
             push(tokens,sqlite::Token{kind:"symbol",text:bytesSlice(b,i,1).decode(),start:start,end:i+1})
             i+=1
         else:
-            throw "Unsupported SQLite SQL token"
+            throw Error("Failure", "Unsupported SQLite SQL token")
         if len(tokens)>8192:
-            throw "SQLite SQL token limit exceeded"
+            throw Error("Failure", "SQLite SQL token limit exceeded")
     return tokens
 
 private fn peek(c:sqlite::Cursor,word:string)->bool:
@@ -509,15 +509,15 @@ private fn peek(c:sqlite::Cursor,word:string)->bool:
 
 private fn take(c:sqlite::Cursor,word:string):
     if !sqlite::peek(c,word):
-        throw "Unsupported SQLite SQL syntax"
+        throw Error("Failure", "Unsupported SQLite SQL syntax")
     c.pos+=1
 
 private fn identifier(c:sqlite::Cursor)->string:
     if c.pos>=len(c.tokens):
-        throw "Expected SQLite identifier"
+        throw Error("Failure", "Expected SQLite identifier")
     let t=c.tokens[c.pos]
     if t.kind!="word" && t.kind!="identifier" && t.kind!="string":
-        throw "Expected SQLite identifier"
+        throw Error("Failure", "Expected SQLite identifier")
     c.pos+=1
     return t.text
 
@@ -555,7 +555,7 @@ private fn collectCheck(c:sqlite::Cursor)->[]sqlite::Token:
         if depth==0:
             return tokens
         push(tokens,token)
-    throw "Unterminated SQLite CHECK constraint"
+    throw Error("Failure", "Unterminated SQLite CHECK constraint")
 
 private fn identifierList(c:sqlite::Cursor)->[]string:
     sqlite::take(c,"(")
@@ -565,7 +565,7 @@ private fn identifierList(c:sqlite::Cursor)->[]string:
     while more:
         let name=sqlite::identifier(c)
         if mapHas(seen,name.lower()):
-            throw "Duplicate SQLite key column"
+            throw Error("Failure", "Duplicate SQLite key column")
         seen[name.lower()]=true
         push(names,name)
         more=sqlite::peek(c,",")
@@ -581,13 +581,13 @@ private fn foreignReference(c:sqlite::Cursor,child:[]string)->sqlite::ForeignKey
     if sqlite::peek(c,"("):
         columns=sqlite::identifierList(c)
         if len(columns)!=len(child):
-            throw "SQLite foreign-key arity mismatch"
+            throw Error("Failure", "SQLite foreign-key arity mismatch")
     let actions:map[string]string={}
     while sqlite::peek(c,"on"):
         c.pos+=1
         let target=sqlite::identifier(c).lower()
         if (target!="delete" && target!="update") || mapHas(actions,target):
-            throw "Unsupported SQLite foreign-key action"
+            throw Error("Failure", "Unsupported SQLite foreign-key action")
         var action="no action"
         if sqlite::peek(c,"cascade"):
             c.pos+=1
@@ -664,7 +664,7 @@ private fn schemaMode(sql:string,metadata:bool)->sqlite::Schema:
                 sqlite::identifier(c)
             if sqlite::peek(c,"primary"):
                 if !withoutRowid || hasPrimary:
-                    throw "Unsupported SQLite table primary key"
+                    throw Error("Failure", "Unsupported SQLite table primary key")
                 hasPrimary=true
                 c.pos+=1
                 sqlite::take(c,"key")
@@ -689,28 +689,28 @@ private fn schemaMode(sql:string,metadata:bool)->sqlite::Schema:
                 push(pending,sqlite::collectCheck(c))
         else:
             if tableConstraints:
-                throw "SQLite column follows a table constraint"
+                throw Error("Failure", "SQLite column follows a table constraint")
             let name=sqlite::identifier(c)
             if mapHas(names,name.lower()):
-                throw "Duplicate SQLite column"
+                throw Error("Failure", "Duplicate SQLite column")
             names[name.lower()]=true
             let typeAt=c.pos
             var typ=""
             while c.pos<len(c.tokens) && !sqlite::peek(c,",") && !sqlite::peek(c,")") && !sqlite::peek(c,"(") && !sqlite::peek(c,"primary") && !sqlite::peek(c,"not") && !sqlite::peek(c,"null") && !sqlite::peek(c,"default") && !sqlite::peek(c,"check") && !sqlite::peek(c,"constraint") && !sqlite::peek(c,"references"):
                 if sqlite::peek(c,"unique") || sqlite::peek(c,"collate") || sqlite::peek(c,"generated") || sqlite::peek(c,"as"):
-                    throw "Unsupported SQLite column constraint"
+                    throw Error("Failure", "Unsupported SQLite column constraint")
                 if typ!="":
                     typ+=" "
                 typ+=sqlite::identifier(c).lower()
             if typ!="" && sqlite::peek(c,"("):
                 c.pos+=1
                 if c.pos>=len(c.tokens) || c.tokens[c.pos].kind!="integer":
-                    throw "Unsupported SQLite type size"
+                    throw Error("Failure", "Unsupported SQLite type size")
                 c.pos+=1
                 if sqlite::peek(c,","):
                     c.pos+=1
                     if c.pos>=len(c.tokens) || c.tokens[c.pos].kind!="integer":
-                        throw "Unsupported SQLite type scale"
+                        throw Error("Failure", "Unsupported SQLite type scale")
                     c.pos+=1
                 sqlite::take(c,")")
             var declared=""
@@ -730,12 +730,12 @@ private fn schemaMode(sql:string,metadata:bool)->sqlite::Schema:
                     c.pos+=1
                     sqlite::take(c,"key")
                     if hasPrimary || (!withoutRowid && typ!="integer"):
-                        throw "Unsupported SQLite primary key"
+                        throw Error("Failure", "Unsupported SQLite primary key")
                     hasPrimary=true
                     alias=!withoutRowid
                     let descending=sqlite::peek(c,"desc")
                     if descending && !withoutRowid:
-                        throw "Unsupported descending SQLite rowid declaration"
+                        throw Error("Failure", "Unsupported descending SQLite rowid declaration")
                     if descending || sqlite::peek(c,"asc"):
                         c.pos+=1
                     push(primary,sqlite::KeyPart{name:name,descending:descending})
@@ -762,7 +762,7 @@ private fn schemaMode(sql:string,metadata:bool)->sqlite::Schema:
                 elif sqlite::peek(c,"references"):
                     push(references,sqlite::foreignReference(c,[name.lower()]))
                 else:
-                    throw "Unsupported SQLite column constraint"
+                    throw Error("Failure", "Unsupported SQLite column constraint")
             let column=sqlite::Column{origin:"",tokenizer:1,name:name,affinity:sqlite::affinity(typ),rowidAlias:alias,withoutRowid:withoutRowid,notNull:notNull,defaultValue:sqlite::nullValue()}
             if defaultValue.kind!="null":
                 column.defaultValue=sqlite::storedValue(column,defaultValue)
@@ -777,32 +777,32 @@ private fn schemaMode(sql:string,metadata:bool)->sqlite::Schema:
         sqlite::take(c,"without")
         sqlite::take(c,"rowid")
         if !hasPrimary:
-            throw "SQLite WITHOUT ROWID table requires a primary key"
+            throw Error("Failure", "SQLite WITHOUT ROWID table requires a primary key")
         let seenKeys:map[int]bool={}
         for key in primary:
             let col=sqlite::columnIndex(cols,key.name)
             if mapHas(seenKeys,col):
-                throw "Duplicate SQLite primary key column"
+                throw Error("Failure", "Duplicate SQLite primary key column")
             seenKeys[col]=true
             cols[col].notNull=true
     if sqlite::peek(c,";"):
         c.pos+=1
     if c.pos!=len(c.tokens) || len(cols)==0:
-        throw "Unsupported SQLite table options"
+        throw Error("Failure", "Unsupported SQLite table options")
     let checks=[]sqlite::CheckConstraint{}
     for tokens in pending:
         let check=sqlite::Cursor{tokens:tokens,pos:0}
         let nodes=[]sqlite::Expr{}
         let root=sqlite::parseOr(check,cols,[]sqlite::Value{},[0],nodes,0)
         if check.pos!=len(tokens):
-            throw "Unsupported SQLite CHECK expression"
+            throw Error("Failure", "Unsupported SQLite CHECK expression")
         push(checks,sqlite::CheckConstraint{nodes:nodes,root:root})
     for reference in references:
         if reference.parent==tableName.lower() && (reference.onDelete=="restrict" || reference.onUpdate=="restrict"):
-            throw "SQLite self-referential RESTRICT is unsupported"
+            throw Error("Failure", "SQLite self-referential RESTRICT is unsupported")
         for name in reference.childColumns:
             if !mapHas(names,name.lower()):
-                throw "SQLite foreign key uses an unknown child column"
+                throw Error("Failure", "SQLite foreign key uses an unknown child column")
     return sqlite::Schema{details:details,primary:primary,withoutRowid:withoutRowid,columns:cols,checks:checks,references:references}
 
 private fn storedTableSql(c:sqlite::Cursor,name:string,sql:string)->string:
@@ -827,7 +827,7 @@ private fn columnIndex(cols:[]sqlite::Column,name:string)->int:
     while i<len(cols):
         if cols[i].name.lower().endswith("."+name.lower()):
             if foundIndex>=0:
-                throw "Ambiguous SQLite column"
+                throw Error("Failure", "Ambiguous SQLite column")
             foundIndex=i
         i+=1
     if foundIndex>=0:
@@ -835,9 +835,9 @@ private fn columnIndex(cols:[]sqlite::Column,name:string)->int:
     if name.lower()=="rowid" || name.lower()=="_rowid_" || name.lower()=="oid":
         for column in cols:
             if column.withoutRowid:
-                throw "SQLite WITHOUT ROWID table has no rowid"
+                throw Error("Failure", "SQLite WITHOUT ROWID table has no rowid")
         return -1
-    throw "SQLite column not found"
+    throw Error("Failure", "SQLite column not found")
 
 private fn cell(row:sqlite::Row,cols:[]sqlite::Column,index:int)->sqlite::Value:
     if index==-1:
@@ -854,7 +854,7 @@ private fn cell(row:sqlite::Row,cols:[]sqlite::Column,index:int)->sqlite::Value:
 fn realValue(decimal:string)->sqlite::Value:
     let raw=decimal.encode()
     if len(raw)==0 || sqlite::decimal(raw,0)[0]!=len(raw):
-        throw "Invalid SQLite real literal"
+        throw Error("Failure", "Invalid SQLite real literal")
     return sqlite::Value{kind:"real",integer:0,data:sqliteRealParse(decimal)}
 
 private fn numericLiteral(text:string,real:bool)->sqlite::Value:
@@ -887,7 +887,7 @@ private fn numericAffinity(value:sqlite::Value,forceReal:bool,convertReal:bool)-
 private fn storedValue(col:sqlite::Column,value:sqlite::Value)->sqlite::Value:
     if value.kind=="null":
         if col.notNull && !col.rowidAlias:
-            throw "SQLite NOT NULL constraint"
+            throw Error("Failure", "SQLite NOT NULL constraint")
         return value
     if col.affinity=="text":
         if value.kind=="integer":
@@ -903,7 +903,7 @@ private fn literal(c:sqlite::Cursor,params:[]sqlite::Value,at:[]int)->sqlite::Va
     if sqlite::peek(c,"?"):
         c.pos+=1
         if at[0]>=len(params):
-            throw "SQLite missing bound parameter"
+            throw Error("Failure", "SQLite missing bound parameter")
         let value=params[at[0]]
         at[0]+=1
         return value
@@ -917,15 +917,15 @@ private fn literal(c:sqlite::Cursor,params:[]sqlite::Value,at:[]int)->sqlite::Va
         c.pos+=1
         return sqlite::integerValue(0)
     if c.pos>=len(c.tokens):
-        throw "Expected SQLite literal"
+        throw Error("Failure", "Expected SQLite literal")
     if sqlite::peek(c,"-") || sqlite::peek(c,"+"):
         let sign=c.tokens[c.pos].text
         c.pos+=1
         if c.pos>=len(c.tokens):
-            throw "Expected SQLite signed number"
+            throw Error("Failure", "Expected SQLite signed number")
         let number=c.tokens[c.pos]
         if number.kind!="integer" && number.kind!="real":
-            throw "Expected SQLite signed number"
+            throw Error("Failure", "Expected SQLite signed number")
         c.pos+=1
         return sqlite::numericLiteral(sign+number.text,number.kind=="real")
     let t=c.tokens[c.pos]
@@ -936,7 +936,7 @@ private fn literal(c:sqlite::Cursor,params:[]sqlite::Value,at:[]int)->sqlite::Va
         return sqlite::numericLiteral(t.text,t.kind=="real")
     if t.kind=="blob":
         return sqlite::blobValue(bytesFromHex(t.text))
-    throw "Unsupported SQLite literal"
+    throw Error("Failure", "Unsupported SQLite literal")
 
 # Expressions are parsed into an arena, then column names are bound to the
 # source relation before evaluation. Parameters are captured as typed values.
@@ -954,7 +954,7 @@ struct SortColumn:
 
 private fn exprNode(nodes:[]sqlite::Expr,op:string,name:string,value:sqlite::Value,args:[]int)->int:
     if len(nodes)>=512:
-        throw "SQLite expression node limit exceeded"
+        throw Error("Failure", "SQLite expression node limit exceeded")
     push(nodes,sqlite::Expr{op:op,name:name,column:-1,value:value,args:args})
     return len(nodes)-1
 
@@ -984,11 +984,11 @@ private fn scalarArity(name:string,n:int):
         return
     if (n==1 || n==2) && (name=="json_type" || name=="json_array_length"):
         return
-    throw "Unsupported SQLite scalar function or arity: "+name
+    throw Error("Failure", "Unsupported SQLite scalar function or arity: "+name)
 
 private fn expressionAtom(c:sqlite::Cursor,params:[]sqlite::Value,used:[]int,nodes:[]sqlite::Expr,depth:int)->int:
     if depth>32:
-        throw "SQLite expression nesting limit exceeded"
+        throw Error("Failure", "SQLite expression nesting limit exceeded")
     if sqlite::peek(c,"("):
         c.pos+=1
         let at=sqlite::expression(c,params,used,nodes,1,depth+1)
@@ -1013,11 +1013,11 @@ private fn expressionAtom(c:sqlite::Cursor,params:[]sqlite::Value,used:[]int,nod
         if sqlite::peek(c,"("):
             c.pos+=1
             if sqlite::literal(c,[]sqlite::Value{},[0]).kind!="integer":
-                throw "SQLite CAST type width must be an integer"
+                throw Error("Failure", "SQLite CAST type width must be an integer")
             if sqlite::peek(c,","):
                 c.pos+=1
                 if sqlite::literal(c,[]sqlite::Value{},[0]).kind!="integer":
-                    throw "SQLite CAST type scale must be an integer"
+                    throw Error("Failure", "SQLite CAST type scale must be an integer")
             sqlite::take(c,")")
         sqlite::take(c,")")
         return sqlite::exprNode(nodes,"cast",sqlite::affinity(typeName.lower()),sqlite::nullValue(),[value])
@@ -1036,7 +1036,7 @@ private fn expressionAtom(c:sqlite::Cursor,params:[]sqlite::Value,used:[]int,nod
             push(args,test)
             push(args,sqlite::expression(c,params,used,nodes,1,depth+1))
         if len(args)==0:
-            throw "SQLite CASE requires a WHEN clause"
+            throw Error("Failure", "SQLite CASE requires a WHEN clause")
         if sqlite::peek(c,"else"):
             c.pos+=1
             push(args,sqlite::expression(c,params,used,nodes,1,depth+1))
@@ -1061,7 +1061,7 @@ private fn expressionAtom(c:sqlite::Cursor,params:[]sqlite::Value,used:[]int,nod
         sqlite::take(c,")")
         if name.lower()=="bm25" && !sqliteHostFunction(name.lower(),len(args)):
             if len(args)<1 || len(args)>128:
-                throw "SQLite bm25 requires an FTS5 table and optional weights"
+                throw Error("Failure", "SQLite bm25 requires an FTS5 table and optional weights")
             return sqlite::exprNode(nodes,"fts-score","",sqlite::nullValue(),args)
         sqlite::scalarArity(name.lower(),len(args))
         return sqlite::exprNode(nodes,"call",name.lower(),sqlite::nullValue(),args)
@@ -1279,7 +1279,7 @@ private fn optionalCollation(c:sqlite::Cursor)->string:
     c.pos+=1
     let name=sqlite::identifier(c).lower()
     if name!="binary" && name!="nocase" && name!="rtrim" && !sqliteHostCollation(name):
-        throw "Unknown SQLite collation"
+        throw Error("Failure", "Unknown SQLite collation")
     return name
 
 private fn exprCollation(nodes:[]sqlite::Expr,at:int)->string:
@@ -1417,7 +1417,7 @@ private fn hostResult(result:bytes)->sqlite::Value:
 
 private fn hostScalar(node:sqlite::Expr,nodes:[]sqlite::Expr,row:sqlite::Row,cols:[]sqlite::Column)->sqlite::Value:
     if len(node.args)>127:
-        throw "SQLite scalar callback argument limit exceeded"
+        throw Error("Failure", "SQLite scalar callback argument limit exceeded")
     let data=bytearray()
     data.append(len(node.args))
     for arg in node.args:
@@ -1584,7 +1584,7 @@ private fn sqlScalar(node:sqlite::Expr,nodes:[]sqlite::Expr,row:sqlite::Row,cols
         if count<0:
             count=0
         if count>16777216:
-            throw "SQLite zeroblob result too large"
+            throw Error("Failure", "SQLite zeroblob result too large")
         return sqlite::blobValue(bytearray(count).freeze())
     if node.name=="json" || node.name=="jsonb" || node.name.startswith("json_") || node.name=="jsonb_extract":
         return sqlite::jsonScalar(node,nodes,row,cols,value)
@@ -1606,7 +1606,7 @@ private fn sqlScalar(node:sqlite::Expr,nodes:[]sqlite::Expr,row:sqlite::Row,cols
         if number.kind=="integer":
             if value.kind=="integer":
                 if number.integer== -9223372036854775807-1:
-                    throw "SQLite integer overflow"
+                    throw Error("Failure", "SQLite integer overflow")
                 if number.integer<0:
                     return sqlite::integerValue(0-number.integer)
                 return number
@@ -1705,7 +1705,7 @@ private fn likeMatches(value:sqlite::Value,pattern:sqlite::Value,escape:int)->bo
     while i<len(text):
         work+=1
         if work>4000000:
-            throw "SQLite LIKE work limit exceeded"
+            throw Error("Failure", "SQLite LIKE work limit exceeded")
         if j<len(parts) && (parts[j]== -1 || parts[j]==sqlite::likeAscii(text[i])):
             i+=1
             j+=1
@@ -1767,7 +1767,7 @@ private fn castValue(value:sqlite::Value,affinity:string)->sqlite::Value:
 private fn evaluateExpr(nodes:[]sqlite::Expr,at:int,row:sqlite::Row,cols:[]sqlite::Column)->sqlite::Value:
     let n=nodes[at]
     if n.op=="fts-score":
-        throw "SQLite bm25 is only valid in an FTS5 SELECT"
+        throw Error("Failure", "SQLite bm25 is only valid in an FTS5 SELECT")
     if n.op=="literal":
         return n.value
     if n.op=="column":
@@ -1788,7 +1788,7 @@ private fn evaluateExpr(nodes:[]sqlite::Expr,at:int,row:sqlite::Row,cols:[]sqlit
         if nodes[first].op!="fts-table":
             restricted=nodes[first].column
             if nodes[first].op!="column" || restricted<0 || cols[restricted].affinity!="fts5":
-                throw "SQLite MATCH requires an FTS5 content column"
+                throw Error("Failure", "SQLite MATCH requires an FTS5 content column")
             origin=cols[restricted].origin
         let values=[]sqlite::Value{}
         let names=[]string{}
@@ -1871,7 +1871,7 @@ private fn evaluateExpr(nodes:[]sqlite::Expr,at:int,row:sqlite::Row,cols:[]sqlit
                 return sqlite::nullValue()
             let glyphs=sqlite::likeCharacters(esc)
             if len(glyphs)!=1:
-                throw "SQLite LIKE ESCAPE requires one character"
+                throw Error("Failure", "SQLite LIKE ESCAPE requires one character")
             escape=glyphs[0]
         if sqlite::likeMatches(a,b,escape):
             return sqlite::integerValue(1)
@@ -2003,14 +2003,14 @@ private fn viewDefinition(sql:string)->sqlite::ViewDefinition:
         names=sqlite::identifierList(c)
     sqlite::take(c,"as")
     if !sqlite::peek(c,"select") && !sqlite::peek(c,"with"):
-        throw "SQLite view requires a SELECT query"
+        throw Error("Failure", "SQLite view requires a SELECT query")
     var last=len(c.tokens)-1
     if sqlite::tokenWord(c.tokens[last],";"):
         last-=1
     var i=c.pos
     while i<=last:
         if sqlite::tokenWord(c.tokens[i],"?") || sqlite::tokenWord(c.tokens[i],";"):
-            throw "SQLite view cannot bind parameters or contain multiple statements"
+            throw Error("Failure", "SQLite view cannot bind parameters or contain multiple statements")
         i+=1
     let begin=c.tokens[c.pos].start
     let query=bytesSlice(sql.encode(),begin,c.tokens[last].end-begin).decode()
@@ -2038,7 +2038,7 @@ private fn renameResult(result:sqlite::QueryResult,names:[]string)->sqlite::Quer
     if len(names)==0:
         return result
     if len(names)!=len(result.columns):
-        throw "SQLite relation column count mismatch"
+        throw Error("Failure", "SQLite relation column count mismatch")
     let columns=[]sqlite::Column{}
     var at=0
     while at<len(names):
@@ -2056,7 +2056,7 @@ struct VirtualDefinition:
 
 private fn ftsTokenizer(c:sqlite::Cursor)->int:
     if c.pos>=len(c.tokens) || (c.tokens[c.pos].kind!="string" && c.tokens[c.pos].kind!="identifier" && c.tokens[c.pos].kind!="word"):
-        throw "Invalid SQLite FTS5 tokenizer declaration"
+        throw Error("Failure", "Invalid SQLite FTS5 tokenizer declaration")
     let words=sqlite::lex(c.tokens[c.pos].text.lower())
     c.pos+=1
     if len(words)==1 && words[0].text=="ascii":
@@ -2069,17 +2069,17 @@ private fn ftsTokenizer(c:sqlite::Cursor)->int:
         var at=1
         while at<len(words):
             if at+1>=len(words) || (words[at+1].text!="0" && words[at+1].text!="1"):
-                throw "Invalid SQLite trigram tokenizer option"
+                throw Error("Failure", "Invalid SQLite trigram tokenizer option")
             let enabled=words[at+1].text=="1"
             if words[at].text=="case_sensitive":
                 sensitive=enabled
             elif words[at].text=="remove_diacritics":
                 diacritics=enabled
             else:
-                throw "Unsupported SQLite trigram tokenizer option"
+                throw Error("Failure", "Unsupported SQLite trigram tokenizer option")
             at+=2
         if sensitive && diacritics:
-            throw "SQLite case-sensitive trigram cannot remove diacritics"
+            throw Error("Failure", "SQLite case-sensitive trigram cannot remove diacritics")
         if sensitive:
             return 5
         if diacritics:
@@ -2089,7 +2089,7 @@ private fn ftsTokenizer(c:sqlite::Cursor)->int:
         let mode=parseInt(words[2].text)
         if mode>=0 && mode<=2:
             return mode
-    throw "Unsupported SQLite FTS5 tokenizer options"
+    throw Error("Failure", "Unsupported SQLite FTS5 tokenizer options")
 
 private fn virtualDefinition(sql:string)->sqlite::VirtualDefinition:
     let c=sqlite::parseStatement(sql)
@@ -2112,7 +2112,7 @@ private fn virtualDefinition(sql:string)->sqlite::VirtualDefinition:
         if sqlite::peek(c,"("):
             c.pos+=1
             if !sqlite::peek(c,")") && sqlite::identifier(c).lower()!="main":
-                throw "SQLite dbstat requires the main schema"
+                throw Error("Failure", "SQLite dbstat requires the main schema")
             sqlite::take(c,")")
     elif module=="rtree" || module=="rtree_i32" || module=="fts5":
         sqlite::take(c,"(")
@@ -2124,11 +2124,11 @@ private fn virtualDefinition(sql:string)->sqlite::VirtualDefinition:
                 c.pos+=1
                 auxiliary+=1
             elif auxiliary>0:
-                throw "SQLite R-Tree auxiliary columns must follow coordinates"
+                throw Error("Failure", "SQLite R-Tree auxiliary columns must follow coordinates")
             let column=sqlite::identifier(c)
             if module=="fts5" && column.lower()=="tokenize" && sqlite::peek(c,"="):
                 if tokenizerDeclared:
-                    throw "Duplicate SQLite FTS5 tokenizer declaration"
+                    throw Error("Failure", "Duplicate SQLite FTS5 tokenizer declaration")
                 tokenizerDeclared=true
                 c.pos+=1
                 tokenizer=sqlite::ftsTokenizer(c)
@@ -2141,7 +2141,7 @@ private fn virtualDefinition(sql:string)->sqlite::VirtualDefinition:
                     sqlite::identifier(c)
             let lower=column.lower()
             if mapHas(seen,lower) || (module=="fts5" && (lower=="rowid" || lower=="rank" || lower==name.lower())):
-                throw "Invalid or duplicate SQLite virtual table column"
+                throw Error("Failure", "Invalid or duplicate SQLite virtual table column")
             seen[lower]=true
             push(columns,column)
             more=sqlite::peek(c,",")
@@ -2149,12 +2149,12 @@ private fn virtualDefinition(sql:string)->sqlite::VirtualDefinition:
                 c.pos+=1
         sqlite::take(c,")")
         if len(columns)==0:
-            throw "Missing SQLite virtual table columns"
+            throw Error("Failure", "Missing SQLite virtual table columns")
         let spatial=len(columns)-auxiliary
         if module!="fts5" && (spatial<3 || spatial>11 || spatial%2==0 || auxiliary>32):
-            throw "Unsupported SQLite R-Tree geometry"
+            throw Error("Failure", "Unsupported SQLite R-Tree geometry")
     else:
-        throw "Unsupported SQLite virtual table module"
+        throw Error("Failure", "Unsupported SQLite virtual table module")
     sqlite::finishSql(c,[0],[]sqlite::Value{})
     return sqlite::VirtualDefinition{name:name,conditional:conditional,module:module,columns:columns,auxiliary:auxiliary,tokenizer:tokenizer}
 
@@ -2200,7 +2200,7 @@ private fn statRow(rows:[]sqlite::Row,db:sqlite::Database,name:string,path:strin
 
 private fn statPage(db:sqlite::Database,n:int,name:string,path:string,seen:map[int]bool,rows:[]sqlite::Row,depth:int):
     if depth>64 || mapHas(seen,n):
-        throw "SQLite invalid dbstat page graph"
+        throw Error("Failure", "SQLite invalid dbstat page graph")
     seen[n]=true
     let data=sqlite::page(db,n)
     var base=0
@@ -2210,7 +2210,7 @@ private fn statPage(db:sqlite::Database,n:int,name:string,path:string,seen:map[i
     let interior=tag==2 || tag==5
     let index=tag==2 || tag==10
     if !interior && tag!=10 && tag!=13:
-        throw "SQLite invalid dbstat page type"
+        throw Error("Failure", "SQLite invalid dbstat page type")
     var ptr=base+8
     if interior:
         ptr+=4
@@ -2220,16 +2220,16 @@ private fn statPage(db:sqlite::Database,n:int,name:string,path:string,seen:map[i
     if top==0:
         top=65536
     if top<minimum || top>db.usable:
-        throw "SQLite invalid dbstat cell area"
+        throw Error("Failure", "SQLite invalid dbstat cell area")
     var unused=top-minimum+data[base+7]
     var block=sqlite::u16(data,base+1)
     while block!=0:
         if block<top || block>db.usable-4:
-            throw "SQLite invalid dbstat freeblock"
+            throw Error("Failure", "SQLite invalid dbstat freeblock")
         let next=sqlite::u16(data,block)
         let size=sqlite::u16(data,block+2)
         if size<4 || size>db.usable-block || (next!=0 && next<block+size):
-            throw "SQLite invalid dbstat freeblock span"
+            throw Error("Failure", "SQLite invalid dbstat freeblock span")
         unused+=size
         block=next
     var maxLocal=db.usable-35
@@ -2242,7 +2242,7 @@ private fn statPage(db:sqlite::Database,n:int,name:string,path:string,seen:map[i
     while i<count:
         let cell=sqlite::u16(data,ptr+2*i)
         if cell<top || cell>=db.usable:
-            throw "SQLite invalid dbstat cell"
+            throw Error("Failure", "SQLite invalid dbstat cell")
         let prefix=path+sqlite::statPathNumber(i,3)
         var at=cell
         if interior:
@@ -2252,7 +2252,7 @@ private fn statPage(db:sqlite::Database,n:int,name:string,path:string,seen:map[i
             let entry=sqlite::varint(data,at)
             let size=entry[0]
             if size<0 || size>16777216:
-                throw "SQLite invalid dbstat payload size"
+                throw Error("Failure", "SQLite invalid dbstat payload size")
             at=entry[1]
             if tag==13:
                 at=sqlite::varint(data,at)[1]
@@ -2262,7 +2262,7 @@ private fn statPage(db:sqlite::Database,n:int,name:string,path:string,seen:map[i
                 if local>maxLocal:
                     local=minLocal
             if local>db.usable-at:
-                throw "SQLite invalid dbstat payload area"
+                throw Error("Failure", "SQLite invalid dbstat payload area")
             payload+=local
             if size>maxPayload:
                 maxPayload=size
@@ -2273,7 +2273,7 @@ private fn statPage(db:sqlite::Database,n:int,name:string,path:string,seen:map[i
             var sequence=0
             while remaining>0:
                 if mapHas(seen,overflow):
-                    throw "SQLite invalid dbstat overflow chain"
+                    throw Error("Failure", "SQLite invalid dbstat overflow chain")
                 seen[overflow]=true
                 let overflowData=sqlite::page(db,overflow)
                 var used=remaining
@@ -2284,7 +2284,7 @@ private fn statPage(db:sqlite::Database,n:int,name:string,path:string,seen:map[i
                 remaining-=used
                 sequence+=1
             if overflow!=0:
-                throw "SQLite overlong dbstat overflow chain"
+                throw Error("Failure", "SQLite overlong dbstat overflow chain")
         i+=1
     var kind="leaf"
     if interior:
@@ -2349,14 +2349,14 @@ private fn seriesRelation(c:sqlite::Cursor,params:[]sqlite::Value,used:[]int,des
     if describe || start.kind=="null" || stop.kind=="null" || step.kind=="null":
         return sqlite::QueryResult{columns:columns,rows:rows}
     if start.kind!="integer" || stop.kind!="integer" || step.kind!="integer":
-        throw "SQLite generate_series requires integer arguments"
+        throw Error("Failure", "SQLite generate_series requires integer arguments")
     var increment=step.integer
     if increment==0:
         increment=1
     var value=start.integer
     while (increment>0 && value<=stop.integer) || (increment<0 && value>=stop.integer):
         if len(rows)>=100000:
-            throw "SQLite generate_series row limit exceeded"
+            throw Error("Failure", "SQLite generate_series row limit exceeded")
         push(rows,sqlite::Row{rowid:len(rows)+1,values:[sqlite::integerValue(value)]})
         let next=sqliteCheckedInteger(0,value,increment)
         if len(next)==0:
@@ -2457,7 +2457,7 @@ private fn jsonScalar(node:sqlite::Expr,nodes:[]sqlite::Expr,row:sqlite::Row,col
 
 private fn jsonTableRow(node:sqlite::JsonRow,rows:[]sqlite::Row):
     if len(rows)>=10000:
-        throw "SQLite JSON table row limit exceeded"
+        throw Error("Failure", "SQLite JSON table row limit exceeded")
     let cell=sqlite::jsonCell(node.item)
     let fields=[node.key,cell.value,sqlite::textValue(cell.kind),cell.atom,sqlite::integerValue(node.id),node.parent,sqlite::textValue(node.fullkey),sqlite::textValue(node.path)]
     push(rows,sqlite::Row{rowid:len(rows),values:fields})
@@ -2507,7 +2507,7 @@ private fn jsonRelation(c:sqlite::Cursor,params:[]sqlite::Value,used:[]int,recur
                 if value.kind=="null":
                     return sqlite::QueryResult{columns:columns,rows:rows}
                 if value.kind!="text":
-                    throw "Invalid SQLite JSON path"
+                    throw Error("Failure", "Invalid SQLite JSON path")
                 path=value.data.decode()
             let root=sqlite_json::root(sqlite_json::parse(data,input.kind=="blob"),path)
             if root.found:
@@ -2533,7 +2533,7 @@ private fn virtualShadow(definition:sqlite::VirtualDefinition,suffix:string,db:s
         for table in sqlite::tables(db):
             if table.name.lower()==name && table.rootPage>0:
                 return sqlite::scanTableRoot(db,table.rootPage,table.sql)
-    throw "SQLite virtual table shadow storage is missing"
+    throw Error("Failure", "SQLite virtual table shadow storage is missing")
 
 private fn rtreeCoordinate(data:bytes,at:int,integer:bool)->sqlite::Value:
     if integer:
@@ -2541,7 +2541,7 @@ private fn rtreeCoordinate(data:bytes,at:int,integer:bool)->sqlite::Value:
     let raw=sqlite::u32(data,at)
     let exponent=raw/8388608%256
     if exponent==255:
-        throw "Unsupported SQLite nonfinite R-Tree coordinate"
+        throw Error("Failure", "Unsupported SQLite nonfinite R-Tree coordinate")
     var power=exponent-150
     var scalar=raw%8388608
     if exponent!=0:
@@ -2564,13 +2564,13 @@ private fn rtreeCoordinate(data:bytes,at:int,integer:bool)->sqlite::Value:
 
 private fn rtreeLeaf(nodes:map[int]bytes,number:int,depth:int,dimensions:int,integer:bool,seen:map[int]bool,aux:map[int][]sqlite::Value,rows:[]sqlite::Row):
     if depth<0 || depth>40 || mapHas(seen,number) || !mapHas(nodes,number):
-        throw "Invalid SQLite R-Tree node graph"
+        throw Error("Failure", "Invalid SQLite R-Tree node graph")
     seen[number]=true
     let data=nodes[number]
     let count=sqlite::u16(data,2)
     let width=8+4*dimensions
     if len(data)<4+width*count:
-        throw "Invalid SQLite R-Tree node size"
+        throw Error("Failure", "Invalid SQLite R-Tree node size")
     var i=0
     while i<count:
         let start=4+i*width
@@ -2579,7 +2579,7 @@ private fn rtreeLeaf(nodes:map[int]bytes,number:int,depth:int,dimensions:int,int
             sqlite::rtreeLeaf(nodes,id,depth-1,dimensions,integer,seen,aux,rows)
         else:
             if len(rows)>=1000000:
-                throw "SQLite R-Tree row limit exceeded"
+                throw Error("Failure", "SQLite R-Tree row limit exceeded")
             let values=[sqlite::integerValue(id)]
             var j=0
             while j<dimensions:
@@ -2614,7 +2614,7 @@ private fn virtualRelation(definition:sqlite::VirtualDefinition,db:sqlite::Datab
     if definition.module=="fts5":
         for row in sqlite::virtualShadow(definition,"_content",db,memory,inMemory):
             if len(row.values)!=len(columns)+1:
-                throw "Unsupported SQLite FTS5 content columns"
+                throw Error("Failure", "Unsupported SQLite FTS5 content columns")
             let values=[]sqlite::Value{}
             var i=1
             while i<len(row.values):
@@ -2625,15 +2625,15 @@ private fn virtualRelation(definition:sqlite::VirtualDefinition,db:sqlite::Datab
         let nodes:map[int]bytes={}
         for row in sqlite::virtualShadow(definition,"_node",db,memory,inMemory):
             if len(row.values)!=2 || row.values[1].kind!="blob":
-                throw "Invalid SQLite R-Tree node record"
+                throw Error("Failure", "Invalid SQLite R-Tree node record")
             nodes[row.rowid]=row.values[1].data
         if !mapHas(nodes,1):
-            throw "SQLite R-Tree root missing"
+            throw Error("Failure", "SQLite R-Tree root missing")
         let aux:map[int][]sqlite::Value={}
         if definition.auxiliary>0:
             for row in sqlite::virtualShadow(definition,"_rowid",db,memory,inMemory):
                 if len(row.values)>definition.auxiliary+2:
-                    throw "Invalid SQLite R-Tree auxiliary columns"
+                    throw Error("Failure", "Invalid SQLite R-Tree auxiliary columns")
                 let values=[]sqlite::Value{}
                 var i=0
                 while i<definition.auxiliary:
@@ -2722,7 +2722,7 @@ struct FtsQuery:
 
 private fn ftsQueryTokens(text:bytes,tokenizer:int)->[]sqlite::FtsQueryToken:
     if len(text)>4096:
-        throw "SQLite FTS5 query too long"
+        throw Error("Failure", "SQLite FTS5 query too long")
     let tokens=[]sqlite::FtsQueryToken{}
     var i=0
     while i<len(text):
@@ -2749,7 +2749,7 @@ private fn ftsQueryTokens(text:bytes,tokenizer:int)->[]sqlite::FtsQueryToken:
                     i+=1
                 phrase.append(character)
             if !closed:
-                throw "Unterminated SQLite FTS5 phrase"
+                throw Error("Failure", "Unterminated SQLite FTS5 phrase")
             raw=phrase.freeze().decode()
         elif sqlite::ftsWordByte(c) || c==95 || c>=128:
             let start=i
@@ -2766,7 +2766,7 @@ private fn ftsQueryTokens(text:bytes,tokenizer:int)->[]sqlite::FtsQueryToken:
                 if next<len(text) && text[next]==40:
                     op="NEAR"
         else:
-            throw "Unsupported SQLite FTS5 query token"
+            throw Error("Failure", "Unsupported SQLite FTS5 query token")
         let words=[]string{}
         let prefixes=[]bool{}
         if op=="phrase":
@@ -2775,7 +2775,7 @@ private fn ftsQueryTokens(text:bytes,tokenizer:int)->[]sqlite::FtsQueryToken:
                 push(prefixes,false)
         push(tokens,sqlite::FtsQueryToken{op:op,words:words,prefixes:prefixes,raw:raw,anchor:false})
         if len(tokens)>128:
-            throw "SQLite FTS5 query token limit exceeded"
+            throw Error("Failure", "SQLite FTS5 query token limit exceeded")
     let normalized=[]sqlite::FtsQueryToken{}
     i=0
     while i<len(tokens):
@@ -2785,7 +2785,7 @@ private fn ftsQueryTokens(text:bytes,tokenizer:int)->[]sqlite::FtsQueryToken:
             anchor=true
             i+=1
             if i==len(tokens) || tokens[i].op!="phrase":
-                throw "Expected SQLite FTS5 phrase after anchor"
+                throw Error("Failure", "Expected SQLite FTS5 phrase after anchor")
             token=tokens[i]
         i+=1
         if token.op=="phrase":
@@ -2797,7 +2797,7 @@ private fn ftsQueryTokens(text:bytes,tokenizer:int)->[]sqlite::FtsQueryToken:
             while i<len(tokens) && tokens[i].op=="+":
                 i+=1
                 if i==len(tokens) || tokens[i].op!="phrase":
-                    throw "Expected SQLite FTS5 phrase after concatenation"
+                    throw Error("Failure", "Expected SQLite FTS5 phrase after concatenation")
                 let following=tokens[i]
                 i+=1
                 let prefix=i<len(tokens) && tokens[i].op=="*"
@@ -2956,7 +2956,7 @@ private fn ftsNearStats(phrases:[]sqlite::FtsQueryToken,words:[]string,distance:
 
 private fn ftsTake(query:sqlite::FtsQuery,op:string):
     if query.at>=len(query.tokens) || query.tokens[query.at].op!=op:
-        throw "Invalid SQLite FTS5 query expression"
+        throw Error("Failure", "Invalid SQLite FTS5 query expression")
     query.at+=1
 
 private fn ftsNear(query:sqlite::FtsQuery,columns:[][]string,track:bool)->sqlite::FtsDecision:
@@ -2965,26 +2965,26 @@ private fn ftsNear(query:sqlite::FtsQuery,columns:[][]string,track:bool)->sqlite
     while query.at<len(query.tokens) && query.tokens[query.at].op=="phrase":
         let phrase=query.tokens[query.at]
         if phrase.anchor:
-            throw "SQLite FTS5 NEAR does not allow an anchored phrase"
+            throw Error("Failure", "SQLite FTS5 NEAR does not allow an anchored phrase")
         push(phrases,phrase)
         query.at+=1
     var distance=10
     if query.at<len(query.tokens) && query.tokens[query.at].op==",":
         query.at+=1
         if query.at>=len(query.tokens) || query.tokens[query.at].op!="phrase":
-            throw "Expected SQLite FTS5 NEAR distance"
+            throw Error("Failure", "Expected SQLite FTS5 NEAR distance")
         let raw=query.tokens[query.at].raw.encode()
         if len(raw)==0 || len(raw)>9:
-            throw "Invalid SQLite FTS5 NEAR distance"
+            throw Error("Failure", "Invalid SQLite FTS5 NEAR distance")
         distance=0
         for digit in raw:
             if digit<48 || digit>57:
-                throw "Invalid SQLite FTS5 NEAR distance"
+                throw Error("Failure", "Invalid SQLite FTS5 NEAR distance")
             distance=distance*10+digit-48
         query.at+=1
     sqlite::ftsTake(query,")")
     if len(phrases)==0:
-        throw "SQLite FTS5 NEAR requires at least one phrase"
+        throw Error("Failure", "SQLite FTS5 NEAR requires at least one phrase")
     let result=sqlite::FtsDecision{matched:false,active:[]int{}}
     if !track:
         for column in columns:
@@ -3020,7 +3020,7 @@ private fn ftsFilterColumns(query:sqlite::FtsQuery,columns:[][]string,first:sqli
     var token=first
     if excluded:
         if query.at>=len(query.tokens):
-            throw "Expected SQLite FTS5 column filter"
+            throw Error("Failure", "Expected SQLite FTS5 column filter")
         token=query.tokens[query.at]
         query.at+=1
     let names=[]string{}
@@ -3030,11 +3030,11 @@ private fn ftsFilterColumns(query:sqlite::FtsQuery,columns:[][]string,first:sqli
             query.at+=1
         sqlite::ftsTake(query,"}")
         if len(names)==0:
-            throw "SQLite FTS5 column set cannot be empty"
+            throw Error("Failure", "SQLite FTS5 column set cannot be empty")
     elif token.op=="phrase":
         push(names,token.raw.lower())
     else:
-        throw "Expected SQLite FTS5 column filter"
+        throw Error("Failure", "Expected SQLite FTS5 column filter")
     sqlite::ftsTake(query,":")
     let included:map[int]bool={}
     for name in names:
@@ -3046,7 +3046,7 @@ private fn ftsFilterColumns(query:sqlite::FtsQuery,columns:[][]string,first:sqli
                 matched=true
             col+=1
         if !matched:
-            throw "Unknown SQLite FTS5 column filter"
+            throw Error("Failure", "Unknown SQLite FTS5 column filter")
     let selected=[][]string{}
     var i=0
     for column in columns:
@@ -3063,14 +3063,14 @@ struct FtsDecision:
 
 private fn ftsDecision(query:sqlite::FtsQuery,columns:[][]string,minimum:int,depth:int,track:bool)->sqlite::FtsDecision:
     if depth>32 || query.at>=len(query.tokens):
-        throw "Invalid SQLite FTS5 query expression"
+        throw Error("Failure", "Invalid SQLite FTS5 query expression")
     let first=query.tokens[query.at]
     query.at+=1
     var left=sqlite::FtsDecision{matched:false,active:[]int{}}
     if first.op=="(":
         left=sqlite::ftsDecision(query,columns,1,depth+1,track)
         if query.at>=len(query.tokens) || query.tokens[query.at].op!=")":
-            throw "Unclosed SQLite FTS5 query group"
+            throw Error("Failure", "Unclosed SQLite FTS5 query group")
         query.at+=1
     elif first.op=="NEAR":
         left=sqlite::ftsNear(query,columns,track)
@@ -3095,7 +3095,7 @@ private fn ftsDecision(query:sqlite::FtsQuery,columns:[][]string,minimum:int,dep
             if left.matched:
                 push(left.active,id)
     else:
-        throw "Expected SQLite FTS5 phrase"
+        throw Error("Failure", "Expected SQLite FTS5 phrase")
     while query.at<len(query.tokens):
         let op=query.tokens[query.at].op
         if op==")":
@@ -3137,7 +3137,7 @@ private fn ftsMatchValues(values:[]sqlite::Value,names:[]string,query:sqlite::Va
     let parsed=sqlite::FtsQuery{tokens:sqlite::ftsQueryTokens(sqlite::sqlText(query).encode(),tokenizer),at:0,phrase:0,names:names,hits:[][]int{},present:[]bool{}}
     let matched=sqlite::ftsDecision(parsed,columns,1,0,false).matched
     if parsed.at!=len(parsed.tokens):
-        throw "Unexpected SQLite FTS5 query token"
+        throw Error("Failure", "Unexpected SQLite FTS5 query token")
     if matched:
         return sqlite::integerValue(1)
     return sqlite::integerValue(0)
@@ -3151,7 +3151,7 @@ private fn resolveReadRelationMode(db:sqlite::Database,name:string,memory:[]sqli
     while i>=0:
         if bindings[i].name.lower()==key:
             if !bindings[i].ready:
-                throw "Unsupported SQLite recursive or forward CTE reference"
+                throw Error("Failure", "Unsupported SQLite recursive or forward CTE reference")
             return bindings[i].result
         i-=1
     if key.startswith("main."):
@@ -3218,7 +3218,7 @@ private fn resolveReadRelationMode(db:sqlite::Database,name:string,memory:[]sqli
                     push(values,v)
                 push(rows,sqlite::Row{rowid:rowid,values:values})
         return sqlite::QueryResult{columns:columns,rows:rows}
-    throw "SQLite table or view not found"
+    throw Error("Failure", "SQLite table or view not found")
 
 struct CteDefinition:
     name: string
@@ -3267,16 +3267,16 @@ private fn recursiveTerm(tokens:[]sqlite::Token,name:string,enabled:bool)->sqlit
     if references==0:
         return sqlite::RecursiveTerm{split:-1,next:0,distinct:false}
     if !enabled || !valid || references!=1 || compounds!=1 || next>=len(tokens):
-        throw "Unsupported SQLite recursive or forward CTE reference"
+        throw Error("Failure", "Unsupported SQLite recursive or forward CTE reference")
     var at=next
     nested=0
     while at<len(tokens):
         let token=tokens[at]
         if nested==0 && (sqlite::tokenWord(token,"limit") || sqlite::tokenWord(token,"order") || sqlite::tokenWord(token,"distinct") || sqlite::tokenWord(token,"group") || sqlite::tokenWord(token,"having")):
-            throw "Unsupported SQLite recursive SELECT clause"
+            throw Error("Failure", "Unsupported SQLite recursive SELECT clause")
         if at+1<len(tokens) && sqlite::tokenWord(tokens[at+1],"("):
             if sqlite::tokenWord(token,"count") || sqlite::tokenWord(token,"sum") || sqlite::tokenWord(token,"avg") || sqlite::tokenWord(token,"min") || sqlite::tokenWord(token,"max"):
-                throw "SQLite recursive aggregates are unsupported"
+                throw Error("Failure", "SQLite recursive aggregates are unsupported")
         if sqlite::tokenWord(token,"("):
             nested+=1
         elif sqlite::tokenWord(token,")"):
@@ -3292,7 +3292,7 @@ private fn enqueueCte(rows:[]sqlite::Row,items:[]sqlite::Row,seen:map[string]boo
                 continue
             seen[key]=true
         if len(rows)>=16384:
-            throw "SQLite recursive CTE row limit exceeded"
+            throw Error("Failure", "SQLite recursive CTE row limit exceeded")
         push(rows,row)
 
 private fn expandCte(db:sqlite::Database,definition:sqlite::CteDefinition,memory:[]sqlite::SnapshotTable,inMemory:bool,bindings:[]sqlite::ReadRelation,slot:int,depth:int,enabled:bool,describe:bool)->sqlite::QueryResult:
@@ -3329,7 +3329,7 @@ private fn expandCte(db:sqlite::Database,definition:sqlite::CteDefinition,memory
         bindings[slot]=sqlite::ReadRelation{name:definition.name,result:work,ready:true}
         let result=sqlite::selectSqlMode(db,step,stepParams,memory,inMemory,bindings,depth+1,describe)
         if len(result.columns)!=len(seed.columns):
-            throw "SQLite recursive CTE column count mismatch"
+            throw Error("Failure", "SQLite recursive CTE column count mismatch")
         sqlite::enqueueCte(rows,result.rows,seen,term.distinct)
         i+=1
     if len(rows)==0:
@@ -3337,7 +3337,7 @@ private fn expandCte(db:sqlite::Database,definition:sqlite::CteDefinition,memory
         bindings[slot]=sqlite::ReadRelation{name:definition.name,result:work,ready:true}
         let result=sqlite::selectSqlMode(db,step,stepParams,memory,inMemory,bindings,depth+1,describe)
         if len(result.columns)!=len(seed.columns):
-            throw "SQLite recursive CTE column count mismatch"
+            throw Error("Failure", "SQLite recursive CTE column count mismatch")
     return sqlite::QueryResult{columns:seed.columns,rows:rows}
 
 private fn withSelect(db:sqlite::Database,sql:string,params:[]sqlite::Value,memory:[]sqlite::SnapshotTable,inMemory:bool,inherited:[]sqlite::ReadRelation,depth:int,c:sqlite::Cursor,describe:bool)->sqlite::QueryResult:
@@ -3355,10 +3355,10 @@ private fn withSelect(db:sqlite::Database,sql:string,params:[]sqlite::Value,memo
     var more=true
     while more:
         if len(definitions)>=64:
-            throw "SQLite CTE count limit exceeded"
+            throw Error("Failure", "SQLite CTE count limit exceeded")
         let name=sqlite::identifier(c).lower()
         if mapHas(names,name):
-            throw "Duplicate SQLite CTE name"
+            throw Error("Failure", "Duplicate SQLite CTE name")
         names[name]=true
         var columns=[]string{}
         if sqlite::peek(c,"("):
@@ -3380,13 +3380,13 @@ private fn withSelect(db:sqlite::Database,sql:string,params:[]sqlite::Value,memo
                 nesting-=1
             elif sqlite::peek(c,"?"):
                 if used>=len(params):
-                    throw "SQLite missing bound parameter"
+                    throw Error("Failure", "SQLite missing bound parameter")
                 push(bound,params[used])
                 used+=1
             if nesting>0:
                 c.pos+=1
         if nesting!=0 || c.pos==first:
-            throw "SQLite unterminated CTE"
+            throw Error("Failure", "SQLite unterminated CTE")
         let start=c.tokens[first].start
         let query=bytesSlice(raw,start,c.tokens[c.pos].start-start).decode()
         push(definitions,sqlite::CteDefinition{name:name,names:columns,query:query,parameters:bound})
@@ -3397,7 +3397,7 @@ private fn withSelect(db:sqlite::Database,sql:string,params:[]sqlite::Value,memo
         if more:
             c.pos+=1
     if !sqlite::peek(c,"select"):
-        throw "SQLite WITH requires SELECT"
+        throw Error("Failure", "SQLite WITH requires SELECT")
     var i=0
     for definition in definitions:
         let slot=len(inherited)+i
@@ -3442,7 +3442,7 @@ private fn valuesQuery(c:sqlite::Cursor,params:[]sqlite::Value,describe:bool)->s
                 c.pos+=1
         sqlite::take(c,")")
         if width!=len(cols):
-            throw "SQLite VALUES rows must have the same width"
+            throw Error("Failure", "SQLite VALUES rows must have the same width")
         if !describe:
             push(rows,sqlite::Row{rowid:len(rows)+1,values:values})
         first=false
@@ -3454,7 +3454,7 @@ private fn valuesQuery(c:sqlite::Cursor,params:[]sqlite::Value,describe:bool)->s
 
 private fn selectSqlMode(db:sqlite::Database,sql:string,params:[]sqlite::Value,memory:[]sqlite::SnapshotTable,inMemory:bool,bindings:[]sqlite::ReadRelation,expansion:int,describe:bool)->sqlite::QueryResult:
     if expansion>32:
-        throw "SQLite query expansion limit exceeded"
+        throw Error("Failure", "SQLite query expansion limit exceeded")
     let tokens=sqlite::lex(sql)
     let cursor=sqlite::Cursor{tokens:tokens,pos:0}
     if sqlite::peek(cursor,"values"):
@@ -3480,7 +3480,7 @@ private fn selectSqlMode(db:sqlite::Database,sql:string,params:[]sqlite::Value,m
                 sawFrom=true
             if sqlite::tokenWord(token,"union") || sqlite::tokenWord(token,"except") || sqlite::tokenWord(token,"intersect"):
                 if localTail:
-                    throw "SQLite ORDER BY and LIMIT follow the compound SELECT"
+                    throw Error("Failure", "SQLite ORDER BY and LIMIT follow the compound SELECT")
                 push(terms,sqlite::SelectTerm{first:start,end:i,op:op})
                 op=token.text.lower()
                 if op=="union" && i+1<len(tokens) && sqlite::tokenWord(tokens[i+1],"all"):
@@ -3499,7 +3499,7 @@ private fn selectSqlMode(db:sqlite::Database,sql:string,params:[]sqlite::Value,m
         return sqlite::singleSelect(db,sql,tokens,params,memory,inMemory,bindings,expansion,describe)
     push(terms,sqlite::SelectTerm{first:start,end:tail,op:op})
     if len(terms)>128:
-        throw "SQLite compound query limit exceeded"
+        throw Error("Failure", "SQLite compound query limit exceeded")
     var paramsAt=0
     var width=0
     var result=[]sqlite::Row{}
@@ -3507,17 +3507,17 @@ private fn selectSqlMode(db:sqlite::Database,sql:string,params:[]sqlite::Value,m
     let raw=sql.encode()
     for term in terms:
         if term.first>=term.end || !sqlite::tokenWord(tokens[term.first],"select"):
-            throw "Expected SQLite compound SELECT term"
+            throw Error("Failure", "Expected SQLite compound SELECT term")
         let bound=[]sqlite::Value{}
         let widthTerm=sqlite::termWidth(tokens,term)
         if width>0 && width!=widthTerm:
-            throw "SQLite compound SELECT column count mismatch"
+            throw Error("Failure", "SQLite compound SELECT column count mismatch")
         width=widthTerm
         var j=term.first
         while j<term.end:
             if sqlite::tokenWord(tokens[j],"?"):
                 if paramsAt>=len(params):
-                    throw "SQLite missing bound parameter"
+                    throw Error("Failure", "SQLite missing bound parameter")
                 push(bound,params[paramsAt])
                 paramsAt+=1
             j+=1
@@ -3526,7 +3526,7 @@ private fn selectSqlMode(db:sqlite::Database,sql:string,params:[]sqlite::Value,m
         let chunk=bytesSlice(raw,begin,end-begin).decode()
         let query=sqlite::selectSqlMode(db,chunk,bound,memory,inMemory,bindings,expansion+1,describe)
         if len(query.columns)!=width:
-            throw "SQLite compound SELECT column count mismatch"
+            throw Error("Failure", "SQLite compound SELECT column count mismatch")
         if term.op=="":
             columns=query.columns
         result=sqlite::combineSelect(result,query.rows,term.op)
@@ -3539,7 +3539,7 @@ private fn selectSqlMode(db:sqlite::Database,sql:string,params:[]sqlite::Value,m
         while more:
             let ordinal=sqlite::literal(cursor,[]sqlite::Value{},[0])
             if ordinal.kind!="integer" || ordinal.integer<1 || ordinal.integer>width:
-                throw "SQLite compound ORDER BY requires a result column ordinal"
+                throw Error("Failure", "SQLite compound ORDER BY requires a result column ordinal")
             let collation=sqlite::optionalCollation(cursor)
             let desc=sqlite::peek(cursor,"desc")
             if desc || sqlite::peek(cursor,"asc"):
@@ -3555,13 +3555,13 @@ private fn selectSqlMode(db:sqlite::Database,sql:string,params:[]sqlite::Value,m
         cursor.pos+=1
         let value=sqlite::literal(cursor,params,used)
         if value.kind!="integer" && !describe:
-            throw "SQLite integer LIMIT required"
+            throw Error("Failure", "SQLite integer LIMIT required")
         limit=value.integer
         if sqlite::peek(cursor,"offset"):
             cursor.pos+=1
             let skip=sqlite::literal(cursor,params,used)
             if skip.kind!="integer" && !describe:
-                throw "SQLite integer OFFSET required"
+                throw Error("Failure", "SQLite integer OFFSET required")
             if skip.integer>0:
                 offset=skip.integer
     sqlite::finishSql(cursor,used,params)
@@ -3587,7 +3587,7 @@ private fn termWidth(tokens:[]sqlite::Token,term:sqlite::SelectTerm)->int:
             if sqlite::tokenWord(token,"from"):
                 break
             if sqlite::tokenWord(token,"*"):
-                throw "SQLite compound SELECT requires explicit result columns"
+                throw Error("Failure", "SQLite compound SELECT requires explicit result columns")
             if sqlite::tokenWord(token,","):
                 width+=1
         at+=1
@@ -3716,7 +3716,7 @@ private fn windowArity(name:string,n:int):
         return
     if name=="nth_value" && n==2:
         return
-    throw "SQLite window function arity mismatch"
+    throw Error("Failure", "SQLite window function arity mismatch")
 
 private fn windowBound(c:sqlite::Cursor,params:[]sqlite::Value,used:[]int,frame:string,describe:bool)->sqlite::WindowBound:
     if sqlite::peek(c,"current"):
@@ -3734,7 +3734,7 @@ private fn windowBound(c:sqlite::Cursor,params:[]sqlite::Value,used:[]int,frame:
     let root=sqlite::expression(c,params,used,nodes,1,0)
     for node in nodes:
         if node.op=="column" || node.op=="call":
-            throw "SQLite window bound requires a constant numeric expression"
+            throw Error("Failure", "SQLite window bound requires a constant numeric expression")
     let empty=sqlite::Row{rowid:0,values:[]sqlite::Value{}}
     var n=sqlite::evaluateExpr(nodes,root,empty,[]sqlite::Column{})
     if describe && n.kind=="null":
@@ -3745,9 +3745,9 @@ private fn windowBound(c:sqlite::Cursor,params:[]sqlite::Value,used:[]int,frame:
             n=sqlite::integerValue(exact[0])
     if n.kind=="integer":
         if n.integer<0:
-            throw "SQLite window bound must be nonnegative"
+            throw Error("Failure", "SQLite window bound must be nonnegative")
     elif frame!="range" || n.kind!="real" || sqlite::sqlFloat(n)<0.0:
-        throw "SQLite window bound requires a nonnegative number"
+        throw Error("Failure", "SQLite window bound requires a nonnegative number")
     if sqlite::peek(c,"preceding"):
         c.pos+=1
         return sqlite::WindowBound{kind:1,offset:n}
@@ -3770,7 +3770,7 @@ private fn parseWindow(c:sqlite::Cursor,params:[]sqlite::Value,used:[]int,nodes:
     var predicate=-1
     if sqlite::peek(c,"filter"):
         if !sqlite::aggregateName(name) && !sqliteHostWindow(name,len(args)):
-            throw "SQLite FILTER requires an aggregate window"
+            throw Error("Failure", "SQLite FILTER requires an aggregate window")
         c.pos+=1
         sqlite::take(c,"(")
         sqlite::take(c,"where")
@@ -3829,11 +3829,11 @@ private fn windowDefinition(c:sqlite::Cursor,params:[]sqlite::Value,used:[]int,n
             sqlite::take(c,"and")
             last=sqlite::windowBound(c,params,used,frame,describe)
         if first.kind==4 || last.kind==0 || first.kind>last.kind:
-            throw "SQLite invalid window frame"
+            throw Error("Failure", "SQLite invalid window frame")
     var exclude=""
     if sqlite::peek(c,"exclude"):
         if !explicitFrame:
-            throw "SQLite EXCLUDE requires an explicit window frame"
+            throw Error("Failure", "SQLite EXCLUDE requires an explicit window frame")
         c.pos+=1
         if sqlite::peek(c,"no"):
             c.pos+=1
@@ -3844,7 +3844,7 @@ private fn windowDefinition(c:sqlite::Cursor,params:[]sqlite::Value,used:[]int,n
             exclude="current"
         else:
             if !sqlite::peek(c,"group") && !sqlite::peek(c,"ties"):
-                throw "Invalid SQLite window exclusion"
+                throw Error("Failure", "Invalid SQLite window exclusion")
             exclude=c.tokens[c.pos].text.lower()
             c.pos+=1
     sqlite::take(c,")")
@@ -3852,25 +3852,25 @@ private fn windowDefinition(c:sqlite::Cursor,params:[]sqlite::Value,used:[]int,n
 
 private fn resolveWindow(spec:sqlite::WindowSpec,definitions:map[string]sqlite::WindowSpec,depth:int)->sqlite::WindowSpec:
     if depth>64:
-        throw "SQLite window inheritance depth exceeded"
+        throw Error("Failure", "SQLite window inheritance depth exceeded")
     var frame=spec
     var partition=spec.partition
     var order=spec.order
     if spec.reference!="":
         if !mapHas(definitions,spec.reference):
-            throw "SQLite named window not found"
+            throw Error("Failure", "SQLite named window not found")
         let base=sqlite::resolveWindow(definitions[spec.reference],definitions,depth+1)
         partition=base.partition
         if spec.inherits:
             if len(spec.partition)>0 || (len(spec.order)>0 && len(base.order)>0) || base.explicitFrame:
-                throw "SQLite window chaining cannot override the base window"
+                throw Error("Failure", "SQLite window chaining cannot override the base window")
             if len(order)==0:
                 order=base.order
         else:
             order=base.order
             frame=base
     if frame.frame=="range" && (sqlite::offsetBound(frame.first) || sqlite::offsetBound(frame.last)) && len(order)!=1:
-        throw "SQLite RANGE offset bounds require exactly one ORDER BY term"
+        throw Error("Failure", "SQLite RANGE offset bounds require exactly one ORDER BY term")
     return sqlite::WindowSpec{name:spec.name,args:spec.args,partition:partition,order:order,frame:frame.frame,predicate:spec.predicate,reference:"",inherits:false,explicitFrame:frame.explicitFrame,exclude:frame.exclude,first:frame.first,last:frame.last}
 
 private fn offsetBound(bound:sqlite::WindowBound)->bool:
@@ -3929,7 +3929,7 @@ private fn rangeIndex(bound:sqlite::WindowBound,sorted:[]sqlite::Row,peer:int,af
 private fn integerWindowArgument(nodes:[]sqlite::Expr,expression:int,row:sqlite::Row,cols:[]sqlite::Column,minimum:int)->int:
     let value=sqlite::evaluateExpr(nodes,expression,row,cols)
     if value.kind!="integer" || value.integer<minimum:
-        throw "SQLite window argument must be an integer in range"
+        throw Error("Failure", "SQLite window argument must be an integer in range")
     return value.integer
 
 struct WindowFrame:
@@ -3974,7 +3974,7 @@ private fn windowAggregate(spec:sqlite::WindowSpec,nodes:[]sqlite::Expr,rows:[]s
     while i<=frame.last:
         work[0]+=1
         if work[0]>4000000:
-            throw "SQLite window frame work limit exceeded"
+            throw Error("Failure", "SQLite window frame work limit exceeded")
         let at=i
         i+=1
         if !sqlite::windowIncludes(frame,spec.exclude,at):
@@ -4000,7 +4000,7 @@ private fn windowAggregate(spec:sqlite::WindowSpec,nodes:[]sqlite::Expr,rows:[]s
                     if value.kind=="integer" && number.kind=="integer":
                         let checked=sqliteCheckedInteger(0,value.integer,number.integer)
                         if len(checked)==0:
-                            throw "SQLite integer sum overflow"
+                            throw Error("Failure", "SQLite integer sum overflow")
                         value=sqlite::integerValue(checked[0])
                     else:
                         value=sqlite::sqlArithmetic("+",value,number)
@@ -4022,7 +4022,7 @@ struct HostWindowFrame:
 
 private fn hostWindowInput(spec:sqlite::WindowSpec,nodes:[]sqlite::Expr,rows:[]sqlite::Row,cols:[]sqlite::Column,sorted:[]sqlite::Row)->sqlite::HostWindowFrame:
     if spec.exclude!="":
-        throw "SQLite C window functions do not support EXCLUDE"
+        throw Error("Failure", "SQLite C window functions do not support EXCLUDE")
     let data=bytearray()
     data.append(254)
     data.append(len(spec.args))
@@ -4039,7 +4039,7 @@ private fn hostWindowInput(spec:sqlite::WindowSpec,nodes:[]sqlite::Expr,rows:[]s
                 sqlite::appendHostValue(entry,sqlite::evaluateExpr(nodes,arg,row,cols))
             length+=len(entry)
             if length>33554432:
-                throw "SQLite window arguments too large"
+                throw Error("Failure", "SQLite window arguments too large")
         push(arguments,entry.freeze())
     return sqlite::HostWindowFrame{command:data,args:arguments,eligible:eligible,first:0,last:-1}
 
@@ -4053,7 +4053,7 @@ private fn hostWindowAdvance(window:sqlite::HostWindowFrame,first:int,last:int):
     # All supported frame bounds advance monotonically, including empty
     # frames. A disjoint next frame removes the old input before adding rows.
     if first<window.first || last<window.last:
-        throw "SQLite C window frame moved backwards"
+        throw Error("Failure", "SQLite C window frame moved backwards")
     i=window.last+1
     if i<first:
         i=first
@@ -4064,7 +4064,7 @@ private fn hostWindowAdvance(window:sqlite::HostWindowFrame,first:int,last:int):
         i+=1
     window.command.append(3)
     if len(window.command)>67108864:
-        throw "SQLite window callback packet too large"
+        throw Error("Failure", "SQLite window callback packet too large")
     window.first=first
     window.last=last
 
@@ -4077,7 +4077,7 @@ private fn hostWindowValues(name:string,window:sqlite::HostWindowFrame,sorted:[]
         out[row.rowid]=sqlite::hostResult(bytesSlice(reply,at,size))
         at+=size
     if at!=len(reply):
-        throw "Invalid SQLite window callback response"
+        throw Error("Failure", "Invalid SQLite window callback response")
 
 private fn evaluateWindow(spec:sqlite::WindowSpec,nodes:[]sqlite::Expr,rows:[]sqlite::Row,cols:[]sqlite::Column)->[]sqlite::Value:
     let partitions:map[string]int={}
@@ -4227,7 +4227,7 @@ private fn evaluateWindow(spec:sqlite::WindowSpec,nodes:[]sqlite::Expr,rows:[]sq
 private fn derivedRelation(db:sqlite::Database,sql:string,c:sqlite::Cursor,params:[]sqlite::Value,used:[]int,memory:[]sqlite::SnapshotTable,inMemory:bool,bindings:[]sqlite::ReadRelation,depth:int,describe:bool)->sqlite::QueryResult:
     sqlite::take(c,"(")
     if !sqlite::peek(c,"select") && !sqlite::peek(c,"with"):
-        throw "SQLite derived table requires SELECT"
+        throw Error("Failure", "SQLite derived table requires SELECT")
     let start=c.tokens[c.pos].start
     let bound=[]sqlite::Value{}
     var nesting=1
@@ -4243,11 +4243,11 @@ private fn derivedRelation(db:sqlite::Database,sql:string,c:sqlite::Cursor,param
                 return sqlite::selectSqlMode(db,query,bound,memory,inMemory,bindings,depth+1,describe)
         elif sqlite::peek(c,"?"):
             if used[0]>=len(params):
-                throw "SQLite missing bound parameter"
+                throw Error("Failure", "SQLite missing bound parameter")
             push(bound,params[used[0]])
             used[0]+=1
         c.pos+=1
-    throw "Unterminated SQLite derived table"
+    throw Error("Failure", "Unterminated SQLite derived table")
 
 struct FtsRank:
     column: int
@@ -4262,7 +4262,7 @@ private fn bindFtsScores(nodes:[]sqlite::Expr,first:int,cols:[]sqlite::Column,or
         if expr.op=="fts-score":
             let table=nodes[expr.args[0]]
             if table.op!="column" || origin=="" || table.name.lower()!=origin.lower():
-                throw "SQLite bm25 requires an FTS5 table argument"
+                throw Error("Failure", "SQLite bm25 requires an FTS5 table argument")
             table.op="fts-table"
             let weights=[]int{}
             var j=1
@@ -4307,7 +4307,7 @@ private fn ftsRankRows(source:[]sqlite::Row,cols:[]sqlite::Column,physical:int,s
         let expr=predicate[i]
         if expr.op=="match":
             if matchArg>=0:
-                throw "Multiple SQLite MATCH predicates cannot share a ranking context"
+                throw Error("Failure", "Multiple SQLite MATCH predicates cannot share a ranking context")
             matchArg=expr.args[1]
             let operand=predicate[expr.args[0]]
             if operand.op=="column":
@@ -4324,7 +4324,7 @@ private fn ftsRankRows(source:[]sqlite::Row,cols:[]sqlite::Column,physical:int,s
     var total=0
     if matchArg>=0:
         if !sqlite::ftsConstantPattern(predicate,matchArg):
-            throw "SQLite ranking requires a row-independent MATCH pattern"
+            throw Error("Failure", "SQLite ranking requires a row-independent MATCH pattern")
         let value=sqlite::evaluateExpr(predicate,matchArg,sqlite::nullRow(),cols)
         if value.kind!="null":
             tokens=sqlite::ftsQueryTokens(sqlite::sqlText(value).encode(),cols[0].tokenizer)
@@ -4343,13 +4343,13 @@ private fn ftsRankRows(source:[]sqlite::Row,cols:[]sqlite::Column,physical:int,s
             push(lengths,length)
             total+=length
             if total>1000000:
-                throw "SQLite FTS5 ranking token limit exceeded"
+                throw Error("Failure", "SQLite FTS5 ranking token limit exceeded")
             let query=sqlite::FtsQuery{tokens:tokens,at:0,phrase:0,names:names,hits:[][]int{},present:[]bool{}}
             var decision=sqlite::FtsDecision{matched:false,active:[]int{}}
             if len(tokens)>0:
                 decision=sqlite::ftsDecision(query,columns,1,0,true)
                 if query.at!=len(tokens):
-                    throw "Unexpected SQLite FTS5 query token"
+                    throw Error("Failure", "Unexpected SQLite FTS5 query token")
             push(decisions,decision)
             push(rowHits,query.hits)
             while len(dfs)<len(query.present):
@@ -4509,7 +4509,7 @@ private fn queryInternal(db:sqlite::Database,sql:string,tokens:[]sqlite::Token,p
         while more:
             let name=sqlite::identifier(c).lower()
             if mapHas(definitions,name):
-                throw "Duplicate SQLite named window"
+                throw Error("Failure", "Duplicate SQLite named window")
             sqlite::take(c,"as")
             definitions[name]=sqlite::windowDefinition(c,params,used,expressions,describe)
             more=sqlite::peek(c,",")
@@ -4528,7 +4528,7 @@ private fn queryInternal(db:sqlite::Database,sql:string,tokens:[]sqlite::Token,p
             if c.pos<len(c.tokens) && c.tokens[c.pos].kind=="integer":
                 let ordinal=sqlite::literal(c,params,used).integer
                 if ordinal<1 || ordinal>len(projection):
-                    throw "SQLite ORDER BY ordinal out of range"
+                    throw Error("Failure", "SQLite ORDER BY ordinal out of range")
                 col= -1-ordinal
             elif sqlite::peek(c,"bm25") && c.pos+1<len(c.tokens) && sqlite::tokenWord(c.tokens[c.pos+1],"("):
                 let first=len(expressions)
@@ -4536,7 +4536,7 @@ private fn queryInternal(db:sqlite::Database,sql:string,tokens:[]sqlite::Token,p
                 sqlite::bindFtsScores(expressions,first,cols,origin,explicitScores)
                 sqlite::bindExpressions(expressions,cols,first)
                 if expressions[score].op!="column":
-                    throw "SQLite ORDER BY bm25 requires a direct score expression"
+                    throw Error("Failure", "SQLite ORDER BY bm25 requires a direct score expression")
                 col=expressions[score].column
             else:
                 let name=sqlite::qualified(c)
@@ -4570,13 +4570,13 @@ private fn queryInternal(db:sqlite::Database,sql:string,tokens:[]sqlite::Token,p
         c.pos+=1
         let n=sqlite::literal(c,params,used)
         if n.kind!="integer" && !describe:
-            throw "SQLite integer LIMIT required"
+            throw Error("Failure", "SQLite integer LIMIT required")
         limit=n.integer
         if sqlite::peek(c,"offset"):
             c.pos+=1
             let skip=sqlite::literal(c,params,used)
             if skip.kind!="integer" && !describe:
-                throw "SQLite integer OFFSET required"
+                throw Error("Failure", "SQLite integer OFFSET required")
             offset=skip.integer
             if offset<0:
                 offset=0
@@ -4584,7 +4584,7 @@ private fn queryInternal(db:sqlite::Database,sql:string,tokens:[]sqlite::Token,p
             c.pos+=1
             let count=sqlite::literal(c,params,used)
             if count.kind!="integer" && !describe:
-                throw "SQLite integer LIMIT required"
+                throw Error("Failure", "SQLite integer LIMIT required")
             offset=limit
             if offset<0:
                 offset=0
@@ -4752,11 +4752,11 @@ private fn encodeRecordAs(values:[]sqlite::Value,encoding:int)->bytes:
             body.extend(data)
         elif value.kind=="real":
             if len(value.data)!=8:
-                throw "SQLite real requires 8 IEEE-754 bytes"
+                throw Error("Failure", "SQLite real requires 8 IEEE-754 bytes")
             serial=7
             body.extend(value.data)
         elif value.kind!="null":
-            throw "Unsupported SQLite value"
+            throw Error("Failure", "Unsupported SQLite value")
         types.extend(sqlite::encodeVarint(serial))
     var header=len(types)+1
     while len(sqlite::encodeVarint(header))+len(types)!=header:
@@ -4769,7 +4769,7 @@ private fn leaf(rows:[]sqlite::Row,first:bool)->bytes:
     if first:
         base=100
     if base+8+len(rows)*2>4096:
-        throw "SQLite snapshot page full"
+        throw Error("Failure", "SQLite snapshot page full")
     page.writeAt(base,bytesFromHex("0d"))
     page.writeAt(base+3,sqlite::fixed(len(rows),2))
     var end=4096
@@ -4777,15 +4777,15 @@ private fn leaf(rows:[]sqlite::Row,first:bool)->bytes:
     var last=0
     for row in rows:
         if index>0 && row.rowid<=last:
-            throw "SQLite snapshot rowids must be unique and ascending"
+            throw Error("Failure", "SQLite snapshot rowids must be unique and ascending")
         last=row.rowid
         let body=sqlite::encodeRecord(row.values)
         if len(body)>4061:
-            throw "SQLite snapshot overflow pages are unsupported"
+            throw Error("Failure", "SQLite snapshot overflow pages are unsupported")
         let cell=sqlite::encodeVarint(len(body)).concat(sqlite::encodeVarint(row.rowid)).concat(body)
         end-=len(cell)
         if end<base+8+len(rows)*2:
-            throw "SQLite snapshot requires multiple b-tree pages"
+            throw Error("Failure", "SQLite snapshot requires multiple b-tree pages")
         page.writeAt(end,cell)
         page.writeAt(base+8+index*2,sqlite::fixed(end,2))
         index+=1
@@ -4797,7 +4797,7 @@ private fn leaf(rows:[]sqlite::Row,first:bool)->bytes:
 fn saveSnapshot(path:string,tables:[]sqlite::SnapshotTable):
     sqlite::validateReferences(tables,[]sqlite::IndexSpec{},true)
     if len(tables)>255:
-        throw "SQLite snapshot table limit exceeded"
+        throw Error("Failure", "SQLite snapshot table limit exceeded")
     let schema=[]sqlite::Row{}
     let pages=bytearray()
     let names:map[string]bool={}
@@ -4810,19 +4810,19 @@ fn saveSnapshot(path:string,tables:[]sqlite::SnapshotTable):
             let trigger=sqlite::triggerDefinition(table.sql)
             let target=sqlite::tablePosition(tables,trigger.target.lower())
             if trigger.name.lower()!=name || len(table.rows)!=0 || target<0 || mapHas(triggers,name) || name.startswith("sqlite_"):
-                throw "Invalid SQLite trigger catalog"
+                throw Error("Failure", "Invalid SQLite trigger catalog")
             triggers[name]=true
             index+=1
             let fields=[sqlite::textValue("trigger"),sqlite::textValue(table.name),sqlite::textValue(trigger.target),sqlite::integerValue(0),sqlite::textValue(table.sql)]
             push(schema,sqlite::Row{rowid:index,values:fields})
             continue
         if len(name)==0 || name.startswith("sqlite_") || mapHas(names,name):
-            throw "Invalid SQLite snapshot table name"
+            throw Error("Failure", "Invalid SQLite snapshot table name")
         names[name]=true
         if sqlite::isVirtual(table):
             let definition=sqlite::virtualDefinition(table.sql)
             if definition.name.lower()!=name || len(table.rows)!=0:
-                throw "Invalid SQLite virtual table definition"
+                throw Error("Failure", "Invalid SQLite virtual table definition")
             index+=1
             let fields=[sqlite::textValue("table"),sqlite::textValue(table.name),sqlite::textValue(table.name),sqlite::integerValue(0),sqlite::textValue(table.sql)]
             push(schema,sqlite::Row{rowid:index,values:fields})
@@ -4830,7 +4830,7 @@ fn saveSnapshot(path:string,tables:[]sqlite::SnapshotTable):
         if sqlite::isView(table):
             let view=sqlite::viewDefinition(table.sql)
             if view.name.lower()!=name || len(table.rows)!=0:
-                throw "Invalid SQLite view definition"
+                throw Error("Failure", "Invalid SQLite view definition")
             index+=1
             let fields=[sqlite::textValue("view"),sqlite::textValue(table.name),sqlite::textValue(table.name),sqlite::integerValue(0),sqlite::textValue(table.sql)]
             push(schema,sqlite::Row{rowid:index,values:fields})
@@ -4843,20 +4843,20 @@ fn saveSnapshot(path:string,tables:[]sqlite::SnapshotTable):
             sqlite::take(c,"not")
             sqlite::take(c,"exists")
         if sqlite::identifier(c).lower()!=name:
-            throw "SQLite snapshot table name differs from SQL"
+            throw Error("Failure", "SQLite snapshot table name differs from SQL")
         let definition=sqlite::schema(table.sql)
         if definition.withoutRowid:
-            throw "Use a SQLite pager to save WITHOUT ROWID tables"
+            throw Error("Failure", "Use a SQLite pager to save WITHOUT ROWID tables")
         let cols=definition.columns
         let columnNames:map[string]bool={}
         for col in cols:
             if mapHas(columnNames,col.name.lower()):
-                throw "Duplicate SQLite snapshot column"
+                throw Error("Failure", "Duplicate SQLite snapshot column")
             columnNames[col.name.lower()]=true
         let stored=[]sqlite::Row{}
         for row in table.rows:
             if len(row.values)>len(cols):
-                throw "SQLite snapshot column count mismatch"
+                throw Error("Failure", "SQLite snapshot column count mismatch")
             let values=[]sqlite::Value{}
             var col=0
             while col<len(cols):
@@ -4865,10 +4865,10 @@ fn saveSnapshot(path:string,tables:[]sqlite::SnapshotTable):
                     supplied=row.values[col]
                 let value=sqlite::storedValue(cols[col],supplied)
                 if cols[col].notNull && !cols[col].rowidAlias && value.kind=="null":
-                    throw "SQLite snapshot NOT NULL constraint"
+                    throw Error("Failure", "SQLite snapshot NOT NULL constraint")
                 if cols[col].rowidAlias:
                     if value.kind!="null" && (value.kind!="integer" || value.integer!=row.rowid):
-                        throw "SQLite rowid alias mismatch"
+                        throw Error("Failure", "SQLite rowid alias mismatch")
                     push(values,sqlite::nullValue())
                 else:
                     push(values,value)
@@ -4930,19 +4930,19 @@ private fn finishSql(c:sqlite::Cursor,used:[]int,params:[]sqlite::Value):
     if sqlite::peek(c,";"):
         c.pos+=1
     if c.pos!=len(c.tokens) || used[0]!=len(params):
-        throw "Unsupported SQLite statement or extra parameters"
+        throw Error("Failure", "Unsupported SQLite statement or extra parameters")
 
 private fn matches(row:sqlite::Row,cols:[]sqlite::Column,index:int,wanted:sqlite::Value)->bool:
     let actual=sqlite::cell(row,cols,index)
     if actual.kind=="null" || wanted.kind=="null":
         return false
     if actual.kind!=wanted.kind:
-        throw "SQLite affinity conversion is unsupported"
+        throw Error("Failure", "SQLite affinity conversion is unsupported")
     if actual.kind=="integer":
         return actual.integer==wanted.integer
     if actual.kind=="text" || actual.kind=="blob":
         return actual.data==wanted.data
-    throw "SQLite real comparisons are unsupported"
+    throw Error("Failure", "SQLite real comparisons are unsupported")
 
 private fn rowViolation(schema:sqlite::Schema,row:sqlite::Row)->string:
     var i=0
@@ -4958,7 +4958,7 @@ private fn rowViolation(schema:sqlite::Schema,row:sqlite::Row)->string:
 private fn checkRow(schema:sqlite::Schema,row:sqlite::Row):
     let violation=sqlite::rowViolation(schema,row)
     if violation!="":
-        throw violation
+        throw Error("Constraint", violation)
 
 struct Trigger:
     name: string
@@ -5003,7 +5003,7 @@ private fn triggerDefinition(sql:string)->sqlite::Trigger:
         sqlite::take(c,"exists")
     let name=sqlite::identifier(c)
     if c.pos>=len(c.tokens):
-        throw "Incomplete SQLite trigger"
+        throw Error("Failure", "Incomplete SQLite trigger")
     let tail=c.tokens[c.pos].start
     var timing="before"
     if sqlite::peek(c,"instead"):
@@ -5015,7 +5015,7 @@ private fn triggerDefinition(sql:string)->sqlite::Trigger:
         c.pos+=1
     let event=sqlite::identifier(c).lower()
     if event!="insert" && event!="update" && event!="delete":
-        throw "Unsupported SQLite trigger event"
+        throw Error("Failure", "Unsupported SQLite trigger event")
     let updateOf=[]string{}
     if event=="update" && sqlite::peek(c,"of"):
         c.pos+=1
@@ -5034,31 +5034,31 @@ private fn triggerDefinition(sql:string)->sqlite::Trigger:
         c.pos+=1
         while c.pos<len(c.tokens) && !sqlite::peek(c,"begin"):
             if sqlite::peek(c,"?") || sqlite::peek(c,";"):
-                throw "SQLite trigger condition cannot bind parameters"
+                throw Error("Failure", "SQLite trigger condition cannot bind parameters")
             push(condition,c.tokens[c.pos])
             c.pos+=1
         if len(condition)==0:
-            throw "Empty SQLite trigger condition"
+            throw Error("Failure", "Empty SQLite trigger condition")
     sqlite::take(c,"begin")
     let data=sql.encode()
     let body=[]string{}
     while c.pos<len(c.tokens) && !sqlite::peek(c,"end"):
         let first=c.pos
         if !sqlite::peek(c,"insert") && !sqlite::peek(c,"update") && !sqlite::peek(c,"delete") && !sqlite::peek(c,"select"):
-            throw "Unsupported SQLite trigger statement"
+            throw Error("Failure", "Unsupported SQLite trigger statement")
         while c.pos<len(c.tokens) && !sqlite::peek(c,";"):
             if sqlite::peek(c,"?"):
-                throw "SQLite triggers cannot bind parameters"
+                throw Error("Failure", "SQLite triggers cannot bind parameters")
             c.pos+=1
         if c.pos>=len(c.tokens):
-            throw "SQLite trigger statement requires semicolon"
+            throw Error("Failure", "SQLite trigger statement requires semicolon")
         let start=c.tokens[first].start
         push(body,bytesSlice(data,start,c.tokens[c.pos].start-start).decode())
         c.pos+=1
         if len(body)>64:
-            throw "SQLite trigger statement limit exceeded"
+            throw Error("Failure", "SQLite trigger statement limit exceeded")
     if len(body)==0:
-        throw "Empty SQLite trigger body"
+        throw Error("Failure", "Empty SQLite trigger body")
     let last=c.pos
     sqlite::take(c,"end")
     sqlite::finishSql(c,[0],[]sqlite::Value{})
@@ -5155,13 +5155,13 @@ private fn runTriggerBody(session:sqlite::Session,trigger:sqlite::Trigger,runtim
     for body in trigger.body:
         runtime.operations+=1
         if runtime.operations>16384:
-            throw "SQLite trigger operation limit exceeded"
+            throw Error("Failure", "SQLite trigger operation limit exceeded")
         let statement=sqlite::bindTriggerStatement(body,cols,row)
         let c=sqlite::parseStatement(statement.sql)
         if sqlite::peek(c,"select"):
             c.pos+=1
             if !sqlite::peek(c,"raise"):
-                throw "Unsupported SQLite trigger SELECT"
+                throw Error("Failure", "Unsupported SQLite trigger SELECT")
             c.pos+=1
             sqlite::take(c,"(")
             sqlite::take(c,"abort")
@@ -5173,7 +5173,7 @@ private fn runTriggerBody(session:sqlite::Session,trigger:sqlite::Trigger,runtim
             sqlite::take(c,")")
             sqlite::finishSql(c,used,statement.parameters)
             let message=sqlite::evaluateExpr(nodes,root,sqlite::nullRow(),empty)
-            throw "SQLite trigger RAISE(ABORT): "+sqlite::sqlText(message)
+            throw Error("Failure", "SQLite trigger RAISE(ABORT): "+sqlite::sqlText(message))
         else:
             sqlite::executeContext(session,c,statement.sql,statement.parameters,runtime)
             if len(runtime.indexes)>0:
@@ -5196,7 +5196,7 @@ private fn fireTriggers(session:sqlite::Session,hooks:[]sqlite::Trigger,timing:s
         if active:
             continue
         if len(runtime.active)>=32:
-            throw "SQLite trigger recursion limit exceeded"
+            throw Error("Failure", "SQLite trigger recursion limit exceeded")
         let aliases=[]sqlite::Column{}
         let values=[]sqlite::Value{}
         if trigger.event!="insert":
@@ -5212,7 +5212,7 @@ private fn nextRowid(rows:[]sqlite::Row)->int:
         return 1
     let last=rows[len(rows)-1].rowid
     if last==parseInt("9223372036854775807"):
-        throw "SQLite rowid exhausted"
+        throw Error("Failure", "SQLite rowid exhausted")
     return last+1
 
 private fn insertPhysical(rows:[]sqlite::Row,row:sqlite::Row)->[]sqlite::Row:
@@ -5220,7 +5220,7 @@ private fn insertPhysical(rows:[]sqlite::Row,row:sqlite::Row)->[]sqlite::Row:
     var inserted=false
     for old in rows:
         if old.rowid==row.rowid:
-            throw "SQLite primary key constraint"
+            throw Error("Failure", "SQLite primary key constraint")
         if !inserted && old.rowid>row.rowid:
             push(result,row)
             inserted=true
@@ -5254,13 +5254,13 @@ private fn triggeredWrite(session:sqlite::Session,c:sqlite::Cursor,execution:sql
                 push(changed,current)
             else:
                 if !sqlite::sameRow(old,current):
-                    throw "SQLite BEFORE trigger changed its target row"
+                    throw Error("Failure", "SQLite BEFORE trigger changed its target row")
                 found=true
                 if event=="update":
                     sqlite::checkRow(schema,row)
                     push(changed,row)
         if !found:
-            throw "SQLite BEFORE trigger removed its target row"
+            throw Error("Failure", "SQLite BEFORE trigger removed its target row")
         next[index]=sqlite::SnapshotTable{name:table.name,sql:table.sql,rows:changed}
     session.tables=sqlite::applyForeignActions(c,before,next,runtime.indexes)
     if len(runtime.indexes)>0:
@@ -5341,7 +5341,7 @@ private fn ftsAppendSegment(postings:map[string][]sqlite::FtsHit,segid:int,data:
         let term=("0"+word).encode()
         let docs=sqlite::ftsDoclist(postings[word])
         if len(term)+len(docs)>60000:
-            throw "SQLite FTS5 posting list exceeds one leaf"
+            throw Error("Failure", "SQLite FTS5 posting list exceeds one leaf")
         if page.start!="" && len(page.payload)+len(page.footer)+len(term)+len(docs)+16>4000:
             sqlite::ftsLeaf(page,segid,data,index)
             page=sqlite::ftsEmptyPage()
@@ -5385,12 +5385,12 @@ private fn ftsStructureField(block:bytes,at:[]int)->int:
     let field=sqlite::varint(block,at[0])
     at[0]=field[1]
     if field[0]<0 || field[0]>2147483647:
-        throw "Invalid SQLite FTS5 structure value"
+        throw Error("Failure", "Invalid SQLite FTS5 structure value")
     return field[0]
 
 private fn readFtsStructure(block:bytes)->sqlite::FtsStructure:
     if len(block)<7:
-        throw "Truncated SQLite FTS5 structure"
+        throw Error("Failure", "Truncated SQLite FTS5 structure")
     let out=sqlite::emptyFtsStructure()
     out.cookie=bytesSlice(block,0,4)
     let at=[4]
@@ -5398,7 +5398,7 @@ private fn readFtsStructure(block:bytes)->sqlite::FtsStructure:
     out.segments=sqlite::ftsStructureField(block,at)
     out.leaves=sqlite::ftsStructureField(block,at)
     if levels>32 || out.segments>4096:
-        throw "Unsupported SQLite FTS5 structure bounds"
+        throw Error("Failure", "Unsupported SQLite FTS5 structure bounds")
     let ids:map[int]bool={}
     var level=0
     var total=0
@@ -5406,7 +5406,7 @@ private fn readFtsStructure(block:bytes)->sqlite::FtsStructure:
         let merge=sqlite::ftsStructureField(block,at)
         let n=sqlite::ftsStructureField(block,at)
         if n>out.segments-total || merge>n:
-            throw "Invalid SQLite FTS5 level"
+            throw Error("Failure", "Invalid SQLite FTS5 level")
         if merge>0:
             out.merging=true
         let segments=[]sqlite::FtsSegment{}
@@ -5416,7 +5416,7 @@ private fn readFtsStructure(block:bytes)->sqlite::FtsStructure:
             let first=sqlite::ftsStructureField(block,at)
             let last=sqlite::ftsStructureField(block,at)
             if id<1 || id>65535 || first>last || mapHas(ids,id):
-                throw "Invalid SQLite FTS5 segment range"
+                throw Error("Failure", "Invalid SQLite FTS5 segment range")
             ids[id]=true
             push(segments,sqlite::FtsSegment{id:id,first:first,last:last})
             j+=1
@@ -5424,7 +5424,7 @@ private fn readFtsStructure(block:bytes)->sqlite::FtsStructure:
         push(out.levels,segments)
         level+=1
     if total!=out.segments || at[0]!=len(block):
-        throw "Invalid SQLite FTS5 structure payload"
+        throw Error("Failure", "Invalid SQLite FTS5 structure payload")
     return out
 
 private fn encodeFtsStructure(structure:sqlite::FtsStructure)->bytes:
@@ -5454,7 +5454,7 @@ private fn ftsSegmentId(structure:sqlite::FtsStructure)->int:
 
 private fn ftsValuesMatch(old:sqlite::Row,row:sqlite::Row,width:int)->bool:
     if len(old.values)!=width+1 || len(row.values)<width:
-        throw "Invalid SQLite FTS5 content row"
+        throw Error("Failure", "Invalid SQLite FTS5 content row")
     var i=0
     while i<width:
         if !sqlite::sameValue(old.values[i+1],row.values[i]):
@@ -5464,7 +5464,7 @@ private fn ftsValuesMatch(old:sqlite::Row,row:sqlite::Row,width:int)->bool:
 
 private fn ftsAddPosting(postings:map[string][]sqlite::FtsHit,word:string,hit:sqlite::FtsHit):
     if len(word.encode())>32768:
-        throw "SQLite FTS5 token too long"
+        throw Error("Failure", "SQLite FTS5 token too long")
     if !mapHas(postings,word):
         postings[word]=[]sqlite::FtsHit{}
     push(postings[word],hit)
@@ -5477,7 +5477,7 @@ private fn ftsRemovePostings(postings:map[string][]sqlite::FtsHit,row:sqlite::Ro
         totals[i-1]-=len(words)
         work[0]+=len(words)
         if totals[i-1]<0 || work[0]>1000000:
-            throw "Invalid or oversized SQLite FTS5 token counts"
+            throw Error("Failure", "Invalid or oversized SQLite FTS5 token counts")
         for word in words:
             if !mapHas(seen,word):
                 seen[word]=true
@@ -5492,7 +5492,7 @@ private fn ftsInsertPostings(postings:map[string][]sqlite::FtsHit,row:sqlite::Ro
         let count=len(words)
         work[0]+=count
         if work[0]>1000000:
-            throw "SQLite FTS5 token limit exceeded"
+            throw Error("Failure", "SQLite FTS5 token limit exceeded")
         totals[col]+=count
         out.extend(sqlite::encodeVarint(count))
         var offset=0
@@ -5511,22 +5511,22 @@ private fn ftsTotalCounts(data:[]sqlite::Row,columns:int,count:int)->[]int:
             i+=1
         return totals
     if len(data)<2 || data[0].rowid!=1 || len(data[0].values)!=2 || data[0].values[1].kind!="blob":
-        throw "Invalid SQLite FTS5 averages record"
+        throw Error("Failure", "Invalid SQLite FTS5 averages record")
     let block=data[0].values[1].data
     let at=[0]
     if sqlite::ftsStructureField(block,at)!=count:
-        throw "SQLite FTS5 content count differs from its index"
+        throw Error("Failure", "SQLite FTS5 content count differs from its index")
     var i=0
     while i<columns:
         push(totals,sqlite::ftsStructureField(block,at))
         i+=1
     if at[0]!=len(block):
-        throw "Invalid SQLite FTS5 averages width"
+        throw Error("Failure", "Invalid SQLite FTS5 averages width")
     return totals
 
 private fn ftsShadows(def:sqlite::VirtualDefinition,rows:[]sqlite::Row,session:sqlite::Session,creating:bool)->[]sqlite::SnapshotTable:
     if len(rows)>100000:
-        throw "SQLite FTS5 row limit exceeded"
+        throw Error("Failure", "SQLite FTS5 row limit exceeded")
     let db=sqlite::emptyDatabase()
     var old=[]sqlite::Row{}
     var oldSizes=[]sqlite::Row{}
@@ -5536,14 +5536,14 @@ private fn ftsShadows(def:sqlite::VirtualDefinition,rows:[]sqlite::Row,session:s
     if !creating:
         oldData=sqlite::virtualShadow(def,"_data",db,session.tables,true)
         if len(oldData)<2 || oldData[1].rowid!=10 || len(oldData[1].values)!=2 || oldData[1].values[1].kind!="blob":
-            throw "Invalid SQLite FTS5 structure record"
+            throw Error("Failure", "Invalid SQLite FTS5 structure record")
         structure=sqlite::readFtsStructure(oldData[1].values[1].data)
         if !structure.merging && structure.segments<16:
             old=sqlite::virtualShadow(def,"_content",db,session.tables,true)
             oldSizes=sqlite::virtualShadow(def,"_docsize",db,session.tables,true)
             oldIndex=sqlite::virtualShadow(def,"_idx",db,session.tables,true)
             if len(old)!=len(oldSizes):
-                throw "SQLite FTS5 document size count differs from content"
+                throw Error("Failure", "SQLite FTS5 document size count differs from content")
         else:
             # Consolidate a bounded index periodically or when an upstream
             # incremental merge is already in progress.
@@ -5574,7 +5574,7 @@ private fn ftsShadows(def:sqlite::VirtualDefinition,rows:[]sqlite::Row,session:s
                 sqlite::ftsRemovePostings(postings,old[i],def.tokenizer,totals,work)
             if after:
                 if rows[j].rowid<0:
-                    throw "SQLite FTS5 writes require nonnegative rowids"
+                    throw Error("Failure", "SQLite FTS5 writes require nonnegative rowids")
                 let stored=[sqlite::nullValue()]
                 var col=0
                 while col<len(def.columns):
@@ -5668,11 +5668,11 @@ private fn rtreeEntry(row:sqlite::Row,dimensions:int,integer:bool)->sqlite::Rtre
             value=sqliteFloatInt(sqlite::sqlFloat(num))
         if integer:
             if value< -2147483648 || value>2147483647:
-                throw "SQLite R-Tree integer coordinate out of range"
+                throw Error("Failure", "SQLite R-Tree integer coordinate out of range")
         else:
             value=sqliteRtreeFloat(sqlite::sqlFloat(num),i%2==0)
         if i%2==0 && sqlite::rtreeLess(value,box[len(box)-1],integer):
-            throw "SQLite R-Tree minimum exceeds maximum constraint"
+            throw Error("Failure", "SQLite R-Tree minimum exceeds maximum constraint")
         push(box,value)
         i+=1
     return sqlite::RtreeEntry{id:row.rowid,box:box}
@@ -5712,7 +5712,7 @@ private fn rtreeShadows(def:sqlite::VirtualDefinition,rows:[]sqlite::Row,size:in
     let dimensions=len(def.columns)-def.auxiliary-1
     let capacity=(size-4)/(8+dimensions*4)
     if capacity<3 || capacity>51 || len(rows)>1000000:
-        throw "Unsupported SQLite R-Tree node geometry"
+        throw Error("Failure", "Unsupported SQLite R-Tree node geometry")
     let nodes=[]sqlite::Row{}
     let parents=[]sqlite::Row{}
     let rowids=[]sqlite::Row{}
@@ -5773,7 +5773,7 @@ private fn rtreeNodeEntries(data:bytes,dimensions:int,integer:bool)->[]sqlite::R
     let count=sqlite::u16(data,2)
     let cell=8+4*dimensions
     if count>(len(data)-4)/cell:
-        throw "Invalid SQLite R-Tree node size"
+        throw Error("Failure", "Invalid SQLite R-Tree node size")
     let entries=[]sqlite::RtreeEntry{}
     var i=0
     while i<count:
@@ -5796,7 +5796,7 @@ private fn rtreeEntryAt(entries:[]sqlite::RtreeEntry,id:int)->int:
         if entries[i].id==id:
             return i
         i+=1
-    throw "SQLite R-Tree node is missing its recorded entry"
+    throw Error("Failure", "SQLite R-Tree node is missing its recorded entry")
 
 private fn rtreeSameBox(a:[]int,b:[]int)->bool:
     var i=0
@@ -5816,7 +5816,7 @@ private fn rtreeRefreshParents(nodes:map[int]bytes,parents:map[int]int,leaf:int,
     var depth=0
     while child!=1:
         if !mapHas(parents,child) || !mapHas(nodes,parents[child]) || depth>=40:
-            throw "Invalid SQLite R-Tree parent chain"
+            throw Error("Failure", "Invalid SQLite R-Tree parent chain")
         let parent=parents[child]
         let raw=nodes[parent]
         let entries=sqlite::rtreeNodeEntries(raw,dimensions,integer)
@@ -5847,21 +5847,21 @@ private fn updateRtreeShadows(def:sqlite::VirtualDefinition,session:sqlite::Sess
     let desired:map[int]sqlite::Row={}
     let changed:map[int]bool={}
     if len(oldNodes)==0 || oldNodes[0].rowid!=1:
-        throw "Invalid SQLite R-Tree root"
+        throw Error("Failure", "Invalid SQLite R-Tree root")
     let size=len(oldNodes[0].values[1].data)
     let capacity=(size-4)/(8+dimensions*4)
     if capacity<3 || capacity>51:
-        throw "Unsupported SQLite R-Tree node geometry"
+        throw Error("Failure", "Unsupported SQLite R-Tree node geometry")
     for node in oldNodes:
         if len(node.values)!=2 || node.values[1].kind!="blob" || len(node.values[1].data)!=size:
-            throw "Invalid SQLite R-Tree node record"
+            throw Error("Failure", "Invalid SQLite R-Tree node record")
         nodes[node.rowid]=node.values[1].data
     for parent in parentRows:
         parents[parent.rowid]=parent.values[1].integer
     for row in oldRowids:
         let leaf=row.values[1].integer
         if !mapHas(nodes,leaf):
-            throw "SQLite R-Tree leaf is missing"
+            throw Error("Failure", "SQLite R-Tree leaf is missing")
         locations[row.rowid]=leaf
         leafIds[leaf]=true
     if sqlite::u16(nodes[1],0)==0:
@@ -5943,25 +5943,25 @@ private fn replaceModuleRows(session:sqlite::Session,def:sqlite::VirtualDefiniti
         if !creating:
             let config=sqlite::virtualShadow(def,"_config",db,session.tables,true)
             if len(config)!=1 || len(config[0].values)!=2 || config[0].values[0].data.decode()!="version" || config[0].values[1].integer!=4:
-                throw "Unsupported SQLite FTS5 configuration for writes"
+                throw Error("Failure", "Unsupported SQLite FTS5 configuration for writes")
         shadows=sqlite::ftsShadows(def,rows,session,creating)
     elif def.module=="rtree" || def.module=="rtree_i32":
         var size=4+51*(8+4*(len(def.columns)-def.auxiliary-1))
         if !creating:
             let nodes=sqlite::virtualShadow(def,"_node",db,session.tables,true)
             if len(nodes)==0 || nodes[0].rowid!=1 || len(nodes[0].values)!=2:
-                throw "Invalid SQLite R-Tree root"
+                throw Error("Failure", "Invalid SQLite R-Tree root")
             size=len(nodes[0].values[1].data)
             shadows=sqlite::updateRtreeShadows(def,session,rows)
         if len(shadows)==0:
             shadows=sqlite::rtreeShadows(def,rows,size)
     else:
-        throw "SQLite virtual table is read-only"
+        throw Error("Failure", "SQLite virtual table is read-only")
     let updated=[]sqlite::SnapshotTable{}
     for table in session.tables:
         if sqlite::isModuleShadow(def,table.name):
             if creating:
-                throw "SQLite virtual table shadow name already exists"
+                throw Error("Failure", "SQLite virtual table shadow name already exists")
         else:
             push(updated,table)
     for shadow in shadows:
@@ -5995,11 +5995,11 @@ private fn protectedModuleTable(tables:[]sqlite::SnapshotTable,name:string)->boo
 
 private fn writeRelation(session:sqlite::Session,table:sqlite::SnapshotTable)->sqlite::Schema:
     if sqlite::protectedModuleTable(session.tables,table.name):
-        throw "SQLite virtual table shadows are read-only"
+        throw Error("Failure", "SQLite virtual table shadows are read-only")
     if sqlite::isVirtual(table):
         let definition=sqlite::virtualDefinition(table.sql)
         if definition.module=="dbstat":
-            throw "SQLite virtual table is read-only"
+            throw Error("Failure", "SQLite virtual table is read-only")
         let columns=sqlite::virtualRelation(definition,sqlite::emptyDatabase(),session.tables,true,true).columns
         if definition.module=="fts5":
             push(columns,sqlite::Column{origin:"",tokenizer:1,name:"rowid",affinity:"integer",rowidAlias:true,withoutRowid:false,notNull:false,defaultValue:sqlite::nullValue()})
@@ -6049,7 +6049,7 @@ private fn insertRows(session:sqlite::Session,c:sqlite::Cursor,sql:string,params
     sqlite::take(c,"into")
     let index=sqlite::tableIndex(session,sqlite::identifier(c))
     if index<0:
-        throw "SQLite table not found"
+        throw Error("Failure", "SQLite table not found")
     let table=session.tables[index]
     let schema=sqlite::writeRelation(session,table)
     let cols=schema.columns
@@ -6057,7 +6057,7 @@ private fn insertRows(session:sqlite::Session,c:sqlite::Cursor,sql:string,params
     let view=sqlite::isView(table)
     let virtual=sqlite::isVirtual(table)
     if view && len(hooks)==0:
-        throw "SQLite view requires an INSTEAD OF INSERT trigger"
+        throw Error("Failure", "SQLite view requires an INSTEAD OF INSERT trigger")
     let order=[]int{}
     let assigned:map[int]bool={}
     var width=len(cols)
@@ -6070,7 +6070,7 @@ private fn insertRows(session:sqlite::Session,c:sqlite::Cursor,sql:string,params
         while more:
             let col=sqlite::columnIndex(cols,sqlite::identifier(c))
             if col<0 || mapHas(assigned,col):
-                throw "SQLite duplicate or implicit rowid column"
+                throw Error("Failure", "SQLite duplicate or implicit rowid column")
             assigned[col]=true
             push(order,col)
             more=sqlite::peek(c,",")
@@ -6097,7 +6097,7 @@ private fn insertRows(session:sqlite::Session,c:sqlite::Cursor,sql:string,params
         let select=bytesSlice(raw,start,len(raw)-start).decode()
         let query=sqlite::selectSqlMode(sqlite::emptyDatabase(),select,params,session.tables,true,[]sqlite::ReadRelation{},0,execution.describe)
         if len(query.columns)!=len(order):
-            throw "SQLite INSERT column count mismatch"
+            throw Error("Failure", "SQLite INSERT column count mismatch")
         for source in query.rows:
             push(input,source)
     else:
@@ -6131,7 +6131,7 @@ private fn insertRows(session:sqlite::Session,c:sqlite::Cursor,sql:string,params
             noConflict=true
         sqlite::finishSql(c,used,params)
     if (ignore || noConflict) && (virtual || view || len(hooks)>0):
-        throw "SQLite conflict handling requires a table without insert triggers"
+        throw Error("Failure", "SQLite conflict handling requires a table without insert triggers")
     if execution.describe:
         return 0
     let rows=[]sqlite::Row{}
@@ -6163,7 +6163,7 @@ private fn insertRows(session:sqlite::Session,c:sqlite::Cursor,sql:string,params
     var inserted=0
     for source in input:
         if len(source.values)!=len(order):
-            throw "SQLite INSERT column count mismatch"
+            throw Error("Failure", "SQLite INSERT column count mismatch")
         let values=[]sqlite::Value{}
         for col in cols:
             push(values,col.defaultValue)
@@ -6185,7 +6185,7 @@ private fn insertRows(session:sqlite::Session,c:sqlite::Cursor,sql:string,params
                     rowid=values[i].integer
                     explicit=true
                 elif values[i].kind!="null":
-                    throw "SQLite integer primary key required"
+                    throw Error("Failure", "SQLite integer primary key required")
                 values[i]=sqlite::nullValue()
             i+=1
         if len(hooks)>0:
@@ -6196,18 +6196,18 @@ private fn insertRows(session:sqlite::Session,c:sqlite::Cursor,sql:string,params
             continue
         if !explicit && hasRows:
             if largest==parseInt("9223372036854775807"):
-                throw "SQLite rowid exhausted"
+                throw Error("Failure", "SQLite rowid exhausted")
             rowid=largest+1
         let row=sqlite::Row{rowid:rowid,values:values}
         let violation=sqlite::rowViolation(schema,row)
         if violation!="":
             if ignore:
                 continue
-            throw violation
+            throw Error("Constraint", violation)
         if mapHas(ids,rowid):
             if ignore || noConflict:
                 continue
-            throw "SQLite primary key constraint"
+            throw Error("Failure", "SQLite primary key constraint")
         let remembered=[]string{}
         var k=0
         var duplicate=false
@@ -6255,23 +6255,23 @@ private fn addColumn(session:sqlite::Session,c:sqlite::Cursor,sql:string,params:
     sqlite::take(c,"table")
     let index=sqlite::tableIndex(session,sqlite::identifier(c))
     if index<0:
-        throw "SQLite table not found"
+        throw Error("Failure", "SQLite table not found")
     sqlite::take(c,"add")
     if sqlite::peek(c,"column"):
         c.pos+=1
     if c.pos>=len(c.tokens) || len(params)!=0:
-        throw "Expected SQLite column declaration"
+        throw Error("Failure", "Expected SQLite column declaration")
     var end=len(c.tokens)-1
     if c.tokens[end].text==";" && c.tokens[end].kind=="symbol":
         end-=1
     if end<c.pos:
-        throw "Expected SQLite column declaration"
+        throw Error("Failure", "Expected SQLite column declaration")
     let raw=sql.encode()
     let start=c.tokens[c.pos].start
     let declaration=bytesSlice(raw,start,c.tokens[end].end-start).decode()
     let table=session.tables[index]
     if sqlite::isVirtual(table) || sqlite::protectedModuleTable(session.tables,table.name):
-        throw "SQLite virtual table is read-only"
+        throw Error("Failure", "SQLite virtual table is read-only")
     let old=sqlite::schema(table.sql)
     let tokens=sqlite::lex(table.sql)
     var close=len(tokens)-1
@@ -6285,10 +6285,10 @@ private fn addColumn(session:sqlite::Session,c:sqlite::Cursor,sql:string,params:
     let rewritten=prefix+"\n, "+declaration+ending
     let schema=sqlite::schema(rewritten)
     if len(schema.columns)!=len(old.columns)+1:
-        throw "SQLite ALTER requires one column declaration"
+        throw Error("Failure", "SQLite ALTER requires one column declaration")
     let added=schema.columns[len(old.columns)]
     if added.rowidAlias || (added.notNull && added.defaultValue.kind=="null"):
-        throw "Unsupported SQLite ALTER column constraint"
+        throw Error("Failure", "Unsupported SQLite ALTER column constraint")
     for row in table.rows:
         sqlite::checkRow(schema,row)
     let updated=sqlite::copyTables(session.tables)
@@ -6316,19 +6316,19 @@ fn describeWrite(state:sqlite::TreeState,sql:string,params:[]sqlite::Value):
         for spec in state.indexes:
             if spec.name.lower()==index.spec.name.lower():
                 if index.op=="create" && !index.conditional:
-                    throw "SQLite index already exists"
+                    throw Error("Failure", "SQLite index already exists")
                 return
         if index.op=="drop":
             if !index.conditional:
-                throw "SQLite index not found"
+                throw Error("Failure", "SQLite index not found")
             return
         let table=sqlite::tableIndex(session,index.spec.table)
         if table<0 || sqlite::isVirtual(state.tables[table]) || sqlite::isView(state.tables[table]) || sqlite::protectedModuleTable(state.tables,index.spec.table):
-            throw "SQLite index target is not a writable table"
+            throw Error("Failure", "SQLite index target is not a writable table")
         let columns=sqlite::columns(state.tables[table].sql)
         for name in index.spec.columns:
             if sqlite::columnIndex(columns,name)<0:
-                throw "SQLite index column not found"
+                throw Error("Failure", "SQLite index column not found")
         return
     let runtime=sqlite::TriggerRuntime{indexes:state.indexes,active:[]string{},operations:0}
     let execution=sqlite::StatementExecution{runtime:runtime,rowActions:false,describe:true}
@@ -6365,12 +6365,12 @@ private fn executeStatement(session:sqlite::Session,c:sqlite::Cursor,sql:string,
         sqlite::finishSql(c,used,params)
         if op=="begin":
             if session.transaction:
-                throw "SQLite transaction already active"
+                throw Error("Failure", "SQLite transaction already active")
             session.backup=sqlite::copyTables(session.tables)
             session.transaction=true
         else:
             if !session.transaction:
-                throw "SQLite no active transaction"
+                throw Error("Failure", "SQLite no active transaction")
             if op=="rollback":
                 session.tables=session.backup
             session.backup=[]sqlite::SnapshotTable{}
@@ -6379,15 +6379,15 @@ private fn executeStatement(session:sqlite::Session,c:sqlite::Cursor,sql:string,
     if sqlite::peek(c,"create") && c.pos+1<len(c.tokens) && sqlite::tokenWord(c.tokens[c.pos+1],"trigger"):
         let trigger=sqlite::triggerDefinition(sql)
         if trigger.name.lower().startswith("sqlite_") || len(params)!=0:
-            throw "Invalid SQLite trigger name or parameters"
+            throw Error("Failure", "Invalid SQLite trigger name or parameters")
         let existing=sqlite::triggerIndex(session.tables,trigger.name)
         if existing>=0:
             if trigger.conditional:
                 return 0
-            throw "SQLite trigger already exists"
+            throw Error("Failure", "SQLite trigger already exists")
         let target=sqlite::tableIndex(session,trigger.target)
         if target<0 || sqlite::isView(session.tables[target])!=(trigger.timing=="instead"):
-            throw "SQLite trigger timing does not match its target"
+            throw Error("Failure", "SQLite trigger timing does not match its target")
         let updated=sqlite::copyTables(session.tables)
         push(updated,sqlite::SnapshotTable{name:trigger.name,sql:trigger.sql,rows:[]sqlite::Row{}})
         session.tables=updated
@@ -6401,7 +6401,7 @@ private fn executeStatement(session:sqlite::Session,c:sqlite::Cursor,sql:string,
         let index=sqlite::triggerIndex(session.tables,sqlite::identifier(c))
         sqlite::finishSql(c,used,params)
         if index<0 && !conditional:
-            throw "SQLite trigger not found"
+            throw Error("Failure", "SQLite trigger not found")
         let updated=[]sqlite::SnapshotTable{}
         var i=0
         while i<len(session.tables):
@@ -6413,11 +6413,11 @@ private fn executeStatement(session:sqlite::Session,c:sqlite::Cursor,sql:string,
     if sqlite::peek(c,"create") && c.pos+1<len(c.tokens) && sqlite::tokenWord(c.tokens[c.pos+1],"virtual"):
         let definition=sqlite::virtualDefinition(sql)
         if definition.name.lower().startswith("sqlite_") || len(params)!=0:
-            throw "Invalid SQLite virtual table name or parameters"
+            throw Error("Failure", "Invalid SQLite virtual table name or parameters")
         if sqlite::tableIndex(session,definition.name)>=0:
             if definition.conditional:
                 return 0
-            throw "SQLite relation already exists"
+            throw Error("Failure", "SQLite relation already exists")
         let updated=sqlite::copyTables(session.tables)
         push(updated,sqlite::SnapshotTable{name:definition.name,sql:sqlite::virtualSql(definition),rows:[]sqlite::Row{}})
         session.tables=updated
@@ -6427,11 +6427,11 @@ private fn executeStatement(session:sqlite::Session,c:sqlite::Cursor,sql:string,
     if sqlite::peek(c,"create") && c.pos+1<len(c.tokens) && sqlite::tokenWord(c.tokens[c.pos+1],"view"):
         let view=sqlite::viewDefinition(sql)
         if view.name.lower().startswith("sqlite_") || len(params)!=0:
-            throw "Invalid SQLite view name or parameters"
+            throw Error("Failure", "Invalid SQLite view name or parameters")
         if sqlite::tableIndex(session,view.name)>=0:
             if view.conditional:
                 return 0
-            throw "SQLite relation already exists"
+            throw Error("Failure", "SQLite relation already exists")
         let updated=sqlite::copyTables(session.tables)
         push(updated,sqlite::SnapshotTable{name:view.name,sql:sqlite::viewSql(view),rows:[]sqlite::Row{}})
         session.tables=updated
@@ -6448,13 +6448,13 @@ private fn executeStatement(session:sqlite::Session,c:sqlite::Cursor,sql:string,
             conditional=true
         let name=sqlite::identifier(c)
         if name.lower().startswith("sqlite_"):
-            throw "Reserved SQLite table name"
+            throw Error("Failure", "Reserved SQLite table name")
         if len(params)!=0:
-            throw "SQLite CREATE does not accept parameters"
+            throw Error("Failure", "SQLite CREATE does not accept parameters")
         if sqlite::tableIndex(session,name)>=0:
             if conditional:
                 return 0
-            throw "SQLite table already exists"
+            throw Error("Failure", "SQLite table already exists")
         let updated=sqlite::copyTables(session.tables)
         push(updated,sqlite::SnapshotTable{name:name,sql:sqlite::storedTableSql(c,name,sql),rows:[]sqlite::Row{}})
         session.tables=updated
@@ -6476,12 +6476,12 @@ private fn executeStatement(session:sqlite::Session,c:sqlite::Cursor,sql:string,
         if index<0:
             if conditional:
                 return 0
-            throw "SQLite relation not found"
+            throw Error("Failure", "SQLite relation not found")
         if sqlite::isView(session.tables[index])!=view:
-            throw "SQLite DROP object kind mismatch"
+            throw Error("Failure", "SQLite DROP object kind mismatch")
         let targetTable=session.tables[index]
         if sqlite::protectedModuleTable(session.tables,targetTable.name):
-            throw "SQLite virtual table shadows are read-only"
+            throw Error("Failure", "SQLite virtual table shadows are read-only")
         let targetVirtual=sqlite::isVirtual(targetTable)
         let updated=[]sqlite::SnapshotTable{}
         let target=session.tables[index].name.lower()
@@ -6505,7 +6505,7 @@ private fn executeStatement(session:sqlite::Session,c:sqlite::Cursor,sql:string,
             sqlite::take(c,"from")
         let index=sqlite::tableIndex(session,sqlite::identifier(c))
         if index<0:
-            throw "SQLite table not found"
+            throw Error("Failure", "SQLite table not found")
         let table=session.tables[index]
         let schema=sqlite::writeRelation(session,table)
         let cols=schema.columns
@@ -6522,7 +6522,7 @@ private fn executeStatement(session:sqlite::Session,c:sqlite::Cursor,sql:string,
             while more:
                 let col=sqlite::columnIndex(cols,sqlite::identifier(c))
                 if col<0 || (!virtual && cols[col].rowidAlias) || mapHas(assignments,col):
-                    throw "SQLite rowid or duplicate assignment unsupported"
+                    throw Error("Failure", "SQLite rowid or duplicate assignment unsupported")
                 sqlite::take(c,"=")
                 assignments[col]=sqlite::parseOr(c,cols,params,used,expressions,0)
                 more=sqlite::peek(c,",")
@@ -6536,7 +6536,7 @@ private fn executeStatement(session:sqlite::Session,c:sqlite::Cursor,sql:string,
         sqlite::finishSql(c,used,params)
         let hooks=sqlite::rowTriggers(session.tables,table.name,op,assignments,cols)
         if view && len(hooks)==0:
-            throw "SQLite view requires an INSTEAD OF trigger for this statement"
+            throw Error("Failure", "SQLite view requires an INSTEAD OF trigger for this statement")
         if execution.describe:
             return 0
         if virtual:
@@ -6567,7 +6567,7 @@ private fn executeStatement(session:sqlite::Session,c:sqlite::Cursor,sql:string,
                         let value=sqlite::storedValue(cols[i],sqlite::evaluateExpr(expressions,assignments[i],row,cols))
                         if cols[i].rowidAlias:
                             if value.kind!="integer":
-                                throw "SQLite virtual table rowid requires an integer"
+                                throw Error("Failure", "SQLite virtual table rowid requires an integer")
                             id=value.integer
                             push(values,sqlite::nullValue())
                         else:
@@ -6595,7 +6595,7 @@ private fn executeStatement(session:sqlite::Session,c:sqlite::Cursor,sql:string,
                 var i=1
                 while i<len(sorted):
                     if sorted[i-1].rowid==sorted[i].rowid:
-                        throw "SQLite virtual table rowid constraint"
+                        throw Error("Failure", "SQLite virtual table rowid constraint")
                     i+=1
                 sqlite::replaceModuleRows(session,sqlite::virtualDefinition(table.sql),sorted,false)
             return count
@@ -6603,7 +6603,7 @@ private fn executeStatement(session:sqlite::Session,c:sqlite::Cursor,sql:string,
         updated[index]=sqlite::SnapshotTable{name:table.name,sql:table.sql,rows:rows}
         session.tables=updated
         return count
-    throw "Unsupported SQLite statement"
+    throw Error("Failure", "Unsupported SQLite statement")
 
 private fn groupedAggregate(name:string)->bool:
     return sqlite::aggregateName(name) || name=="total" || name=="group_concat" || name=="string_agg" || sqliteHostAggregate(name,-1)
@@ -6682,7 +6682,7 @@ fn attachmentCommand(statement:sqlite::Cursor,params:[]sqlite::Value)->sqlite::A
     if operation=="attach":
         let value=sqlite::literal(c,params,used)
         if value.kind!="text" && value.kind!="null":
-            throw "SQLite ATTACH requires a text filename"
+            throw Error("Failure", "SQLite ATTACH requires a text filename")
         filename=value.data.decode()
         sqlite::take(c,"as")
     let name=sqlite::identifier(c).lower()
@@ -6786,7 +6786,7 @@ fn schemaPragmaRows(state:sqlite::TreeState,name:string,target:string)->[]sqlite
                 continue
             let owner=sqlite::tablePosition(state.tables,spec.table.lower())
             if owner<0:
-                throw "SQLite index table not found"
+                throw Error("Failure", "SQLite index table not found")
             let cols=sqlite::columns(state.tables[owner].sql)
             for key in spec.columns:
                 let n=len(rows)
@@ -6887,12 +6887,12 @@ fn connectionCommand(c:sqlite::Cursor,params:[]sqlite::Value)->string:
 fn loadSession(path:string)->sqlite::Session:
     let state=sqlite::loadTreeState(sqlite::open(path))
     if len(state.indexes)!=0:
-        throw "SQLite snapshot session cannot preserve indexes"
+        throw Error("Failure", "SQLite snapshot session cannot preserve indexes")
     return sqlite::Session{tables:state.tables,backup:[]sqlite::SnapshotTable{},transaction:false}
 
 fn saveSession(session:sqlite::Session,path:string):
     if session.transaction:
-        throw "SQLite commit or rollback before exporting"
+        throw Error("Failure", "SQLite commit or rollback before exporting")
     sqlite::saveSnapshot(path,session.tables)
 
 # Bulk-loaded SQLite B-trees. The pager owns the resulting 4096-byte pages.
@@ -6912,7 +6912,7 @@ struct IndexSpec:
 
 private fn allocate(image:sqlite::TreeImage)->int:
     if len(image.pages)>=65536 || len(image.pages)>=268435456/image.pageSize:
-        throw "SQLite preview page limit exceeded"
+        throw Error("Failure", "SQLite preview page limit exceeded")
     push(image.pages,bytesFromHex(""))
     return len(image.pages)
 
@@ -6961,7 +6961,7 @@ private fn emitTreePage(image:sqlite::TreeImage,keys:[]sqlite::TreeKey,children:
     var ptr=base+8
     if !leaf:
         if len(children)!=len(keys)+1:
-            throw "SQLite invalid tree children"
+            throw Error("Failure", "SQLite invalid tree children")
         page.writeAt(base+8,sqlite::fixed(children[len(keys)],4))
         ptr+=4
     var end=image.pageSize
@@ -7001,7 +7001,7 @@ private fn emitTreePage(image:sqlite::TreeImage,keys:[]sqlite::TreeKey,children:
         let data=cell.freeze()
         end-=len(data)
         if end<ptr+len(keys)*2:
-            throw "SQLite tree page overflow"
+            throw Error("Failure", "SQLite tree page overflow")
         page.writeAt(end,data)
         page.writeAt(ptr+i*2,sqlite::fixed(end,2))
         i+=1
@@ -7062,7 +7062,7 @@ private fn buildTree(image:sqlite::TreeImage,keys:[]sqlite::TreeKey,index:bool,t
             end+=1
         if end==start:
             if sqlite::cellCost(keys[start],index,true,image.pageSize)+2>image.pageSize-8:
-                throw "SQLite tree cell too large"
+                throw Error("Failure", "SQLite tree cell too large")
             end+=1
         if index && end==len(keys)-1 && end-start>1:
             end-=1
@@ -7093,7 +7093,7 @@ private fn buildTree(image:sqlite::TreeImage,keys:[]sqlite::TreeKey,index:bool,t
             if len(levelPages)-end==1 && end-start>2:
                 end-=1
             if end-start<2:
-                throw "SQLite tree fanout too small"
+                throw Error("Failure", "SQLite tree fanout too small")
             let root=(start==0 && end==len(levelPages))
             var dest=0
             if root && (target!=1 || used<=image.pageSize-112):
@@ -7113,7 +7113,7 @@ private fn buildTree(image:sqlite::TreeImage,keys:[]sqlite::TreeKey,index:bool,t
         levelPages=nextPages
         levelKeys=nextKeys
     if len(levelPages)!=1:
-        throw "SQLite invalid tree level"
+        throw Error("Failure", "SQLite invalid tree level")
     if target==1:
         return sqlite::emitTreePage(image,[]sqlite::TreeKey{},levelPages,index,false,target)
     return levelPages[0]
@@ -7141,7 +7141,7 @@ private fn compareValue(a:sqlite::Value,b:sqlite::Value)->int:
     elif a.kind=="blob":
         ar=3
     elif a.kind!="null":
-        throw "SQLite index supports null, integer, text and blob only"
+        throw Error("Failure", "SQLite index supports null, integer, text and blob only")
     if numericB:
         br=1
     elif b.kind=="text":
@@ -7149,7 +7149,7 @@ private fn compareValue(a:sqlite::Value,b:sqlite::Value)->int:
     elif b.kind=="blob":
         br=3
     elif b.kind!="null":
-        throw "SQLite index supports null, integer, text and blob only"
+        throw Error("Failure", "SQLite index supports null, integer, text and blob only")
     if ar<br:
         return -1
     if ar>br:
@@ -7268,11 +7268,11 @@ private fn primaryTableKeys(table:sqlite::SnapshotTable,schema:sqlite::Schema,en
             i+=1
         let key=sqlite::resultKey(primary)
         if mapHas(unique,key):
-            throw "SQLite PRIMARY KEY constraint"
+            throw Error("Failure", "SQLite PRIMARY KEY constraint")
         unique[key]=true
         let payload=sqlite::encodeRecordAs(values,encoding)
         if len(payload)>16777216:
-            throw "SQLite record exceeds 16 MiB"
+            throw Error("Failure", "SQLite record exceeds 16 MiB")
         push(entries,sqlite::IndexEntry{id:row.rowid,values:sqlite::indexValues(primary,encoding),payload:payload})
     let keys=[]sqlite::TreeKey{}
     for entry in sqlite::sortEntries(entries,0,len(entries),order):
@@ -7289,11 +7289,11 @@ private fn tableKeysAs(table:sqlite::SnapshotTable,encoding:int)->[]sqlite::Tree
     var first=true
     for row in table.rows:
         if !first && row.rowid<=last:
-            throw "SQLite rowids must be sorted and unique"
+            throw Error("Failure", "SQLite rowids must be sorted and unique")
         first=false
         last=row.rowid
         if len(row.values)>len(cols):
-            throw "SQLite column count mismatch"
+            throw Error("Failure", "SQLite column count mismatch")
         let values=[]sqlite::Value{}
         var i=0
         while i<len(cols):
@@ -7303,7 +7303,7 @@ private fn tableKeysAs(table:sqlite::SnapshotTable,encoding:int)->[]sqlite::Tree
             let value=sqlite::storedValue(cols[i],supplied)
             if cols[i].rowidAlias:
                 if value.kind!="null" && (value.kind!="integer" || value.integer!=row.rowid):
-                    throw "SQLite rowid alias mismatch"
+                    throw Error("Failure", "SQLite rowid alias mismatch")
                 push(values,sqlite::nullValue())
             else:
                 push(values,value)
@@ -7311,7 +7311,7 @@ private fn tableKeysAs(table:sqlite::SnapshotTable,encoding:int)->[]sqlite::Tree
         sqlite::checkRow(schema,sqlite::Row{rowid:row.rowid,values:values})
         let body=sqlite::encodeRecordAs(values,encoding)
         if len(body)>16777216:
-            throw "SQLite record exceeds 16 MiB"
+            throw Error("Failure", "SQLite record exceeds 16 MiB")
         push(keys,sqlite::TreeKey{id:row.rowid,payload:body})
     return keys
 
@@ -7334,11 +7334,11 @@ private fn indexKeysAs(table:sqlite::SnapshotTable,spec:sqlite::IndexSpec,encodi
     let cols=schema.columns
     let indices=[]int{}
     if len(spec.columns)==0:
-        throw "SQLite index requires columns"
+        throw Error("Failure", "SQLite index requires columns")
     for col in spec.columns:
         let at=sqlite::columnIndex(cols,col)
         if at<0:
-            throw "SQLite index requires a declared column"
+            throw Error("Failure", "SQLite index requires a declared column")
         push(indices,at)
     let order=[]bool{}
     let seen:map[int]bool={}
@@ -7379,7 +7379,7 @@ private fn indexKeysAs(table:sqlite::SnapshotTable,spec:sqlite::IndexSpec,encodi
                     equal=false
                 j+=1
             if equal && !hasNull:
-                throw "SQLite unique index constraint"
+                throw Error("Failure", "SQLite unique index constraint")
         push(keys,sqlite::TreeKey{id:sorted[i].id,payload:sorted[i].payload})
         i+=1
     return keys
@@ -7394,7 +7394,7 @@ fn buildImageSized(state:sqlite::TreeState,size:int)->[]bytes:
 
 fn buildImageEncoded(state:sqlite::TreeState,size:int,encoding:int)->[]bytes:
     if !sqlite::validPageSize(size) || encoding<1 || encoding>3:
-        throw "Unsupported SQLite page size"
+        throw Error("Failure", "Unsupported SQLite page size")
     let image=sqlite::TreeImage{pages:[bytesFromHex("")],pageSize:size}
     let schema=[]sqlite::TreeKey{}
     let names:map[string]bool={}
@@ -7406,19 +7406,19 @@ fn buildImageEncoded(state:sqlite::TreeState,size:int,encoding:int)->[]bytes:
             let trigger=sqlite::triggerDefinition(table.sql)
             let target=sqlite::tablePosition(state.tables,trigger.target.lower())
             if trigger.name.lower()!=name || len(table.rows)!=0 || target<0 || mapHas(triggers,name) || name.startswith("sqlite_"):
-                throw "Invalid SQLite trigger catalog"
+                throw Error("Failure", "Invalid SQLite trigger catalog")
             triggers[name]=true
             sequence+=1
             let fields=[sqlite::textValue("trigger"),sqlite::textValue(table.name),sqlite::textValue(trigger.target),sqlite::integerValue(0),sqlite::textValue(table.sql)]
             push(schema,sqlite::TreeKey{id:sequence,payload:sqlite::encodeRecordAs(fields,encoding)})
             continue
         if len(name)==0 || name.startswith("sqlite_") || mapHas(names,name):
-            throw "Invalid SQLite table name"
+            throw Error("Failure", "Invalid SQLite table name")
         names[name]=true
         if sqlite::isVirtual(table):
             let definition=sqlite::virtualDefinition(table.sql)
             if definition.name.lower()!=name || len(table.rows)!=0:
-                throw "Invalid SQLite virtual table definition"
+                throw Error("Failure", "Invalid SQLite virtual table definition")
             sequence+=1
             let fields=[sqlite::textValue("table"),sqlite::textValue(table.name),sqlite::textValue(table.name),sqlite::integerValue(0),sqlite::textValue(table.sql)]
             push(schema,sqlite::TreeKey{id:sequence,payload:sqlite::encodeRecordAs(fields,encoding)})
@@ -7426,7 +7426,7 @@ fn buildImageEncoded(state:sqlite::TreeState,size:int,encoding:int)->[]bytes:
         if sqlite::isView(table):
             let view=sqlite::viewDefinition(table.sql)
             if view.name.lower()!=name || len(table.rows)!=0:
-                throw "Invalid SQLite view definition"
+                throw Error("Failure", "Invalid SQLite view definition")
             sequence+=1
             let fields=[sqlite::textValue("view"),sqlite::textValue(table.name),sqlite::textValue(table.name),sqlite::integerValue(0),sqlite::textValue(table.sql)]
             push(schema,sqlite::TreeKey{id:sequence,payload:sqlite::encodeRecordAs(fields,encoding)})
@@ -7439,7 +7439,7 @@ fn buildImageEncoded(state:sqlite::TreeState,size:int,encoding:int)->[]bytes:
             sqlite::take(cursor,"not")
             sqlite::take(cursor,"exists")
         if sqlite::identifier(cursor).lower()!=name:
-            throw "SQLite table SQL name mismatch"
+            throw Error("Failure", "SQLite table SQL name mismatch")
         let root=sqlite::buildTree(image,sqlite::tableKeysAs(table,encoding),sqlite::schema(table.sql).withoutRowid,0)
         sequence+=1
         let fields=[sqlite::textValue("table"),sqlite::textValue(table.name),sqlite::textValue(table.name),sqlite::integerValue(root),sqlite::textValue(sqlite::storedTableSql(cursor,table.name,table.sql))]
@@ -7447,7 +7447,7 @@ fn buildImageEncoded(state:sqlite::TreeState,size:int,encoding:int)->[]bytes:
     for spec in state.indexes:
         let name=spec.name.lower()
         if len(name)==0 || name.startswith("sqlite_") || mapHas(names,name):
-            throw "Invalid SQLite index name"
+            throw Error("Failure", "Invalid SQLite index name")
         names[name]=true
         var found=false
         var root=0
@@ -7457,7 +7457,7 @@ fn buildImageEncoded(state:sqlite::TreeState,size:int,encoding:int)->[]bytes:
                 found=true
                 break
         if !found:
-            throw "SQLite index table not found"
+            throw Error("Failure", "SQLite index table not found")
         sequence+=1
         let fields=[sqlite::textValue("index"),sqlite::textValue(spec.name),sqlite::textValue(spec.table),sqlite::integerValue(root),sqlite::textValue(sqlite::indexSql(spec))]
         push(schema,sqlite::TreeKey{id:sequence,payload:sqlite::encodeRecordAs(fields,encoding)})
@@ -7491,14 +7491,14 @@ fn physicalHeader(h:bytes,mode:int)->bool:
 fn openBackupPager(handle:int)->sqlite::Database:
     let h=dbFileRead(handle,0,100)
     if !sqlite::physicalHeader(h,1):
-        throw "Invalid SQLite backup pager header"
+        throw Error("Failure", "Invalid SQLite backup pager header")
     let size=sqlite::headerPageSize(h)
     let length=dbFileSize(handle)
     var count=sqlite::u32(h,28)
     if count==0 || sqlite::u32(h,24)!=sqlite::u32(h,92):
         count=length/size
     if count<1 || count>65536 || count>268435456/size || length<count*size:
-        throw "Invalid SQLite backup pager size"
+        throw Error("Failure", "Invalid SQLite backup pager size")
     return sqlite::Database{path:"",handle:handle,pageSize:size,usable:size-h[20],encoding:1,pageCount:count,overlay:{},walShm:-1,walLog:-1,walLimit:0,walSalt:bytesFromHex(""),walLittle:true,walSeed0:0,walSeed1:0}
 
 fn openPager(handle:int)->sqlite::Database:
@@ -7510,16 +7510,16 @@ fn openRollbackPager(handle:int)->sqlite::Database:
 private fn openPagerMode(handle:int,mode:int)->sqlite::Database:
     let h=dbFileRead(handle,0,100)
     if len(h)!=100 || bytesSlice(h,0,16).hex()!="53514c69746520666f726d6174203300":
-        throw "Invalid SQLite pager header"
+        throw Error("Failure", "Invalid SQLite pager header")
     let size=sqlite::headerPageSize(h)
     if h[18]!=mode || h[19]!=mode || h[20]!=0:
-        throw "SQLite pager requires supported page geometry and journal mode"
+        throw Error("Failure", "SQLite pager requires supported page geometry and journal mode")
     let emptyHeader=sqlite::u32(h,28)==1 && sqlite::u32(h,44)==0 && sqlite::u32(h,56)==0
     if (!emptyHeader && (sqlite::u32(h,44)!=4 || (sqlite::u32(h,56)<1 || sqlite::u32(h,56)>3))) || sqlite::u32(h,52)!=0 || sqlite::u32(h,64)!=0:
-        throw "SQLite auto-vacuum is unsupported"
+        throw Error("Failure", "SQLite auto-vacuum is unsupported")
     let count=sqlite::u32(h,28)
     if count<1 || count>65536 || count>268435456/size || sqlite::u32(h,24)!=sqlite::u32(h,92) || dbFileSize(handle)<count*size:
-        throw "Invalid SQLite pager size"
+        throw Error("Failure", "Invalid SQLite pager size")
     return sqlite::Database{path:"",handle:handle,pageSize:size,usable:size,encoding:sqlite::headerEncoding(h),pageCount:count,overlay:{},walShm:-1,walLog:-1,walLimit:0,walSalt:bytesFromHex(""),walLittle:true,walSeed0:0,walSeed1:0}
 
 struct IndexCommand:
@@ -7606,7 +7606,7 @@ private fn loadTreeStateMode(db:sqlite::Database,describe:bool)->sqlite::TreeSta
     for row in sqlite::scan(db,1):
         let v=row.values
         if len(v)!=5 || v[0].kind!="text" || v[1].kind!="text" || v[2].kind!="text" || v[3].kind!="integer" || v[4].kind!="text":
-            throw "Unsupported SQLite schema object"
+            throw Error("Failure", "Unsupported SQLite schema object")
         let kind=v[0].data.decode()
         let name=v[1].data.decode()
         let table=v[2].data.decode()
@@ -7615,23 +7615,23 @@ private fn loadTreeStateMode(db:sqlite::Database,describe:bool)->sqlite::TreeSta
         if kind=="view":
             let view=sqlite::viewDefinition(sql)
             if root!=0 || name.lower()!=table.lower() || view.name.lower()!=name.lower():
-                throw "Invalid SQLite view schema"
+                throw Error("Failure", "Invalid SQLite view schema")
             push(tables,sqlite::SnapshotTable{name:name,sql:sqlite::viewSql(view),rows:[]sqlite::Row{}})
             continue
         if kind=="trigger":
             let trigger=sqlite::triggerDefinition(sql)
             if root!=0 || trigger.name.lower()!=name.lower() || trigger.target.lower()!=table.lower():
-                throw "Invalid SQLite trigger schema"
+                throw Error("Failure", "Invalid SQLite trigger schema")
             push(tables,sqlite::SnapshotTable{name:name,sql:trigger.sql,rows:[]sqlite::Row{}})
             continue
         if kind=="table" && root==0:
             let definition=sqlite::virtualDefinition(sql)
             if definition.name.lower()!=name.lower() || name.lower()!=table.lower():
-                throw "Invalid SQLite virtual table schema"
+                throw Error("Failure", "Invalid SQLite virtual table schema")
             push(tables,sqlite::SnapshotTable{name:name,sql:sqlite::virtualSql(definition),rows:[]sqlite::Row{}})
             continue
         if root<1 || root>db.pageCount:
-            throw "Invalid SQLite schema root"
+            throw Error("Failure", "Invalid SQLite schema root")
         if kind=="table":
             sqlite::columns(sql)
             let rows=[]sqlite::Row{}
@@ -7642,15 +7642,15 @@ private fn loadTreeStateMode(db:sqlite::Database,describe:bool)->sqlite::TreeSta
         elif kind=="index":
             let command=sqlite::indexCommand(sqlite::parseStatement(sql),[]sqlite::Value{})
             if command.op!="create" || command.spec.name.lower()!=name.lower() || command.spec.table.lower()!=table.lower():
-                throw "SQLite index schema mismatch"
+                throw Error("Failure", "SQLite index schema mismatch")
             push(indexes,command.spec)
         else:
-            throw "SQLite schema objects are unsupported by the pager"
+            throw Error("Failure", "SQLite schema objects are unsupported by the pager")
     return sqlite::TreeState{tables:tables,indexes:indexes}
 
 private fn indexOrder(values:[]sqlite::Value,probe:[]sqlite::Value)->int:
     if len(values)!=len(probe)+1 || values[len(values)-1].kind!="integer":
-        throw "Invalid SQLite index record"
+        throw Error("Failure", "Invalid SQLite index record")
     var i=0
     while i<len(probe):
         let order=sqlite::compareValue(values[i],probe[i])
@@ -7661,30 +7661,30 @@ private fn indexOrder(values:[]sqlite::Value,probe:[]sqlite::Value)->int:
 
 private fn visitPrimary(db:sqlite::Database,n:int,depth:int,seen:map[int]bool,layout:[]int,schema:sqlite::Schema,rows:[]sqlite::Row):
     if depth>64 || mapHas(seen,n):
-        throw "SQLite primary b-tree cycle"
+        throw Error("Failure", "SQLite primary b-tree cycle")
     seen[n]=true
     let page=sqlite::page(db,n)
     let tag=page[0]
     if tag!=2 && tag!=10:
-        throw "Invalid SQLite WITHOUT ROWID b-tree page"
+        throw Error("Failure", "Invalid SQLite WITHOUT ROWID b-tree page")
     let count=sqlite::u16(page,3)
     var ptr=8
     if tag==2:
         ptr=12
     if ptr+count*2>db.usable:
-        throw "Invalid SQLite primary b-tree pointers"
+        throw Error("Failure", "Invalid SQLite primary b-tree pointers")
     var i=0
     while i<count:
         var at=sqlite::u16(page,ptr+i*2)
         if at<ptr+count*2 || at>=db.usable:
-            throw "Invalid SQLite primary b-tree cell"
+            throw Error("Failure", "Invalid SQLite primary b-tree cell")
         if tag==2:
             sqlite::visitPrimary(db,sqlite::u32(page,at),depth+1,seen,layout,schema,rows)
             at+=4
         let size=sqlite::varint(page,at)
         let stored=sqlite::record(sqlite::payloadMode(db,page,size[1],size[0],true),db.encoding)
         if len(stored)<len(schema.primary) || len(stored)>len(layout) || len(rows)>=1000000:
-            throw "Invalid SQLite primary b-tree record"
+            throw Error("Failure", "Invalid SQLite primary b-tree record")
         let values=[]sqlite::Value{}
         for col in schema.columns:
             push(values,col.defaultValue)
@@ -7708,7 +7708,7 @@ private fn scanTableRoot(db:sqlite::Database,root:int,sql:string)->[]sqlite::Row
 
 private fn visitIndex(db:sqlite::Database,n:int,depth:int,seen:map[int]bool,probe:[]sqlite::Value,result:[]int):
     if depth>64 || mapHas(seen,n):
-        throw "SQLite index cycle"
+        throw Error("Failure", "SQLite index cycle")
     seen[n]=true
     let b=sqlite::page(db,n)
     var base=0
@@ -7716,18 +7716,18 @@ private fn visitIndex(db:sqlite::Database,n:int,depth:int,seen:map[int]bool,prob
         base=100
     let tag=b[base]
     if tag!=2 && tag!=10:
-        throw "SQLite expected index b-tree"
+        throw Error("Failure", "SQLite expected index b-tree")
     let count=sqlite::u16(b,base+3)
     var ptr=base+8
     if tag==2:
         ptr+=4
     if ptr+count*2>db.usable:
-        throw "Invalid SQLite index pointers"
+        throw Error("Failure", "Invalid SQLite index pointers")
     var i=0
     while i<count:
         let cell=sqlite::u16(b,ptr+i*2)
         if cell<ptr+count*2 || cell>=db.usable:
-            throw "Invalid SQLite index cell"
+            throw Error("Failure", "Invalid SQLite index cell")
         var at=cell
         var child=0
         if tag==2:
@@ -7749,10 +7749,10 @@ private fn visitIndex(db:sqlite::Database,n:int,depth:int,seen:map[int]bool,prob
 # Exact BINARY-key lookup on a validated pager index. Returns matching rowids.
 fn lookupIndex(db:sqlite::Database,spec:sqlite::IndexSpec,probe:[]sqlite::Value)->[]int:
     if len(probe)!=len(spec.columns) || len(probe)==0:
-        throw "SQLite index lookup key length mismatch"
+        throw Error("Failure", "SQLite index lookup key length mismatch")
     for table in sqlite::tables(db):
         if table.name.lower()==spec.table.lower() && table.rootPage>0 && sqlite::schema(table.sql).withoutRowid:
-            throw "SQLite rowid lookup requires a rowid table"
+            throw Error("Failure", "SQLite rowid lookup requires a rowid table")
     for row in sqlite::scan(db,1):
         let v=row.values
         if len(v)==5 && v[0].kind=="text" && v[0].data.decode()=="index" && v[1].kind=="text" && v[1].data.decode().lower()==spec.name.lower() && v[3].kind=="integer":
@@ -7760,7 +7760,7 @@ fn lookupIndex(db:sqlite::Database,spec:sqlite::IndexSpec,probe:[]sqlite::Value)
             let seen:map[int]bool={}
             sqlite::visitIndex(db,v[3].integer,0,seen,sqlite::indexValues(probe,db.encoding),result)
             return result
-    throw "SQLite index not found"
+    throw Error("Failure", "SQLite index not found")
 
 # Validate index definitions and uniqueness without writing any pages.
 fn validateIndexes(state:sqlite::TreeState):
@@ -7776,32 +7776,32 @@ fn validateIndexes(state:sqlite::TreeState):
     for spec in state.indexes:
         let name=spec.name.lower()
         if len(name)==0 || name.startswith("sqlite_") || mapHas(names,name):
-            throw "Invalid SQLite index name"
+            throw Error("Failure", "Invalid SQLite index name")
         names[name]=true
         var found=false
         for table in state.tables:
             if !sqlite::isTrigger(table) && table.name.lower()==spec.table.lower():
                 if sqlite::isVirtual(table) || sqlite::protectedModuleTable(state.tables,table.name):
-                    throw "SQLite virtual table is read-only"
+                    throw Error("Failure", "SQLite virtual table is read-only")
                 sqlite::indexKeys(table,spec)
                 found=true
                 break
         if !found:
-            throw "SQLite index table not found"
+            throw Error("Failure", "SQLite index table not found")
 
 private fn foreignParentKey(parent:sqlite::SnapshotTable,cols:[]sqlite::Column,reference:sqlite::ForeignKey,indexes:[]sqlite::IndexSpec)->[]int:
     let ordinals=[]int{}
     let primary=sqlite::schema(parent.sql).primary
     if len(reference.parentColumns)==0:
         if len(primary)==0 || len(primary)!=len(reference.childColumns):
-            throw "SQLite foreign key requires a declared parent primary key"
+            throw Error("Failure", "SQLite foreign key requires a declared parent primary key")
         for component in primary:
             push(ordinals,sqlite::columnIndex(cols,component.name))
         return ordinals
     for name in reference.parentColumns:
         let i=sqlite::columnIndex(cols,name)
         if i<0:
-            throw "SQLite foreign key cannot reference implicit rowid"
+            throw Error("Failure", "SQLite foreign key cannot reference implicit rowid")
         push(ordinals,i)
     if len(ordinals)==len(primary):
         var covers=true
@@ -7826,14 +7826,14 @@ private fn foreignParentKey(parent:sqlite::SnapshotTable,cols:[]sqlite::Column,r
                 matchesKey=false
         if matchesKey:
             return ordinals
-    throw "SQLite foreign key requires a unique parent key"
+    throw Error("Failure", "SQLite foreign key requires a unique parent key")
 
 private fn foreignOperand(value:sqlite::Value,col:sqlite::Column)->sqlite::Value:
     if col.affinity=="text":
         if value.kind=="integer":
             return sqlite::textValue(toString(value.integer))
         if value.kind=="real":
-            throw "SQLite foreign key real-to-text affinity is unsupported"
+            throw Error("Failure", "SQLite foreign key real-to-text affinity is unsupported")
     if (col.affinity=="integer" || col.affinity=="real" || col.affinity=="numeric") && value.kind=="text":
         return sqlite::numericAffinity(value,false,false)
     return value
@@ -7868,7 +7868,7 @@ fn validateReferences(tables:[]sqlite::SnapshotTable,indexes:[]sqlite::IndexSpec
             if len(candidates)==0:
                 continue
             if !mapHas(names,reference.parent):
-                throw "SQLite foreign-key parent table not found"
+                throw Error("Failure", "SQLite foreign-key parent table not found")
             let parent=tables[names[reference.parent]]
             let parentCols=sqlite::columns(parent.sql)
             let parentKey=sqlite::foreignParentKey(parent,parentCols,reference,indexes)
@@ -7886,7 +7886,7 @@ fn validateReferences(tables:[]sqlite::SnapshotTable,indexes:[]sqlite::IndexSpec
                     push(values,sqlite::foreignOperand(value,parentCols[parentKey[at]]))
                     at+=1
                 if !mapHas(keys,sqlite::resultKey(values)):
-                    throw "SQLite FOREIGN KEY constraint"
+                    throw Error("Failure", "SQLite FOREIGN KEY constraint")
 
 struct ForeignEvent:
     action: string
@@ -7983,9 +7983,9 @@ private fn applyReference(child:sqlite::SnapshotTable,schema:sqlite::Schema,refe
             continue
         let event=events[identity]
         if event.action=="restrict":
-            throw "SQLite FOREIGN KEY RESTRICT constraint"
+            throw Error("Failure", "SQLite FOREIGN KEY RESTRICT constraint")
         if sqlite::hasTriggers(after,child.name):
-            throw "SQLite foreign-key action would fire a trigger"
+            throw Error("Failure", "SQLite foreign-key action would fire a trigger")
         changed=true
         if event.action=="delete":
             continue
@@ -7995,7 +7995,7 @@ private fn applyReference(child:sqlite::SnapshotTable,schema:sqlite::Schema,refe
             let column=schema.columns[i]
             if mapHas(position,i):
                 if column.rowidAlias:
-                    throw "SQLite referential action on a rowid alias is unsupported"
+                    throw Error("Failure", "SQLite referential action on a rowid alias is unsupported")
                 var value=sqlite::nullValue()
                 if event.action=="set default":
                     value=column.defaultValue
@@ -8044,7 +8044,7 @@ fn applyForeignActions(statement:sqlite::Cursor,before:[]sqlite::SnapshotTable,a
         previous=current
         current=next
         pass+=1
-    throw "SQLite foreign-key action depth exceeded"
+    throw Error("Failure", "SQLite foreign-key action depth exceeded")
 
 # An in-place replacement is possible when the row's encoded size is unchanged,
 # it has no overflow chain, and no indexed value changes. Other edits use the
@@ -8069,10 +8069,10 @@ private fn leafFor(db:sqlite::Database,root:int,id:int)->int:
         if data[base]==13:
             return page
         if data[base]!=5:
-            throw "Invalid SQLite table tree"
+            throw Error("Failure", "Invalid SQLite table tree")
         let count=sqlite::u16(data,base+3)
         if 12+count*2>db.usable:
-            throw "Invalid SQLite table pointers"
+            throw Error("Failure", "Invalid SQLite table pointers")
         var child=sqlite::u32(data,base+8)
         var i=0
         while i<count:
@@ -8084,11 +8084,11 @@ private fn leafFor(db:sqlite::Database,root:int,id:int)->int:
             i+=1
         page=child
         depth+=1
-    throw "SQLite table tree depth exceeded"
+    throw Error("Failure", "SQLite table tree depth exceeded")
 
 private fn indexRecordOrder(a:[]sqlite::Value,b:[]sqlite::Value)->int:
     if len(a)!=len(b):
-        throw "Invalid SQLite index key width"
+        throw Error("Failure", "Invalid SQLite index key width")
     var i=0
     while i<len(a):
         let order=sqlite::compareValue(a[i],b[i])
@@ -8107,10 +8107,10 @@ private fn indexLeafFor(db:sqlite::Database,root:int,key:[]sqlite::Value)->int:
         if page[0]==10:
             return number
         if page[0]!=2:
-            throw "SQLite expected an index b-tree"
+            throw Error("Failure", "SQLite expected an index b-tree")
         let count=sqlite::u16(page,3)
         if 12+count*2>db.usable:
-            throw "Invalid SQLite index pointers"
+            throw Error("Failure", "Invalid SQLite index pointers")
         var child=sqlite::u32(page,8)
         var i=0
         while i<count:
@@ -8126,13 +8126,13 @@ private fn indexLeafFor(db:sqlite::Database,root:int,key:[]sqlite::Value)->int:
             i+=1
         number=child
         depth+=1
-    throw "SQLite index tree depth exceeded"
+    throw Error("Failure", "SQLite index tree depth exceeded")
 
 private fn rewriteIndexLeaf(db:sqlite::Database,before:[]sqlite::Value,after:[]sqlite::Value,data:bytes)->bytes:
     let keys=[]sqlite::IndexEntry{}
     let count=sqlite::u16(data,3)
     if 8+count*2>db.usable:
-        throw "Invalid SQLite index pointers"
+        throw Error("Failure", "Invalid SQLite index pointers")
     var cost=8+count*2
     var found=false
     var i=0
@@ -8145,7 +8145,7 @@ private fn rewriteIndexLeaf(db:sqlite::Database,before:[]sqlite::Value,after:[]s
         var key=sqlite::record(raw,1)
         if sqlite::indexRecordOrder(key,before)==0:
             if found:
-                throw "Duplicate SQLite index row key"
+                throw Error("Failure", "Duplicate SQLite index row key")
             found=true
             key=after
             raw=sqlite::encodeRecord(after)
@@ -8157,7 +8157,7 @@ private fn rewriteIndexLeaf(db:sqlite::Database,before:[]sqlite::Value,after:[]s
         push(keys,sqlite::IndexEntry{id:key[len(key)-1].integer,values:key,payload:raw})
         i+=1
     if !found:
-        throw "SQLite index row missing from leaf"
+        throw Error("Failure", "SQLite index row missing from leaf")
     let reordered=[]sqlite::TreeKey{}
     for entry in sqlite::sortEntries(keys,0,len(keys),[]bool{}):
         push(reordered,sqlite::TreeKey{id:entry.id,payload:entry.payload})
@@ -8291,7 +8291,7 @@ fn planUpdates(db:sqlite::Database,old:sqlite::TreeState,updated:sqlite::TreeSta
                         break
                     k+=1
                 if !found:
-                    throw "SQLite row missing from leaf"
+                    throw Error("Failure", "SQLite row missing from leaf")
             j+=1
         i+=1
     for number in numbers:
@@ -8543,7 +8543,7 @@ private fn relValues(row:sqlite::Row,cols:[]sqlite::Column)->[]sqlite::Value:
 # Encode a finite integer ratio as an IEEE-754 double, rounding ties to even.
 private fn ratioValue(n:int,d:int)->sqlite::Value:
     if d<=0 || n== -9223372036854775807-1:
-        throw "SQLite AVG numeric range exceeded"
+        throw Error("Failure", "SQLite AVG numeric range exceeded")
     if n==0:
         return sqlite::Value{kind:"real",integer:0,data:bytesFromHex("0000000000000000")}
     var sign=0
@@ -8625,7 +8625,7 @@ private fn aggregate(expr:sqlite::RelExpr,nodes:[]sqlite::Expr,rows:[]sqlite::Ro
             for value in args:
                 sqlite::appendHostValue(payload,value)
             if len(payload)>67108864:
-                throw "SQLite aggregate callback packet too large"
+                throw Error("Failure", "SQLite aggregate callback packet too large")
             count+=1
             continue
         let value=args[0]
@@ -8639,7 +8639,7 @@ private fn aggregate(expr:sqlite::RelExpr,nodes:[]sqlite::Expr,rows:[]sqlite::Ro
                     joined.extend(sqlite::sqlText(args[1]).encode())
             joined.extend(sqlite::sqlText(value).encode())
             if len(joined)>16777216:
-                throw "SQLite concatenated aggregate too large"
+                throw Error("Failure", "SQLite concatenated aggregate too large")
         if expr.op=="sum" || expr.op=="avg" || expr.op=="total":
             let n=sqlite::arithmeticNumber(value)
             total+=sqlite::sqlFloat(n)
@@ -8672,7 +8672,7 @@ private fn aggregate(expr:sqlite::RelExpr,nodes:[]sqlite::Expr,rows:[]sqlite::Ro
         if real:
             return sqlite::sqlReal(total)
         if overflow:
-            throw "SQLite integer aggregate overflow"
+            throw Error("Failure", "SQLite integer aggregate overflow")
         return sqlite::integerValue(sum)
     if expr.op=="avg":
         return sqlite::sqlReal(total/sqlite::sqlFloat(sqlite::integerValue(count)))
@@ -8682,12 +8682,12 @@ private fn aggregate(expr:sqlite::RelExpr,nodes:[]sqlite::Expr,rows:[]sqlite::Ro
 
 private fn checkAggregate(name:string,n:int,star:bool,distinct:bool):
     if distinct && n!=1:
-        throw "SQLite DISTINCT aggregate requires one argument"
+        throw Error("Failure", "SQLite DISTINCT aggregate requires one argument")
     if sqliteHostAggregate(name,n) && !star:
         return
     if (name=="count" && star) || (sqlite::aggregateName(name) && n==1) || (name=="total" && n==1) || (name=="group_concat" && (n==1 || n==2)) || (name=="string_agg" && n==2):
         return
-    throw "Unsupported SQLite aggregate arguments: "+name
+    throw Error("Failure", "Unsupported SQLite aggregate arguments: "+name)
 
 struct JoinKey:
     left: int
@@ -8735,7 +8735,7 @@ private fn joinOutput(values:[]sqlite::Value,keys:[]sqlite::JoinKey,width:int)->
 
 private fn appendJoinRow(rows:[]sqlite::Row,row:sqlite::Row):
     if len(rows)>=1000000:
-        throw "SQLite join row limit exceeded"
+        throw Error("Failure", "SQLite join row limit exceeded")
     push(rows,row)
 
 # Materialize each join in FROM order, preserving the NULL-extended rows
@@ -8838,10 +8838,10 @@ private fn queryRelParsed(state:sqlite::TreeState,tokens:[]sqlite::Token,params:
         if natural:
             c.pos+=1
         if c.pos>=len(c.tokens):
-            throw "Expected SQLite join operator"
+            throw Error("Failure", "Expected SQLite join operator")
         let kind=c.tokens[c.pos].text.lower()
         if natural && kind==",":
-            throw "Invalid SQLite NATURAL join"
+            throw Error("Failure", "Invalid SQLite NATURAL join")
         let outerLeft=kind=="left" || kind=="full"
         let outerRight=kind=="right" || kind=="full"
         c.pos+=1
@@ -8853,7 +8853,7 @@ private fn queryRelParsed(state:sqlite::TreeState,tokens:[]sqlite::Token,params:
         let right=sqlite::resolveReadRelationMode(unused,rightName,state.tables,true,bindings,depth,describe)
         let ra=sqlite::relAlias(c,rightName)
         if mapHas(aliases,ra.lower()):
-            throw "SQLite join aliases must differ"
+            throw Error("Failure", "SQLite join aliases must differ")
         aliases[ra.lower()]=true
         let leftWidth=len(cols)
         let rc=right.columns
@@ -8866,7 +8866,7 @@ private fn queryRelParsed(state:sqlite::TreeState,tokens:[]sqlite::Token,params:
                 if sqlite::joinLeftColumn(cols,visible,col.name)>=0:
                     push(using,col.name)
             if sqlite::peek(c,"on") || sqlite::peek(c,"using"):
-                throw "SQLite NATURAL JOIN cannot have an ON or USING clause"
+                throw Error("Failure", "SQLite NATURAL JOIN cannot have an ON or USING clause")
         elif sqlite::peek(c,"using"):
             c.pos+=1
             using=sqlite::identifierList(c)
@@ -8879,7 +8879,7 @@ private fn queryRelParsed(state:sqlite::TreeState,tokens:[]sqlite::Token,params:
             let l=sqlite::joinLeftColumn(cols,visible,name)
             let r=sqlite::joinRightColumn(rc,name)+leftWidth
             if l<0 || r<leftWidth || mapHas(hidden,r):
-                throw "Unknown or repeated SQLite JOIN USING column"
+                throw Error("Failure", "Unknown or repeated SQLite JOIN USING column")
             hidden[r]=true
             var output=l
             if cols[l].name.lower()!=name.lower():
@@ -8949,7 +8949,7 @@ private fn queryRelParsed(state:sqlite::TreeState,tokens:[]sqlite::Token,params:
                     matched=true
                     push(expanded,sqlite::RelExpr{op:"",distinct:false,name:col.name,alias:sqlite::relShort(col.name),column:-1,args:[]int{},filter:-1})
             if !matched:
-                throw "Unknown SQLite relation in qualified star"
+                throw Error("Failure", "Unknown SQLite relation in qualified star")
         else:
             push(expanded,expr)
     exprs=expanded
@@ -8957,7 +8957,7 @@ private fn queryRelParsed(state:sqlite::TreeState,tokens:[]sqlite::Token,params:
         if expr.op=="" && expr.name!="*":
             expr.column=sqlite::columnIndex(cols,expr.name)
             if expr.column<0:
-                throw "Unsupported SQLite aggregate column"
+                throw Error("Failure", "Unsupported SQLite aggregate column")
     sqlite::bindExpressions(aggregateNodes,cols,0)
     let nodes=[]sqlite::Expr{}
     var predicate=-1
@@ -8983,7 +8983,7 @@ private fn queryRelParsed(state:sqlite::TreeState,tokens:[]sqlite::Token,params:
                     if col==expr.column:
                         grouped=true
                 if !grouped:
-                    throw "SQLite projected column must be grouped"
+                    throw Error("Failure", "SQLite projected column must be grouped")
         var affinity=""
         if expr.op=="" && expr.column>=0:
             affinity=cols[expr.column].affinity
@@ -8992,7 +8992,7 @@ private fn queryRelParsed(state:sqlite::TreeState,tokens:[]sqlite::Token,params:
     var having=-1
     if sqlite::peek(c,"having"):
         if !hasAggregate && len(groupCols)==0:
-            throw "SQLite HAVING requires an aggregate query"
+            throw Error("Failure", "SQLite HAVING requires an aggregate query")
         c.pos+=1
         having=sqlite::parseOr(c,outputCols,params,used,groupPredicates,0)
     let order=[]sqlite::SortColumn{}
@@ -9019,13 +9019,13 @@ private fn queryRelParsed(state:sqlite::TreeState,tokens:[]sqlite::Token,params:
         c.pos+=1
         let n=sqlite::literal(c,params,used)
         if n.kind!="integer" && !describe:
-            throw "SQLite integer LIMIT required"
+            throw Error("Failure", "SQLite integer LIMIT required")
         limit=n.integer
         if sqlite::peek(c,"offset"):
             c.pos+=1
             let skip=sqlite::literal(c,params,used)
             if skip.kind!="integer" && !describe:
-                throw "SQLite integer OFFSET required"
+                throw Error("Failure", "SQLite integer OFFSET required")
             if skip.integer>0:
                 offset=skip.integer
     sqlite::finishSql(c,used,params)
@@ -9108,13 +9108,13 @@ private fn keyRows(rows:[]sqlite::Row,count:int)->[]sqlite::Row:
 # Adopt a complete physical image. Query code may load the catalog later.
 fn imagePages(data:bytes)->[]bytes:
     if !sqlite::physicalHeader(data,1):
-        throw "Invalid SQLite memory image header"
+        throw Error("Failure", "Invalid SQLite memory image header")
     let size=sqlite::headerPageSize(data)
     let pages=len(data)/size
     if len(data)%size!=0 || pages<1 || pages>65536 || len(data)>268435456:
-        throw "Invalid SQLite memory image size"
+        throw Error("Failure", "Invalid SQLite memory image size")
     if sqlite::u32(data,24)==sqlite::u32(data,92) && sqlite::u32(data,28)>0 && sqlite::u32(data,28)!=pages:
-        throw "Invalid SQLite memory image page count"
+        throw Error("Failure", "Invalid SQLite memory image page count")
     let result=[]bytes{}
     var i=0
     while i<pages:
@@ -9125,7 +9125,7 @@ fn imagePages(data:bytes)->[]bytes:
 fn openImagePager(pages:[]bytes)->sqlite::Database:
     let h=pages[0]
     if !sqlite::physicalHeader(h,1) || h[20]!=0 || sqlite::u32(h,52)!=0 || sqlite::u32(h,64)!=0:
-        throw "SQLite memory image geometry is unsupported for SQL execution"
+        throw Error("Failure", "SQLite memory image geometry is unsupported for SQL execution")
     let count=len(pages)
     let overlay:map[int]bytes={}
     var i=1
@@ -9154,7 +9154,7 @@ fn rebuildImage(state:sqlite::TreeState,old:[]bytes,size:int)->[]bytes:
 
 fn pagerImage(db:sqlite::Database)->[]bytes:
     if db.pageCount<1 || db.pageCount>268435456/db.pageSize:
-        throw "SQLite backup image exceeds supported size"
+        throw Error("Failure", "SQLite backup image exceeds supported size")
     let pages=[]bytes{}
     var n=1
     while n<=db.pageCount:

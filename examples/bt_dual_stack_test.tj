@@ -1,15 +1,16 @@
 import "lib/bittorrent"
 fn main():
+    let argv = args()
     let nodeId = "0001020304050607080900010203040506070809"
     let hash = "37a6be7cc60aae45e6fc7e669b32663a296e4efd"
-    let bad = dhtGetPeers("127.0.0.1", parseInt(arg(0)), nodeId, hash, "544a", 1500)
+    let bad = dhtGetPeers("127.0.0.1", parseInt(argv[0]), nodeId, hash, "544a", 1500)
     if bad.ok == true:
         exit(1)
-    let good = dhtGetPeers("127.0.0.1", parseInt(arg(0)), nodeId, hash, "544b", 1500)
+    let good = dhtGetPeers("127.0.0.1", parseInt(argv[0]), nodeId, hash, "544b", 1500)
     if good.ok != true || btCompactPeerCount(good.valuesHex) != 1 || btCompactPeer6Count(good.values6Hex) != 1:
         exit(2)
-    if arg(1) != "":
-        let udp = btUdpTrackerAnnounce("::1", parseInt(arg(1)), hash, "2d544a3030312d31323334353637383930313233", 6881, 0, 0, 100, 1000)
+    if len(argv) > 1:
+        let udp = btUdpTrackerAnnounce("::1", parseInt(argv[1]), hash, "2d544a3030312d31323334353637383930313233", 6881, 0, 0, 100, 1000)
         if udp.ok != true || btCompactPeerCount(udp.peersHex) != 0 || btCompactPeer6Count(udp.peers6Hex) != 1:
             exit(3)
     println("DHT transaction validation and mixed-family compact records: PASS")

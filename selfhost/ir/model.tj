@@ -1053,15 +1053,15 @@ fn sirScalarType(typ: string) -> bool:
 fn sirStackArrayCount(typ: string) -> int:
     if !typ.startswith("stack.array."):
         return 0
-    let rest = substr(typ, 12, len(typ) - 12)
+    let rest = typ.slice(12, len(typ) - 12)
     let dot = rest.find(".")
     if dot <= 0:
         return 0
-    let count = substr(rest, 0, dot)
+    let count = rest.slice(0, dot)
     if !sirValidInt(count):
         return 0
     let n = parseInt(count)
-    let elem = substr(rest, dot + 1, len(rest) - dot - 1)
+    let elem = rest.slice(dot + 1, len(rest) - dot - 1)
     if n < 1 || n > 32 || !sirScalarType(elem):
         return 0
     return n
@@ -1069,9 +1069,9 @@ fn sirStackArrayCount(typ: string) -> int:
 fn sirStackArrayElem(typ: string) -> string:
     if sirStackArrayCount(typ) == 0:
         return ""
-    let rest = substr(typ, 12, len(typ) - 12)
+    let rest = typ.slice(12, len(typ) - 12)
     let dot = rest.find(".")
-    return substr(rest, dot + 1, len(rest) - dot - 1)
+    return rest.slice(dot + 1, len(rest) - dot - 1)
 
 fn sirSequenceElem(typ:string)->string:
     if typ=="string":
@@ -1082,7 +1082,7 @@ fn sirSequenceElem(typ:string)->string:
 
 fn sirArrayElem(typ: string) -> string:
     if typ.startswith("array."):
-        let elem = substr(typ, 6, len(typ) - 6)
+        let elem = typ.slice(6, len(typ) - 6)
         if sirValueType(elem):
             return elem
     return ""
@@ -1093,11 +1093,11 @@ fn sirKeyType(typ: string) -> bool:
 fn sirMapKey(typ: string) -> string:
     if !typ.startswith("map."):
         return ""
-    let rest = substr(typ, 4, len(typ) - 4)
+    let rest = typ.slice(4, len(typ) - 4)
     let dot = rest.find(".")
     if dot <= 0:
         return ""
-    let key = substr(rest, 0, dot)
+    let key = rest.slice(0, dot)
     if sirKeyType(key):
         return key
     return ""
@@ -1106,7 +1106,7 @@ fn sirMapElem(typ: string) -> string:
     let key = sirMapKey(typ)
     if key != "":
         let start = 5 + len(key)
-        let elem = substr(typ, start, len(typ) - start)
+        let elem = typ.slice(start, len(typ) - start)
         if sirValueType(elem):
             return elem
     return ""
@@ -1120,14 +1120,14 @@ fn sirStorageType(typ: string) -> string:
 
 fn sirBoxElem(typ: string) -> string:
     if typ.startswith("box."):
-        let elem = substr(typ, 4, len(typ) - 4)
+        let elem = typ.slice(4, len(typ) - 4)
         if sirScalarType(elem):
             return elem
     return ""
 
 fn sirObjectName(typ: string) -> string:
     if typ.startswith("object."):
-        let name = substr(typ, 7, len(typ) - 7)
+        let name = typ.slice(7, len(typ) - 7)
         if sirValidSymbol(name):
             return name
     return ""
@@ -1195,8 +1195,6 @@ fn sirRuntimeVariadic(name:string)->bool:
 fn sirRuntimeSpec(name:string)->[]string:
     let size=len(name)
     if size==3:
-        if name=="arg":
-            return ["tj_arg", "string", "int"]
         if name=="len":
             return ["tj_len", "int", "any"]
         if name=="ord":
@@ -1213,8 +1211,6 @@ fn sirRuntimeSpec(name:string)->[]string:
     if size==5:
         if name=="input":
             return ["tj_input", "string", "string"]
-        if name=="toInt":
-            return ["tj_parse_int_checked", "int", "string"]
         if name=="split":
             return ["tj_split", "[]string", "string", "string"]
         if name=="bytes":
@@ -1223,6 +1219,8 @@ fn sirRuntimeSpec(name:string)->[]string:
             return ["tj_is_int", "bool", "any"]
         if name=="asInt":
             return ["tj_as_int", "int", "any"]
+        if name=="Error":
+            return ["tj_error_value", "Error", "string", "string"]
         if name=="print":
             return ["tj_print_fixed_no_newline", "void", "any..."]
     if size==6:
@@ -1232,8 +1230,6 @@ fn sirRuntimeSpec(name:string)->[]string:
             return ["tj_get_env", "string", "string"]
         if name=="charAt":
             return ["tj_char_at", "string", "string", "int"]
-        if name=="substr":
-            return ["tj_substr", "string", "string", "int", "int"]
         if name=="isBool":
             return ["tj_is_bool", "bool", "any"]
         if name=="asBool":
@@ -1338,8 +1334,6 @@ fn sirRuntimeSpec(name:string)->[]string:
             return ["tj_run_process", "int", "string", "[]string"]
         if name=="bytes.find":
             return ["tj_bytes_find", "int", "bytes", "bytes"]
-        if name=="raiseError":
-            return ["tj_raise_library_error", "void", "string", "string"]
         if name=="dbFileOpen":
             return ["tj_db_file_open", "int", "string", "bool", "bool", "bool"]
         if name=="dbFileRead":
@@ -1886,10 +1880,8 @@ fn sirBuildRuntimeCatalog()->map[string][]string:
     catalog["compilerGCProfile"]=["tj_compiler_gc_profile", "bool"]
     catalog["unixSeconds"]=["tj_unix_seconds", "int"]
     catalog["args"]=["tj_args", "[]string"]
-    catalog["arg"]=["tj_arg", "string", "int"]
     catalog["joinStrings"]=["tj_join_strings", "string", "[]string", "string"]
     catalog["exit"]=["tj_exit", "void", "int"]
-    catalog["toInt"]=["tj_parse_int_checked", "int", "string"]
     catalog["httpSeedPiece"]=["tj_http_seed_piece", "bool", "string", "string", "int", "int", "int", "string"]
     catalog["httpSeedBatchStart"]=["tj_http_seed_batch_start", "int", "string", "string", "int", "int", "int", "string"]
     catalog["httpSeedBatchPoll"]=["tj_http_seed_batch_poll", "int", "int"]
@@ -1941,7 +1933,6 @@ fn sirBuildRuntimeCatalog()->map[string][]string:
     catalog["toLower"]=["tj_lower", "string", "string"]
     catalog["toUpper"]=["tj_upper", "string", "string"]
     catalog["toString"]=["tj_to_string", "string", "any"]
-    catalog["substr"]=["tj_substr", "string", "string", "int", "int"]
     catalog["asBytes"]=["tj_as_bytes", "bytes", "any|bytes"]
     catalog["asBytearray"]=["tj_as_bytearray", "bytearray", "any|bytearray"]
     catalog["bytes"]=["tj_buffer_freeze", "bytes", "bytes|bytearray"]
@@ -1990,7 +1981,7 @@ fn sirBuildRuntimeCatalog()->map[string][]string:
     catalog["string.isalpha"]=["tj_str_isalpha", "bool", "string"]
     catalog["string.isalnum"]=["tj_str_isalnum", "bool", "string"]
     catalog["string.isspace"]=["tj_str_isspace", "bool", "string"]
-    catalog["raiseError"]=["tj_raise_library_error", "void", "string", "string"]
+    catalog["Error"]=["tj_error_value", "Error", "string", "string"]
     catalog["errorCode"]=["tj_error_code", "string", "Error"]
     catalog["errorMessage"]=["tj_error_message", "string", "Error"]
     catalog["parseInt"]=["tj_parse_int_checked", "int", "string"]
@@ -2123,7 +2114,7 @@ fn sirBuildRuntimeCatalog()->map[string][]string:
 
 fn sirRuntimeType(typ:string)->string:
     if typ.startswith("!"):
-        return sirRuntimeType(substr(typ,1,len(typ)-1))
+        return sirRuntimeType(typ.slice(1, len(typ)-1))
     if typ=="int" || typ=="int64":
         return "i64"
     if typ=="float" || typ=="float64":
@@ -2139,15 +2130,15 @@ fn sirRuntimeType(typ:string)->string:
     if typ=="string" || typ=="any" || typ=="bytes" || typ=="bytearray":
         return typ
     if typ.startswith("[]"):
-        let elem=sirRuntimeType(substr(typ,2,len(typ)-2))
+        let elem=sirRuntimeType(typ.slice(2, len(typ)-2))
         if sirValueType(elem):
             return "array."+elem
     if typ.startswith("map["):
         let close=typ.find("]")
         if close<4:
             return ""
-        let key=sirRuntimeType(substr(typ,4,close-4))
-        let elem=sirRuntimeType(substr(typ,close+1,len(typ)-close-1))
+        let key=sirRuntimeType(typ.slice(4, close-4))
+        let elem=sirRuntimeType(typ.slice(close+1, len(typ)-close-1))
         if sirKeyType(key) && sirValueType(elem):
             return "map."+key+"."+elem
     return ""
@@ -2156,7 +2147,7 @@ fn sirRuntimeArgOK(want:string,typ:string)->bool:
     if !sirManagedType(typ):
         return false
     if want.startswith("!"):
-        return sirRuntimeArgOK(substr(want,1,len(want)-1),typ)
+        return sirRuntimeArgOK(want.slice(1, len(want)-1),typ)
     if want=="any" || want=="any|bytes" || want=="any|bytearray":
         return true
     if want=="binary" || want=="bytes|bytearray":
@@ -2460,7 +2451,7 @@ fn sirBad(message: string) -> SIRVerification:
     return SIRVerification{directory:SIRNativeGraphView{handles:empty,offsets:empty,successors:empty,ends:empty,ok:false},roots:0,hasPoll:false,ok: false, message: message, uses: {"": 0}}
 
 # Require a canonical decimal literal within the signed 64-bit range before
-# calling toInt: no overflow, leading zeros, or nondecimal inputs.
+# calling parseInt: no overflow, leading zeros, or nondecimal inputs.
 fn sirValidInt(literal: string) -> bool:
     if literal == "":
         return false
@@ -2508,7 +2499,7 @@ fn sirCount(counts: map[string]int, key: string) -> int:
 
 fn sirRootSlotElem(typ: string) -> string:
     if typ.startswith("rootslot."):
-        let elem = substr(typ, 9, len(typ) - 9)
+        let elem = typ.slice(9, len(typ) - 9)
         if sirManagedType(elem) && sirValueType(elem):
             return elem
     return ""
@@ -2518,7 +2509,7 @@ fn sirNativeAggregateSymbol(name:string)->bool:
 
 fn sirNativeOutputElem(typ:string)->string:
     if typ.startswith("native.out."):
-        let elem=substr(typ,11,len(typ)-11)
+        let elem=typ.slice(11, len(typ)-11)
         if sirScalarType(elem):
             return elem
     return ""
@@ -2539,7 +2530,7 @@ fn sirSlotType(typ: string) -> string:
     if typ.startswith("native.out."):
         return sirNativeOutputElem(typ)
     if typ.startswith("stack."):
-        let value = substr(typ, 6, len(typ) - 6)
+        let value = typ.slice(6, len(typ) - 6)
         if sirScalarType(value):
             return value
     return ""
@@ -2558,8 +2549,8 @@ fn sirFloatText(text: string) -> string:
             exponent = i
             break
         i += 1
-    let before = substr(text, 0, exponent)
-    let after = substr(text, exponent, len(text) - exponent)
+    let before = text.slice(0, exponent)
+    let after = text.slice(exponent, len(text) - exponent)
     if point < 0:
         return before + ".0" + after
     if point == exponent - 1:
@@ -4255,7 +4246,7 @@ fn sirBorrowUse(f:SIRFunction,types:[]string,fact:SIRBorrowFact,ins:int,a:int):
         var ignored=0
     elif sirInstOp(f.typeArena,ins)==sirOpStringBinary() || sirInstOp(f.typeArena,ins)==sirOpDynamicEq():
         var ignored=0
-    elif sirInstOp(f.typeArena,ins)==sirOpRuntimeCall() && a==0 && (sirInstLiteral(f.typeArena,ins)=="len" || sirInstLiteral(f.typeArena,ins)=="toInt" || sirInstLiteral(f.typeArena,ins)=="parseInt"):
+    elif sirInstOp(f.typeArena,ins)==sirOpRuntimeCall() && a==0 && (sirInstLiteral(f.typeArena,ins)=="len" || sirInstLiteral(f.typeArena,ins)=="parseInt"):
         var ignored=0
     elif (sirInstOp(f.typeArena,ins)==sirOpArrayRead() || sirInstOp(f.typeArena,ins)==sirOpMapRead() || sirInstOp(f.typeArena,ins)==sirOpFieldRead()) && (sirScalarType(sirInstType(f.typeArena,ins)) || (a==0 && sirManagedType(sirInstType(f.typeArena,ins)))):
         var ignored=0
@@ -4833,7 +4824,7 @@ fn sirTargetTextSpan(k:int,a:[]string,start:int,stop:int,target:string,edges:map
             i+=2
         push(scratch,")")
     else:
-        throw "invalid target instruction kind"
+        throw Error("Failure", "invalid target instruction kind")
     let text=joinStrings(scratch,"")
     compilerArrayTruncate(scratch,0)
     return text
@@ -4924,14 +4915,14 @@ fn sirTargetFormatSpanTo(k:int,a:[]string,start:int,stop:int,target:string,edges
                     push(scratch,mapGet(edges,a[i+1],a[i+1]))
                     i+=2
                 if !compilerIRFormat(scratch,0,len(scratch),"$P",""):
-                    throw "cannot stream SSA phi"
+                    throw Error("Failure", "cannot stream SSA phi")
                 compilerArrayTruncate(scratch,0)
                 return ""
         if pattern=="":
             return "  "+sirTargetTextSpan(k,a,start,stop,target,edges,scratch)
     if direct:
         if !compilerIRFormat(a,start,stop,pattern,value):
-            throw "cannot stream SSA instruction"
+            throw Error("Failure", "cannot stream SSA instruction")
         return ""
     return compilerFormatSpan(a,start,stop,pattern,value)
 
@@ -6510,7 +6501,7 @@ fn sirCanUpcast(registry:SIRRegistry, source:string, target:string)->bool:
 fn sirDirectCallSymbol(name:string)->string:
     let prefix="__tj_local_static_call_"
     if name.startswith(prefix):
-        return "tj_method_"+substr(name,len(prefix),len(name)-len(prefix))
+        return "tj_method_"+name.slice(len(prefix), len(name)-len(prefix))
     return "tj_fn_"+name
 
 fn sirStaticMethod(registry:SIRRegistry,typ:string,name:string)->SIRMethodSignature:

@@ -53,14 +53,14 @@ fn main():
     let selected = pickText(40)
     let result = pickDirect(40) + pickChain(40) + throughCall(40) + dynamicIndex(40, 1)
     if result != 168 || selected != "keep-40" || pickFloat(7.5) != 2.5 || !pickBool(false):
-        throw "scalar replacement changed value"
+        throw Error("Failure", "scalar replacement changed value")
     if a[1] != 42 || nested[0][1] != 42 || multiUse(40) != 82 || mutate(40) != 44 || publish(40) != 42:
-        throw "escaping aggregate changed value"
+        throw Error("Failure", "escaping aggregate changed value")
     # The language now raises on out-of-range access; the optimized path
     # must retain the exception instead of silently returning zero.
     try:
         outOfRange(40)
-        throw "out-of-range access returned instead of raising"
+        throw Error("Failure", "out-of-range access returned instead of raising")
     catch err:
         if toString(err) != "array index out of range":
             throw err

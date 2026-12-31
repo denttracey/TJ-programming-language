@@ -76,7 +76,7 @@ for i in range(a.groups):
                f'fn bounds{i}(n: int) -> int:\n    if n < 5:\n        if n < 10:\n            return n + {i}\n        return 99\n    return n - {i}\n',
                f'fn managed{i}(n: int) -> int:\n    let c = Cell{{value: n + {i}, label: "cell"}}\n    return c.value\n']
     if a.pointer_corpus:
-        source.append(f'fn pointers{i}(n: int) -> int:\n    try:\n        let values = []int{{n, n+1, n+2, n+3}}\n        let lookup: map[string]int = {{"a":n, "b":n+1, "c":n+2}}\n        return values[1]+lookup["c"]\n    catch err: string:\n        return -1\n')
+        source.append(f'fn pointers{i}(n: int) -> int:\n    try:\n        let values = []int{{n, n+1, n+2, n+3}}\n        let lookup: map[string]int = {{"a":n, "b":n+1, "c":n+2}}\n        return values[1]+lookup["c"]\n    catch err: Error:\n        return -1\n')
     x=i%11;flag=i%2==0
     calls += [f'    checksum += scalar{i}({x}) + cfg{i}({x}, {str(flag).lower()}) + bounds{i}({x}) + managed{i}({x})']
     expected+=10*x+2*i+(3*x+i)+(3*x+i if flag else x+7)+(x+i if x<5 else x-i)+x+i

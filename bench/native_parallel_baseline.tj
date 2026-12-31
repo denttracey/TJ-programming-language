@@ -8,11 +8,12 @@ fn compute(n: int) -> int:
     return x
 
 fn main():
+    let argv = args()
     var n: int = 1000000
-    if len(args()) > 0:
-        n = parseInt(arg(0))
+    if len(argv) > 0:
+        n = parseInt(argv[0])
     if n < 1:
-        throw "benchmark count must be positive"
+        throw Error("Failure", "benchmark count must be positive")
     let start = monotonicMillis()
     let a = compute(n)
     let b = compute(n)
@@ -27,5 +28,5 @@ fn main():
     let total = join(t1) + join(t2) + join(t3) + join(t4)
     let elapsed = monotonicMillis() - begin
     if total != a + b + c + d:
-        throw "parallel checksum mismatch"
+        throw Error("Failure", "parallel checksum mismatch")
     println("serial_ms=" + intToString(serial) + " task_ms=" + intToString(elapsed) + " checksum=" + intToString(total))

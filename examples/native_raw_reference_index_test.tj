@@ -18,25 +18,25 @@ fn main():
     let old=readRef(a,0)
     replaceRef(alias,0,RefIndexCell{label:"new",number:42})
     if old.number!=1 || readRef(a,0).number!=42:
-        throw "reference identity changed"
+        throw Error("Failure", "reference identity changed")
     let texts=["a","b"]
     writeText(texts,1,"updated")
     if readText(texts,1)!="updated":
-        throw "reference store lost"
+        throw Error("Failure", "reference store lost")
     let dynamic:[]any=[]any{}
     push(dynamic,42)
     push(dynamic,"text")
     if parseInt(toString(readDynamic(dynamic,0)))!=42 || toString(readDynamic(dynamic,1))!="text":
-        throw "dynamic array representation changed"
+        throw Error("Failure", "dynamic array representation changed")
     try:
         readRef(a,-1)
-        throw "missing negative index exception"
+        throw Error("Failure", "missing negative index exception")
     catch err:
         if toString(err)!="array index out of range":
             throw err
     try:
         replaceRef(a,1,old)
-        throw "missing write bounds exception"
+        throw Error("Failure", "missing write bounds exception")
     catch err:
         if toString(err)!="array index out of range":
             throw err

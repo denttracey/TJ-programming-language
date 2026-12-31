@@ -39,7 +39,7 @@ struct Detached:
 
 private fn be(b:bytes,p:int)->int:
     if p<0 || p>len(b)-4:
-        throw "Truncated WAL field"
+        throw Error("Failure", "Truncated WAL field")
     return ((b[p]*256+b[p+1])*256+b[p+2])*256+b[p+3]
 
 private fn word(b:bytes,p:int,little:bool)->int:
@@ -66,7 +66,7 @@ private fn checksum(data:bytes,s0:int,s1:int,little:bool)->[]int:
 private fn exact(fd:int,offset:int,count:int)->bytes:
     let data=dbFileRead(fd,offset,count)
     if len(data)!=count:
-        throw "Truncated SQLite WAL"
+        throw Error("Failure", "Truncated SQLite WAL")
     return data
 
 private fn supportedHeader(h:bytes)->bool:
@@ -84,11 +84,11 @@ private fn recover(main:int,log:int,requireHeader:bool):
     let size=dbFileSize(log)
     if size==0:
         if requireHeader:
-            throw "SQLite main header damaged without recoverable WAL"
+            throw Error("Failure", "SQLite main header damaged without recoverable WAL")
         return
     if size<32:
         if requireHeader:
-            throw "SQLite main header damaged with incomplete WAL"
+            throw Error("Failure", "SQLite main header damaged with incomplete WAL")
         dbFileTruncate(log,0)
         dbFileSync(log)
         return
@@ -96,14 +96,14 @@ private fn recover(main:int,log:int,requireHeader:bool):
     let magic=wal::be(h,0)
     let pageSize=wal::be(h,8)
     if (magic!=931071618 && magic!=931071619) || wal::be(h,4)!=3007000 || !sqlite::validPageSize(pageSize):
-        throw "Unsupported SQLite WAL header"
+        throw Error("Failure", "Unsupported SQLite WAL header")
     if !requireHeader && sqlite::headerPageSize(dbFileRead(main,0,100))!=pageSize:
-        throw "SQLite WAL and database page sizes differ"
+        throw Error("Failure", "SQLite WAL and database page sizes differ")
     let frameSize=pageSize+24
     let little=magic==931071618
     var sum=wal::checksum(bytesSlice(h,0,24),0,0,little)
     if sum[0]!=wal::be(h,24) || sum[1]!=wal::be(h,28):
-        throw "Invalid SQLite WAL header checksum"
+        throw Error("Failure", "Invalid SQLite WAL header checksum")
     let salt=bytesSlice(h,16,8)
     var pos=32
     var commitEnd=0
@@ -113,12 +113,12 @@ private fn recover(main:int,log:int,requireHeader:bool):
     var committedHeader=0
     while pos+frameSize<=size:
         if frames>=1000000:
-            throw "SQLite WAL frame limit exceeded"
+            throw Error("Failure", "SQLite WAL frame limit exceeded")
         let frame=wal::exact(log,pos,frameSize)
         let page=wal::be(frame,0)
         let count=wal::be(frame,4)
         if page>65536 || count>65536 || count>268435456/pageSize:
-            throw "SQLite WAL exceeds pager limits"
+            throw Error("Failure", "SQLite WAL exceeds pager limits")
         if page<1 || bytesSlice(frame,8,8)!=salt:
             break
         let next=wal::checksum(bytesSlice(frame,0,8),sum[0],sum[1],little)
@@ -131,14 +131,14 @@ private fn recover(main:int,log:int,requireHeader:bool):
             headerFrame=0
             let pageOne=bytesSlice(frame,24,pageSize)
             if !wal::supportedHeader(pageOne) || sqlite::headerPageSize(pageOne)!=pageSize:
-                throw "Unsupported SQLite WAL database header"
+                throw Error("Failure", "Unsupported SQLite WAL database header")
             headerFrame=pos-frameSize
         if count!=0:
             commitEnd=pos
             finalPages=count
             committedHeader=headerFrame
     if requireHeader && committedHeader==0:
-        throw "SQLite main header damaged without committed WAL header page"
+        throw Error("Failure", "SQLite main header damaged without committed WAL header page")
     if commitEnd!=0:
         dbFileSync(log)
         pos=32
@@ -155,18 +155,18 @@ private fn recover(main:int,log:int,requireHeader:bool):
 
 private fn attach(path:string,main:int)->wal::Store:
     if fileExists(path+"-journal"):
-        throw "SQLite rollback journal requires recovery before opening"
+        throw Error("Failure", "SQLite rollback journal requires recovery before opening")
     let h=dbFileRead(main,0,100)
     var valid=false
     if len(h)==100 && bytesSlice(h,0,16).hex()=="53514c69746520666f726d6174203300":
         if !wal::supportedHeader(h):
-            throw "SQLite pager requires supported WAL mode"
+            throw Error("Failure", "SQLite pager requires supported WAL mode")
         valid=true
     if !valid && !fileExists(path+"-wal"):
-        throw "Invalid SQLite main header"
+        throw Error("Failure", "Invalid SQLite main header")
     let log=dbFileOpen(path+"-wal",true,false,false)
     if log<0:
-        throw "Cannot open SQLite WAL"
+        throw Error("Failure", "Cannot open SQLite WAL")
     try:
         dbSyncParent(path)
         wal::recover(main,log,!valid)
@@ -185,16 +185,16 @@ fn open(path:string)->wal::Store:
 # Retry only lock/open failures. Schema and recovery errors are propagated.
 fn openWait(path:string,timeoutMs:int)->wal::Store:
     if timeoutMs<0 || timeoutMs>60000:
-        throw "Invalid SQLite lock timeout"
+        throw Error("Failure", "Invalid SQLite lock timeout")
     if fileExists(path+"-journal"):
-        throw "SQLite rollback journal requires recovery before opening"
+        throw Error("Failure", "SQLite rollback journal requires recovery before opening")
     let start=monotonicMillis()
     var main=dbFileOpen(path,false,false,true)
     while main<0 && monotonicMillis()-start<timeoutMs:
         taskYield()
         main=dbFileOpen(path,false,false,true)
     if main<0:
-        throw "SQLite database is busy or cannot be opened"
+        throw Error("Failure", "SQLite database is busy or cannot be opened")
     try:
         return wal::attach(path,main)
     catch err:
@@ -210,7 +210,7 @@ fn createSized(path:string,pageSize:int)->wal::Store:
     let pages=sqlite::buildImageSized(empty,pageSize)
     let main=dbFileOpen(path,true,true,true)
     if main<0:
-        throw "Cannot create SQLite database exclusively"
+        throw Error("Failure", "Cannot create SQLite database exclusively")
     try:
         dbFileWrite(main,0,pages[0])
         dbFileSync(main)
@@ -248,7 +248,7 @@ private fn writeWal(store:wal::Store,patches:[]sqlite::PagePatch,header:bytes,co
 # Other changes bulk-build an image and write only pages whose bytes differ.
 fn prepare(store:wal::Store,state:sqlite::TreeState):
     if store.main<0 || store.failed || store.pending:
-        throw "SQLite store is closed, failed or already prepared"
+        throw Error("Failure", "SQLite store is closed, failed or already prepared")
     sqlite::validateReferences(state.tables,state.indexes,true)
     let db=sqlite::openPager(store.main)
     let plan=sqlite::planUpdates(db,store.state,state)
@@ -293,7 +293,7 @@ fn prepare(store:wal::Store,state:sqlite::TreeState):
 
 fn checkpoint(store:wal::Store):
     if store.main<0 || store.failed:
-        throw "SQLite store is closed or failed"
+        throw Error("Failure", "SQLite store is closed or failed")
     if !store.pending:
         return
     store.failed=true
@@ -321,19 +321,19 @@ fn close(store:wal::Store):
 # Read the physical index, including records stored in interior pages.
 fn lookup(store:wal::Store,name:string,values:[]sqlite::Value)->[]int:
     if store.main<0 || store.failed || store.pending:
-        throw "SQLite store is not ready for lookup"
+        throw Error("Failure", "SQLite store is not ready for lookup")
     for spec in store.state.indexes:
         if spec.name.lower()==name.lower():
             return sqlite::lookupIndex(sqlite::openPager(store.main),spec,values)
-    throw "SQLite index not found"
+    throw Error("Failure", "SQLite index not found")
 
 private fn ready(store:wal::Store):
     if store.main<0 || store.failed || store.pending:
-        throw "SQLite store is not ready"
+        throw Error("Failure", "SQLite store is not ready")
 
 private fn checkTx(tx:wal::Transaction):
     if !tx.active:
-        throw "SQLite transaction is closed"
+        throw Error("Failure", "SQLite transaction is closed")
 
 fn begin(store:wal::Store)->wal::Transaction:
     wal::ready(store)
@@ -368,7 +368,7 @@ fn execute(tx:wal::Transaction,sql:string,params:[]sqlite::Value)->int:
     let candidate=sqlite::Session{tables:tx.session.tables,backup:[]sqlite::SnapshotTable{},transaction:false}
     let count=sqlite::executeParsedIndexed(candidate,statement,sql,params,tx.indexes)
     if candidate.transaction:
-        throw "Use wal::begin, commitTransaction and rollback"
+        throw Error("Failure", "Use wal::begin, commitTransaction and rollback")
     let indexes=[]sqlite::IndexSpec{}
     let names:map[string]bool={}
     for table in candidate.tables:
@@ -387,14 +387,14 @@ fn execute(tx:wal::Transaction,sql:string,params:[]sqlite::Value)->int:
 private fn applySavepoint(tx:wal::Transaction,point:sqlite::SavepointCommand):
     if point.op=="savepoint":
         if len(tx.savepoints)>=64:
-            throw "SQLite savepoint limit exceeded"
+            throw Error("Failure", "SQLite savepoint limit exceeded")
         push(tx.savepoints,wal::Savepoint{name:point.name,tables:tx.session.tables,indexes:tx.indexes})
         return
     var at=len(tx.savepoints)-1
     while at>=0 && tx.savepoints[at].name!=point.name:
         at-=1
     if at<0:
-        throw "SQLite savepoint not found"
+        throw Error("Failure", "SQLite savepoint not found")
     var keep=at
     if point.op=="rollback":
         let saved=tx.savepoints[at]
@@ -432,7 +432,7 @@ fn dropIndex(tx:wal::Transaction,name:string):
         else:
             push(indexes,spec)
     if !found:
-        throw "SQLite index not found"
+        throw Error("Failure", "SQLite index not found")
     sqlite::validateReferences(tx.session.tables,indexes,false)
     tx.indexes=indexes
 
@@ -440,7 +440,7 @@ fn commitTransaction(store:wal::Store,tx:wal::Transaction):
     wal::checkTx(tx)
     wal::ready(store)
     if store.identity!=tx.owner || store.revision!=tx.revision:
-        throw "SQLite transaction belongs to another store or revision"
+        throw Error("Failure", "SQLite transaction belongs to another store or revision")
     wal::commit(store,sqlite::TreeState{tables:tx.session.tables,indexes:tx.indexes})
     tx.active=false
 
@@ -452,21 +452,17 @@ fn rollback(tx:wal::Transaction):
 # after releasing the lock. A busy or invalid database fails without waiting.
 fn snapshot(path:string)->sqlite::TreeState:
     let store=wal::openWait(path,5000)
-    try:
+    with wal::close(store):
         return store.state
-    finally:
-        wal::close(store)
 
 fn querySnapshot(state:sqlite::TreeState,sql:string,params:[]sqlite::Value)->[]sqlite::Row:
     return sqlite::querySession(sqlite::Session{tables:state.tables,backup:[]sqlite::SnapshotTable{},transaction:false},sql,params)
 
 fn beginDetached(path:string)->wal::Detached:
     let store=wal::openWait(path,5000)
-    try:
+    with wal::close(store):
         let tx=wal::begin(store)
         return wal::Detached{baseline:store.state,tx:tx,path:path}
-    finally:
-        wal::close(store)
 
 private fn sameState(a:sqlite::TreeState,b:sqlite::TreeState)->bool:
     return sqlite::sameTreeState(a,b)
@@ -476,36 +472,34 @@ private fn sameState(a:sqlite::TreeState,b:sqlite::TreeState)->bool:
 fn commitDetached(detached:wal::Detached):
     wal::checkTx(detached.tx)
     let store=wal::openWait(detached.path,5000)
-    try:
+    with wal::close(store):
         if !wal::sameState(detached.baseline,store.state):
-            throw "SQLite snapshot conflict"
+            throw Error("Failure", "SQLite snapshot conflict")
         wal::commit(store,sqlite::TreeState{tables:detached.tx.session.tables,indexes:detached.tx.indexes})
         detached.tx.active=false
-    finally:
-        wal::close(store)
 
 # Read an existing Unix SQLite WAL-index using shared read locks. No index
 # fields are written. A busy or uninitialized index is rejected.
 private fn indexHeader(shm:int)->[]int:
     let h=wal::exact(shm,0,120)
     if bytesSlice(h,0,48)!=bytesSlice(h,48,48) || h[12]!=1:
-        throw "SQLite WAL-index is changing or uninitialized"
+        throw Error("Failure", "SQLite WAL-index is changing or uninitialized")
     var little=true
     var check=wal::checksum(bytesSlice(h,0,40),0,0,true)
     if check[0]!=wal::word(h,40,true) || check[1]!=wal::word(h,44,true):
         little=false
         check=wal::checksum(bytesSlice(h,0,40),0,0,false)
         if check[0]!=wal::word(h,40,false) || check[1]!=wal::word(h,44,false):
-            throw "Invalid SQLite WAL-index checksum"
+            throw Error("Failure", "Invalid SQLite WAL-index checksum")
     if wal::word(h,0,little)!=3007000:
-        throw "Unsupported SQLite WAL-index version"
+        throw Error("Failure", "Unsupported SQLite WAL-index version")
     var pageSize=h[14]*256+h[15]
     if little:
         pageSize=h[15]*256+h[14]
     if pageSize==1:
         pageSize=65536
     if !sqlite::validPageSize(pageSize) && !(pageSize==0 && wal::word(h,16,little)==0):
-        throw "Unsupported SQLite WAL-index page size"
+        throw Error("Failure", "Unsupported SQLite WAL-index page size")
     let marks=[wal::word(h,100,little),wal::word(h,104,little),wal::word(h,108,little),wal::word(h,112,little),wal::word(h,116,little)]
     return [wal::ifLittle(little),wal::word(h,16,little),wal::word(h,20,little),wal::word(h,96,little),marks[1],marks[2],marks[3],marks[4],pageSize]
 
@@ -525,24 +519,24 @@ private fn sharedPagerAccess(main:int,shm:int,path:string,writeMark:bool,raw:boo
     let backfill=info[3]
     if mx==0:
         if !dbFileLockShared(shm,123,1) || wal::exact(shm,0,96)!=identity:
-            throw "SQLite empty WAL snapshot is busy"
+            throw Error("Failure", "SQLite empty WAL snapshot is busy")
         let first=dbFileRead(main,0,100)
         if (!raw && !wal::supportedHeader(first)) || (raw && !sqlite::physicalHeader(first,2)):
-            throw "Unsupported SQLite snapshot header"
+            throw Error("Failure", "Unsupported SQLite snapshot header")
         let pages=wal::be(first,28)
         let pageSize=sqlite::headerPageSize(first)
         if pages<1 || pages>65536 || pages>268435456/pageSize:
-            throw "Unsupported SQLite page count"
+            throw Error("Failure", "Unsupported SQLite page count")
         var encoding=1
         if !raw:
             encoding=sqlite::headerEncoding(first)
         return sqlite::Database{path:"",handle:main,pageSize:pageSize,usable:pageSize,encoding:encoding,pageCount:pages,overlay:{},walShm:-1,walLog:-1,walLimit:0,walSalt:bytesFromHex(""),walLittle:true,walSeed0:0,walSeed1:0}
     if backfill>mx:
-        throw "SQLite checkpoint changed; retry snapshot"
+        throw Error("Failure", "SQLite checkpoint changed; retry snapshot")
     let pageSize=info[8]
     let frameSize=pageSize+24
     if mx>1000000 || count<1 || count>65536 || count>268435456/pageSize:
-        throw "Unsupported SQLite WAL-index bounds"
+        throw Error("Failure", "Unsupported SQLite WAL-index bounds")
     var slot=-1
     if backfill==mx && dbFileLockShared(shm,123,1):
         slot=0
@@ -560,50 +554,50 @@ private fn sharedPagerAccess(main:int,shm:int,path:string,writeMark:bool,raw:boo
             if dbWalLock(shm,123+i):
                 dbWalReadMark(shm,i,mx)
                 if !dbFileLockShared(shm,123+i,1):
-                    throw "SQLite WAL read lock is busy"
+                    throw Error("Failure", "SQLite WAL read lock is busy")
                 slot=i
                 break
             i+=1
     if slot<0:
-        throw "SQLite WAL read lock is busy"
+        throw Error("Failure", "SQLite WAL read lock is busy")
     let after=wal::indexHeader(shm)
     if wal::exact(shm,0,96)!=identity || after[0]!=info[0] || after[1]!=mx || after[2]!=count:
-        throw "SQLite WAL-index changed; retry snapshot"
+        throw Error("Failure", "SQLite WAL-index changed; retry snapshot")
     if slot==0 && after[3]!=mx:
-        throw "SQLite checkpoint changed; retry snapshot"
+        throw Error("Failure", "SQLite checkpoint changed; retry snapshot")
     if slot>0 && (after[slot+3]<1 || after[slot+3]>mx || after[slot+3]<backfill):
-        throw "SQLite read mark changed; retry snapshot"
+        throw Error("Failure", "SQLite read mark changed; retry snapshot")
     if slot==0:
         let db=sqlite::Database{path:"",handle:main,pageSize:pageSize,usable:pageSize,encoding:1,pageCount:count,overlay:{},walShm:-1,walLog:-1,walLimit:0,walSalt:bytesFromHex(""),walLittle:true,walSeed0:0,walSeed1:0}
         let first=wal::exact(main,0,100)
         if (!raw && !wal::supportedHeader(first)) || (raw && !sqlite::physicalHeader(first,2)) || sqlite::headerPageSize(first)!=pageSize:
-            throw "Unsupported SQLite snapshot header"
+            throw Error("Failure", "Unsupported SQLite snapshot header")
         if !raw:
             db.encoding=sqlite::headerEncoding(first)
         return db
     let log=dbFileOpenRead(path+"-wal",false)
     if log<0:
-        throw "SQLite WAL unavailable"
+        throw Error("Failure", "SQLite WAL unavailable")
     try:
         let h=wal::exact(log,0,32)
         let magic=wal::be(h,0)
         if (magic!=931071618 && magic!=931071619) || wal::be(h,4)!=3007000 || wal::be(h,8)!=pageSize:
-            throw "Unsupported SQLite WAL"
+            throw Error("Failure", "Unsupported SQLite WAL")
         let indexBytes=bytesSlice(identity,0,48)
         let salt=bytesSlice(h,16,8)
         if salt!=bytesSlice(indexBytes,32,8):
-            throw "SQLite WAL salt mismatch"
+            throw Error("Failure", "SQLite WAL salt mismatch")
         let little=magic==931071618
         let sum=wal::checksum(bytesSlice(h,0,24),0,0,little)
         if sum[0]!=wal::be(h,24) || sum[1]!=wal::be(h,28):
-            throw "Invalid SQLite WAL checksum"
+            throw Error("Failure", "Invalid SQLite WAL checksum")
         let end=wal::exact(log,32+(mx-1)*frameSize,24)
         if wal::be(end,4)!=count || bytesSlice(end,8,8)!=salt || wal::be(end,16)!=wal::word(indexBytes,24,info[0]==1) || wal::be(end,20)!=wal::word(indexBytes,28,info[0]==1):
-            throw "SQLite WAL snapshot is not committed"
+            throw Error("Failure", "SQLite WAL snapshot is not committed")
         let db=sqlite::Database{path:"",handle:main,pageSize:pageSize,usable:pageSize,encoding:1,pageCount:count,overlay:{},walShm:shm,walLog:log,walLimit:mx,walSalt:salt,walLittle:little,walSeed0:sum[0],walSeed1:sum[1]}
         let first=sqlite::readPagerPage(db,1)
         if (!raw && !wal::supportedHeader(first)) || (raw && !sqlite::physicalHeader(first,2)) || sqlite::headerPageSize(first)!=pageSize:
-            throw "Unsupported SQLite snapshot header"
+            throw Error("Failure", "Unsupported SQLite snapshot header")
         if !raw:
             db.encoding=sqlite::headerEncoding(first)
         return db
@@ -626,22 +620,22 @@ private fn readSharedLocked(path:string,readOnly:bool,mode:string,previous:bytes
     else:
         main=dbFileOpen(path,false,false,false)
     if main<0:
-        throw "SQLite main-file read lock is busy or unavailable"
-    try:
+        throw Error("Failure", "SQLite main-file read lock is busy or unavailable")
+    with dbFileClose(main):
         if !readOnly && !dbFileLockShared(main,1073741826,510):
-            throw "SQLite main-file read lock is busy"
+            throw Error("Failure", "SQLite main-file read lock is busy")
         var shm=-1
         if readOnly:
             shm=dbFileOpenRead(path+"-shm",false)
         else:
             shm=dbFileOpen(path+"-shm",false,false,false)
         if shm<0:
-            throw "SQLite WAL-index unavailable"
-        try:
+            throw Error("Failure", "SQLite WAL-index unavailable")
+        with dbFileClose(shm):
             if !dbFileLockShared(shm,128,1):
-                throw "SQLite WAL-index initialization is busy"
+                throw Error("Failure", "SQLite WAL-index initialization is busy")
             let db=wal::sharedPagerAccess(main,shm,path,!readOnly,mode!="state")
-            try:
+            with sqlite::closePager(db):
                 let header=bytesSlice(sqlite::readPagerPage(db,1),0,100)
                 var state=sqlite::TreeState{tables:[]sqlite::SnapshotTable{},indexes:[]sqlite::IndexSpec{}}
                 var pages=[]bytes{}
@@ -653,12 +647,6 @@ private fn readSharedLocked(path:string,readOnly:bool,mode:string,previous:bytes
                     if identity!=previous:
                         pages=sqlite::pagerImage(db)
                 return wal::SnapshotRead{identity:identity,header:header,state:state,pages:pages}
-            finally:
-                sqlite::closePager(db)
-        finally:
-            dbFileClose(shm)
-    finally:
-        dbFileClose(main)
 
 # Shared writes require an initialized WAL index. Every descriptor stays
 # open until all locks are released. Index segments grow with the WAL.
@@ -726,24 +714,22 @@ private fn commitSharedLocked(detached:wal::Detached,source:[]bytes):
     if len(source)==0:
         wal::checkTx(detached.tx)
     let lock=wal::openBackupDestinationLocked(detached.path)
-    try:
+    with wal::closeBackupDestination(lock):
         wal::writeSharedDestination(detached,source,lock)
-    finally:
-        wal::closeBackupDestination(lock)
 
 private fn openBackupDestinationLocked(path:string)->wal::BackupDestination:
     let main=dbFileOpen(path,false,false,false)
     if main<0:
-        throw "Cannot open SQLite database"
+        throw Error("Failure", "Cannot open SQLite database")
     try:
         if !dbFileLockShared(main,1073741826,510):
-            throw "SQLite database is busy"
+            throw Error("Failure", "SQLite database is busy")
         let shm=wal::openSharedIndex(path)
         if shm<0:
-            throw "SQLite WAL-index unavailable"
+            throw Error("Failure", "SQLite WAL-index unavailable")
         try:
             if !dbWalLock(shm,120):
-                throw "SQLite WAL writer is busy"
+                throw Error("Failure", "SQLite WAL writer is busy")
             return wal::BackupDestination{main:main,shm:shm}
         catch err:
             dbFileClose(shm)
@@ -754,45 +740,39 @@ private fn openBackupDestinationLocked(path:string)->wal::BackupDestination:
 
 fn openBackupDestination(path:string)->wal::BackupDestination:
     if !dbWalEnter():
-        throw "SQLite WAL operation is busy in this process"
-    try:
+        throw Error("Failure", "SQLite WAL operation is busy in this process")
+    with dbWalLeave():
         if !fileExists(path+"-shm") || !fileExists(path+"-wal"):
             wal::initializeSharedLocked(path)
         return wal::openBackupDestinationLocked(path)
-    finally:
-        dbWalLeave()
 
 fn closeBackupDestination(lock:wal::BackupDestination):
-    try:
+    with dbFileClose(lock.main):
         dbFileClose(lock.shm)
-    finally:
-        dbFileClose(lock.main)
 
 fn finishBackupDestination(path:string,source:[]bytes,lock:wal::BackupDestination):
     if !dbWalEnter():
-        throw "SQLite WAL operation is busy in this process"
-    try:
+        throw Error("Failure", "SQLite WAL operation is busy in this process")
+    with dbWalLeave():
         let empty=sqlite::TreeState{tables:[]sqlite::SnapshotTable{},indexes:[]sqlite::IndexSpec{}}
         let tx=wal::beginWorkspace(empty,bytesFromHex(""),0)
         wal::writeSharedDestination(wal::Detached{baseline:empty,tx:tx,path:path},source,lock)
-    finally:
-        dbWalLeave()
 
 private fn writeSharedDestination(detached:wal::Detached,source:[]bytes,lock:wal::BackupDestination):
     let main=lock.main
     let shm=lock.shm
     let db=wal::sharedPagerAccess(main,shm,detached.path,true,len(source)>0)
-    try:
+    with sqlite::closePager(db):
         var plan=wal::CommitPlan{patches:[]sqlite::PagePatch{},header:bytesFromHex(""),count:0}
         if len(source)==0:
             let current=sqlite::loadTreeState(db)
             if !wal::sameState(detached.baseline,current):
-                throw "SQLite snapshot conflict"
+                throw Error("Failure", "SQLite snapshot conflict")
             let state=sqlite::TreeState{tables:detached.tx.session.tables,indexes:detached.tx.indexes}
             plan=wal::planShared(db,current,state)
         else:
             if len(source[0])!=db.pageSize:
-                throw "SQLite read-only WAL backup page size mismatch"
+                throw Error("Failure", "SQLite read-only WAL backup page size mismatch")
             let header=sqlite::backupHeader(sqlite::readPagerPage(db,1),source[0],len(source),2)
             let patches=[]sqlite::PagePatch{}
             var i=1
@@ -806,8 +786,8 @@ private fn writeSharedDestination(detached:wal::Detached,source:[]bytes,lock:wal
         let h=wal::exact(shm,0,48)
         let log=dbFileOpen(detached.path+"-wal",false,false,false)
         if log<0:
-            throw "SQLite WAL unavailable"
-        try:
+            throw Error("Failure", "SQLite WAL unavailable")
+        with dbFileClose(log):
             var wh=bytesFromHex("")
             var little=true
             var sum=[0,0]
@@ -820,16 +800,16 @@ private fn writeSharedDestination(detached:wal::Detached,source:[]bytes,lock:wal
                 wh=wal::exact(log,0,32)
                 let magic=wal::be(wh,0)
                 if (magic!=931071618 && magic!=931071619) || wal::be(wh,4)!=3007000 || wal::be(wh,8)!=db.pageSize || bytesSlice(wh,16,8)!=bytesSlice(h,32,8):
-                    throw "Unsupported SQLite WAL"
+                    throw Error("Failure", "Unsupported SQLite WAL")
                 little=magic==931071618
                 let hs=wal::checksum(bytesSlice(wh,0,24),0,0,little)
                 if hs[0]!=wal::be(wh,24) || hs[1]!=wal::be(wh,28):
-                    throw "Invalid SQLite WAL checksum"
+                    throw Error("Failure", "Invalid SQLite WAL checksum")
                 let nativeLittle=info[0]==1
                 sum=[wal::word(h,24,nativeLittle),wal::word(h,28,nativeLittle)]
             let last=mx+len(plan.patches)+1
             if last>1000000:
-                throw "SQLite WAL frame limit exceeded; checkpoint and truncate"
+                throw Error("Failure", "SQLite WAL frame limit exceeded; checkpoint and truncate")
             # Only discard frames beyond the committed end mark.
             var pos=32+mx*(db.pageSize+24)
             if mx==0:
@@ -845,39 +825,35 @@ private fn writeSharedDestination(detached:wal::Detached,source:[]bytes,lock:wal
             dbWalPublish(shm,log,mx,last,plan.count)
             if len(source)==0:
                 detached.tx.active=false
-        finally:
-            dbFileClose(log)
-    finally:
-        sqlite::closePager(db)
 
 # A nonblocking checkpoint. Readers or another writer cause a busy error.
 # The WAL remains allocated while the shared index is in use.
 private fn checkpointSharedLocked(path:string,truncate:bool):
     let main=dbFileOpen(path,false,false,false)
     if main<0:
-        throw "Cannot open SQLite database"
-    try:
+        throw Error("Failure", "Cannot open SQLite database")
+    with dbFileClose(main):
         if !dbFileLockShared(main,1073741826,510):
-            throw "SQLite database is busy"
+            throw Error("Failure", "SQLite database is busy")
         let shm=wal::openSharedIndex(path)
         if shm<0:
-            throw "SQLite WAL-index unavailable"
-        try:
+            throw Error("Failure", "SQLite WAL-index unavailable")
+        with dbFileClose(shm):
             if !dbWalLock(shm,120) || !dbWalLock(shm,121):
-                throw "SQLite WAL checkpoint is busy"
+                throw Error("Failure", "SQLite WAL checkpoint is busy")
             let db=wal::sharedPager(main,shm,path)
-            try:
+            with sqlite::closePager(db):
                 let info=wal::indexHeader(shm)
                 let mx=info[1]
                 var slot=123
                 while slot<=127:
                     if !dbWalLock(shm,slot):
-                        throw "SQLite WAL checkpoint has active readers"
+                        throw Error("Failure", "SQLite WAL checkpoint has active readers")
                     slot+=1
                 let log=dbFileOpen(path+"-wal",false,false,false)
                 if log<0:
-                    throw "SQLite WAL unavailable"
-                try:
+                    throw Error("Failure", "SQLite WAL unavailable")
+                with dbFileClose(log):
                     if mx>0 && info[3]!=mx:
                         dbWalBackfill(shm,mx,false)
                         dbFileSync(log)
@@ -896,35 +872,25 @@ private fn checkpointSharedLocked(path:string,truncate:bool):
                             dbWalReset(shm,mx,salt)
                         dbFileTruncate(log,0)
                         dbFileSync(log)
-                finally:
-                    dbFileClose(log)
-            finally:
-                sqlite::closePager(db)
-        finally:
-            dbFileClose(shm)
-    finally:
-        dbFileClose(main)
 
 # Truncation requires exclusive main-file access. This also replays any
 # committed WAL frames left by a crashed writer.
 private fn checkpointOfflineLocked(path:string):
     let store=wal::openWait(path,5000)
-    try:
+    with wal::close(store):
         dbFileSync(store.main)
         dbFileTruncate(store.log,0)
         dbFileSync(store.log)
-    finally:
-        wal::close(store)
 
 # Hold the Unix VFS dead-man-switch shared lock while using the index.
 # SQLite uses this lock to determine when the index can be reinitialized.
 private fn openSharedIndex(path:string)->int:
     let shm=dbFileOpen(path+"-shm",false,false,false)
     if shm<0:
-        throw "SQLite WAL-index unavailable"
+        throw Error("Failure", "SQLite WAL-index unavailable")
     if !dbFileLockShared(shm,128,1):
         dbFileClose(shm)
-        throw "SQLite WAL-index initialization is busy"
+        throw Error("Failure", "SQLite WAL-index initialization is busy")
     return shm
 
 # Serialize shared WAL operations within one TJ process. Other processes
@@ -932,13 +898,11 @@ private fn openSharedIndex(path:string)->int:
 # library or raw file handles for this database in the same process.
 private fn readShared(path:string,readOnly:bool,mode:string,previous:bytes)->wal::SnapshotRead:
     if !dbWalEnter():
-        throw "SQLite WAL operation is busy in this process"
-    try:
+        throw Error("Failure", "SQLite WAL operation is busy in this process")
+    with dbWalLeave():
         if !readOnly && (!fileExists(path+"-shm") || !fileExists(path+"-wal")):
             wal::initializeSharedLocked(path)
         return wal::readSharedLocked(path,readOnly,mode,previous)
-    finally:
-        dbWalLeave()
 
 fn sharedSnapshot(path:string)->sqlite::TreeState:
     return wal::readShared(path,false,"state",bytesFromHex("")).state
@@ -966,29 +930,23 @@ fn restoreSharedImage(path:string,pages:[]bytes):
 
 private fn writeShared(detached:wal::Detached,pages:[]bytes):
     if !dbWalEnter():
-        throw "SQLite WAL operation is busy in this process"
-    try:
+        throw Error("Failure", "SQLite WAL operation is busy in this process")
+    with dbWalLeave():
         if !fileExists(detached.path+"-shm") || !fileExists(detached.path+"-wal"):
             wal::initializeSharedLocked(detached.path)
         wal::commitSharedLocked(detached,pages)
-    finally:
-        dbWalLeave()
 
 fn checkpointShared(path:string):
     if !dbWalEnter():
-        throw "SQLite WAL operation is busy in this process"
-    try:
+        throw Error("Failure", "SQLite WAL operation is busy in this process")
+    with dbWalLeave():
         wal::checkpointSharedLocked(path,false)
-    finally:
-        dbWalLeave()
 
 fn checkpointOffline(path:string):
     if !dbWalEnter():
-        throw "SQLite WAL operation is busy in this process"
-    try:
+        throw Error("Failure", "SQLite WAL operation is busy in this process")
+    with dbWalLeave():
         wal::checkpointOfflineLocked(path)
-    finally:
-        dbWalLeave()
 
 # Encode a native-endian WAL-index field. WAL file fields remain big-endian.
 private fn native32(n:int)->bytes:
@@ -1006,17 +964,17 @@ private fn native32(n:int)->bytes:
 # Exclusive main-file access is required during initialization.
 private fn initializeSharedLocked(path:string):
     let store=wal::open(path)
-    try:
+    with wal::close(store):
         let shm=dbFileOpen(path+"-shm",true,false,false)
         if shm<0:
-            throw "Cannot create SQLite WAL index"
-        try:
+            throw Error("Failure", "Cannot create SQLite WAL index")
+        with dbFileClose(shm):
             if !dbWalLock(shm,128):
-                throw "SQLite WAL index is in use"
+                throw Error("Failure", "SQLite WAL index is in use")
             let mainHeader=wal::exact(store.main,0,100)
             let pages=wal::be(mainHeader,28)
             if pages<1 || pages>65536:
-                throw "Unsupported SQLite page count"
+                throw Error("Failure", "Unsupported SQLite page count")
             let header=bytearray(48)
             header.writeAt(0,wal::native32(3007000))
             header.writeAt(8,wal::native32(1))
@@ -1041,18 +999,12 @@ private fn initializeSharedLocked(path:string):
             dbFileWrite(shm,128,wal::native32(0))
             dbFileSync(shm)
             dbSyncParent(path)
-        finally:
-            dbFileClose(shm)
-    finally:
-        wal::close(store)
 
 fn initializeShared(path:string):
     if !dbWalEnter():
-        throw "SQLite WAL operation is busy in this process"
-    try:
+        throw Error("Failure", "SQLite WAL operation is busy in this process")
+    with dbWalLeave():
         wal::initializeSharedLocked(path)
-    finally:
-        dbWalLeave()
 
 # Create a new database and its shared WAL index without an external SQLite.
 fn createShared(path:string):
@@ -1067,8 +1019,6 @@ fn createSharedSized(path:string,pageSize:int):
 # produce a busy error; no WAL is truncated until the main file is synced.
 fn truncateShared(path:string):
     if !dbWalEnter():
-        throw "SQLite WAL operation is busy in this process"
-    try:
+        throw Error("Failure", "SQLite WAL operation is busy in this process")
+    with dbWalLeave():
         wal::checkpointSharedLocked(path,true)
-    finally:
-        dbWalLeave()

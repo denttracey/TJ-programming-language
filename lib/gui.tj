@@ -26,7 +26,7 @@ fn open(title: string, width: int, height: int) -> bool:
 
 fn column(x: int, y: int, width: int, gap: int) -> gui::Layout:
     if x < 0 || x > 4096 || y < 0 || y > 4096 || width < 12 || width > 4096 || gap < 0 || gap > 4096:
-        throw "invalid GUI layout"
+        throw Error("Failure", "invalid GUI layout")
     return gui::Layout{x: x, y: y, width: width, gap: gap}
 
 private fn add(layout: gui::Layout, kind: int, text: string, height: int) -> gui::Widget:
@@ -83,10 +83,10 @@ fn dispatcher() -> gui::Dispatcher:
 
 fn onClick(dispatcher: gui::Dispatcher, widget: gui::Widget, action: Callable[gui::Event, void]):
     if widget.id < 1 || len(dispatcher.bindings) >= 128:
-        throw "GUI callback limit or invalid widget"
+        throw Error("Failure", "GUI callback limit or invalid widget")
     for binding in dispatcher.bindings:
         if binding.widget == widget.id:
-            throw "duplicate GUI callback"
+            throw Error("Failure", "duplicate GUI callback")
     push(dispatcher.bindings, gui::Binding{widget: widget.id, action: action})
 
 fn dispatch(dispatcher: gui::Dispatcher, event: gui::Event) -> bool:
@@ -124,16 +124,16 @@ fn setChecked(control: gui::CheckBox, value: bool):
     if value:
         text = "1"
     if !gui::set(control.widget, text):
-        throw "invalid GUI checkbox"
+        throw Error("Failure", "invalid GUI checkbox")
 
 fn progress(layout: gui::Layout, value: int) -> gui::Progress:
     if value < 0 || value > 100:
-        throw "invalid GUI progress"
+        throw Error("Failure", "invalid GUI progress")
     return gui::Progress{widget: gui::add(layout, 5, toString(value), 24)}
 
 fn setProgress(control: gui::Progress, value: int):
     if value < 0 || value > 100 || !gui::set(control.widget, toString(value)):
-        throw "invalid GUI progress"
+        throw Error("Failure", "invalid GUI progress")
 
 fn getProgress(control: gui::Progress) -> int:
     return parseInt(gui::get(control.widget))
@@ -146,7 +146,7 @@ struct Window:
 fn openWindow(title: string, width: int, height: int) -> gui::Window:
     let id = guiNativeCommand(1, 0, title, width, height, 0, 0, 0)
     if id < 1:
-        throw "GUI window creation failed"
+        throw Error("Failure", "GUI window creation failed")
     return gui::Window{id: id}
 
 fn activeWindow() -> gui::Window:
@@ -255,7 +255,7 @@ fn imageRGB(canvas: gui::Canvas, x: int, y: int, width: int, height: int, pixels
 # is independent of its siblings; explicit resize anchoring is opt-in.
 fn gridCell(x: int, y: int, width: int, height: int, gap: int, columns: int, index: int) -> gui::Layout:
     if x < 0 || x > 4096 || y < 0 || y > 4096 || columns < 1 || columns > 128 || index < 0 || index >= 128 || width < 12 || width > 4096 || height < 12 || height > 4096 || gap < 0 || gap > 4096:
-        throw "invalid GUI grid"
+        throw Error("Failure", "invalid GUI grid")
     let cell = (width - (columns - 1) * gap) / columns
     return gui::column(x + (index % columns) * (cell + gap), y + (index / columns) * (height + gap), cell, gap)
 
@@ -268,7 +268,7 @@ fn shortcut(widget: gui::Widget, key: string) -> bool:
 
 fn measureTextSize(text: string, size: int) -> int:
     if size < 8 || size > 72:
-        throw "invalid GUI font size"
+        throw Error("Failure", "invalid GUI font size")
     return parseInt(guiNativeQuery(6, size, text))
 
 # macOS backing scale in thousandths. X11 uses pixel coordinates (1000).
@@ -295,12 +295,12 @@ struct List:
 # Rows cross the native boundary as one bounded, newline-delimited string.
 private fn listText(values: []string) -> string:
     if len(values) < 1 || len(values) > 64:
-        throw "GUI list capacity"
+        throw Error("Failure", "GUI list capacity")
     let text = bytearray()
     var i = 0
     while i < len(values):
         if values[i].find("\n") >= 0:
-            throw "GUI list rows must not contain newlines"
+            throw Error("Failure", "GUI list rows must not contain newlines")
         if i > 0:
             text.append(10)
         text.extend(values[i].encode())
@@ -328,12 +328,12 @@ fn select(control: gui::List, index: int) -> bool:
 # application retains the page and tab IDs and switches visibility itself.
 fn showPage(pages: [][]gui::Widget, index: int):
     if index < 0 || index >= len(pages):
-        throw "GUI page index"
+        throw Error("Failure", "GUI page index")
     var i = 0
     while i < len(pages):
         for widget in pages[i]:
             if !gui::show(widget, i == index):
-                throw "stale GUI page widget"
+                throw Error("Failure", "stale GUI page widget")
         i += 1
 
 # Bounded worker-to-main mailbox. Producers never block waiting for UI space;
@@ -349,7 +349,7 @@ struct Mailbox:
 
 fn mailbox(capacity: int) -> gui::Mailbox:
     if capacity < 1 || capacity > 256:
-        throw "GUI mailbox capacity"
+        throw Error("Failure", "GUI mailbox capacity")
     let items = []string{}
     var i = 0
     while i < capacity:
@@ -361,19 +361,17 @@ fn tryPost(mailbox: gui::Mailbox, text: string) -> bool:
     if len(text.encode()) > 4096:
         return false
     mutexLock(mailbox.lock)
-    try:
+    with mutexUnlock(mailbox.lock):
         if mailbox.closed || mailbox.used == mailbox.capacity:
             return false
         let index = (mailbox.head + mailbox.used) % mailbox.capacity
         mailbox.items[index] = text
         mailbox.used += 1
         return true
-    finally:
-        mutexUnlock(mailbox.lock)
 
 fn tryReceive(mailbox: gui::Mailbox) -> Option[string]:
     mutexLock(mailbox.lock)
-    try:
+    with mutexUnlock(mailbox.lock):
         if mailbox.used == 0:
             return Option[string].None
         let value = mailbox.items[mailbox.head]
@@ -381,15 +379,11 @@ fn tryReceive(mailbox: gui::Mailbox) -> Option[string]:
         mailbox.head = (mailbox.head + 1) % mailbox.capacity
         mailbox.used -= 1
         return Option[string].Some(value)
-    finally:
-        mutexUnlock(mailbox.lock)
 
 fn closeMailbox(mailbox: gui::Mailbox):
     mutexLock(mailbox.lock)
-    try:
+    with mutexUnlock(mailbox.lock):
         mailbox.closed = true
-    finally:
-        mutexUnlock(mailbox.lock)
 
 fn destroyMailbox(mailbox: gui::Mailbox):
     gui::closeMailbox(mailbox)
@@ -424,12 +418,12 @@ struct Table:
 
 private fn tableLine(values: []string, width: int) -> string:
     if len(values) != width:
-        throw "GUI table row width"
+        throw Error("Failure", "GUI table row width")
     var text = ""
     var i = 0
     while i < width:
         if values[i].find("\n") >= 0 || values[i].find("\t") >= 0:
-            throw "GUI table cells cannot contain separators"
+            throw Error("Failure", "GUI table cells cannot contain separators")
         if i > 0:
             text += "\t"
         text += values[i]
@@ -438,7 +432,7 @@ private fn tableLine(values: []string, width: int) -> string:
 
 fn table(layout: gui::Layout, columns: []string, rows: [][]string, height: int) -> gui::Table:
     if len(columns) < 1 || len(columns) > 8 || len(rows) < 1 || len(rows) > 64 || height < 44:
-        throw "GUI table bounds"
+        throw Error("Failure", "GUI table bounds")
     var text = gui::tableLine(columns, len(columns))
     for row in rows:
         text += "\n"+gui::tableLine(row, len(columns))
@@ -459,7 +453,7 @@ struct Tabs:
 
 fn tabs(x: int, y: int, width: int, labels: []string, pages: [][]gui::Widget) -> gui::Tabs:
     if len(labels) < 1 || len(labels) > 8 || len(labels) != len(pages):
-        throw "GUI tab bounds"
+        throw Error("Failure", "GUI tab bounds")
     let buttons = []gui::Widget{}
     var i = 0
     while i < len(labels):
@@ -472,7 +466,7 @@ fn tabs(x: int, y: int, width: int, labels: []string, pages: [][]gui::Widget) ->
 
 fn selectTab(tabs: gui::Tabs, index: int):
     if index < 0 || index >= len(tabs.buttons):
-        throw "GUI tab index"
+        throw Error("Failure", "GUI tab index")
     gui::showPage(tabs.pages, index)
     var i = 0
     while i < len(tabs.buttons):

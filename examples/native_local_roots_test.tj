@@ -13,7 +13,7 @@ fn selectValue(flag: bool, n: int) -> []int:
             value = [value[0] + 1]
         i += 1
     try:
-        throw "root-test"
+        throw Error("Failure", "root-test")
     catch err:
         value = [value[0] + alias[0]]
     return [value[0], alias[0]]

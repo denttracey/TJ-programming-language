@@ -35,7 +35,7 @@ CRASH = re.compile(r'panic:|goroutine \d|runtime error|segmentation|sigsegv|trac
 PARSE = '''fn parse(s: string) -> Result[int,string]:
     if s == "bad":
         return Result[int,string].Err("bad value")
-    return Result[int,string].Ok(toInt(s))
+    return Result[int,string].Ok(parseInt(s))
 '''
 SHOW = '''fn show(r: Result[int,string]):
     match r:
@@ -217,7 +217,7 @@ fn main():
     fn read(self, s: string) -> Result[int,string]:
         if s == "bad":
             return Result[int,string].Err("bad value")
-        return Result[int,string].Ok(toInt(s) + self.base)
+        return Result[int,string].Ok(parseInt(s) + self.base)
 fn viaMethod(src: Source, s: string) -> Result[int,string]:
     let n = src.read(s)?
     return Result[int,string].Ok(n * 2)
@@ -282,7 +282,7 @@ fn main():
     fn init(self, base: int):
         self.base = base
     fn read(self, s: string) -> Result[int,string]:
-        return Result[int,string].Ok(toInt(s) + self.base)
+        return Result[int,string].Ok(parseInt(s) + self.base)
 fn describe(src: Source, s: string) -> Result[string,string]:
     let n = src.read(s)?
     return Result[string,string].Ok(toString(n))

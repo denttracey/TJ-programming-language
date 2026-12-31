@@ -12,13 +12,13 @@ fn start(stream: tcp::Stream, request: http::Request, until: int) -> bool:
 
 fn event(stream: tcp::Stream, name: string, id: string, data: string, until: int):
     if len(name)>128 || len(id)>128 || len(data.encode())>131072:
-        throw "SSE event limit"
+        throw Error("Failure", "SSE event limit")
     for c in (name+id).encode():
         if c<32 || c==127:
-            throw "invalid SSE field"
+            throw Error("Failure", "invalid SSE field")
     for c in data.encode():
         if c==0 || c==13:
-            throw "invalid SSE data"
+            throw Error("Failure", "invalid SSE data")
     let out = bytearray()
     if len(name)>0:
         out.extend(("event: "+name+"\n").encode())

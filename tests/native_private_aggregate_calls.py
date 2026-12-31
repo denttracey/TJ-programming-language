@@ -56,7 +56,7 @@ fn recursionBoundary(x:int)->int:
     return recursive(p).x
 fn main():
     if nested(5)!=21 || throughFactory(5)!=12 || mixed(5,1.5,true)!=14 || mixedFloat(5,1.5,true)!=2.5 || !mixedBool(5,1.5,true) || mixedBool(5,1.5,false) || escape(6).x!=6 || fallback(7,true)!=16 || fallback(7,false)!=14:
-        throw "bad private aggregate call"
+        throw Error("Failure", "bad private aggregate call")
     println("Private aggregate calls: PASS")
 '''
 def main():

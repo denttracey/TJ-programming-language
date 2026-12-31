@@ -1,14 +1,14 @@
 import "lib/math"
 fn main():
     if math::mean([]float64{1e308,1e308})!=1e308:
-        throw "mean overflow fallback failed"
+        throw Error("Failure", "mean overflow fallback failed")
     if math::sumprod([]float64{1.0000000000000002,1.0},[]float64{1.0000000000000002,-1.0000000000000004})!=4.930380657631324e-32:
-        throw "sumprod residual failed"
+        throw Error("Failure", "sumprod residual failed")
     if math::factorial(20)!=2432902008176640000 || math::isqrt(9223372036854775807)!=3037000499 || math::abs(-42)!=42:
-        throw "TJ integer math failed"
+        throw Error("Failure", "TJ integer math failed")
     let huge=1.7976931348623157e308
     if math::isclose(huge,-huge,1.5,0.0) || !math::isclose(huge,-huge,2.0,0.0) || !math::isclose(huge,-huge,math::inf(),0.0):
-        throw "isclose overflow comparison"
+        throw Error("Failure", "isclose overflow comparison")
     if !math::isclose(math::inf(),math::inf(),0.0,0.0) || math::isclose(math::inf(),-math::inf(),math::inf(),math::inf()) || math::isclose(math::nan(),math::nan(),0.0,0.0):
-        throw "isclose nonfinite comparison"
+        throw Error("Failure", "isclose nonfinite comparison")
     println("precision PASS")

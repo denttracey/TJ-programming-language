@@ -76,5 +76,5 @@ fn checkWidenRoots(early:bool)->bool:
 
 fn main():
     if !checkIndex() || !checkIntegerForward() || !checkWidenRoots(false) || !checkWidenRoots(true):
-        throw "persistent index mismatch"
+        throw Error("Failure", "persistent index mismatch")
     println("Persistent graph index: PASS")

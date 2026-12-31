@@ -31,5 +31,5 @@ fn main():
     let a = spawn(workHandoff, 40)
     let b = spawn(workHandoff, 40)
     if join(a) != 2040 || join(b) != 2040:
-        throw "managed call handoff changed"
+        throw Error("Failure", "managed call handoff changed")
     println("Managed call handoff: PASS")

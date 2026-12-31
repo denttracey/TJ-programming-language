@@ -13,8 +13,11 @@ The promotion gate passed 310/310 strict `-O3` emissions on rebuilt Stage 2. All
 ## API contract preview
 
 - Add scoped `with` cleanup, opaque `Task` handles, and a typed bounded mailbox for native workers.
-- Use checked exceptions for binary and archive writes and give integer failures typed error codes. Deprecate `toInt` in favor of `parseInt`.
+- Use checked exceptions for binary and archive writes and give integer failures typed error codes. Use `parseInt` as the checked decimal parser.
 - Document `args()` and migrate the Archive and Torrent examples to preserve empty arguments. Add Unicode-scalar `string.slice(start, count)`.
+
+- Migrate libraries, examples, compiler sources and test fixtures to `args()`, `string.slice`, `parseInt` and typed exceptions. Remove the duplicate legacy builtins and the duplicate Result-returning HTTP and BitTorrent operations.
+- Use scoped `with` for single-call cleanup throughout the source tree.
 
 # Phase 6 R56 compiler and native aggregate ABI preview
 

@@ -830,18 +830,6 @@
     "throws": true
   },
   {
-    "name": "arg",
-    "symbol": "tj_arg",
-    "returns": "string",
-    "params": [
-      "int"
-    ],
-    "vm_sync": false,
-    "polymorphic": false,
-    "strict": true,
-    "throws": true
-  },
-  {
     "name": "joinStrings",
     "symbol": "tj_join_strings",
     "returns": "string",
@@ -860,18 +848,6 @@
     "returns": "void",
     "params": [
       "int"
-    ],
-    "vm_sync": false,
-    "polymorphic": false,
-    "strict": true,
-    "throws": true
-  },
-  {
-    "name": "toInt",
-    "symbol": "tj_parse_int_checked",
-    "returns": "int",
-    "params": [
-      "string"
     ],
     "vm_sync": false,
     "polymorphic": false,
@@ -1532,20 +1508,6 @@
     "returns": "string",
     "params": [
       "any"
-    ],
-    "vm_sync": false,
-    "polymorphic": false,
-    "strict": true,
-    "throws": true
-  },
-  {
-    "name": "substr",
-    "symbol": "tj_substr",
-    "returns": "string",
-    "params": [
-      "string",
-      "int",
-      "int"
     ],
     "vm_sync": false,
     "polymorphic": false,
@@ -2277,9 +2239,9 @@
     "throws": true
   },
   {
-    "name": "raiseError",
-    "symbol": "tj_raise_library_error",
-    "returns": "void",
+    "name": "Error",
+    "symbol": "tj_error_value",
+    "returns": "Error",
     "params": [
       "string",
       "string"

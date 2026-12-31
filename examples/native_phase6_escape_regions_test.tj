@@ -29,11 +29,11 @@ fn changedCFG(flag: bool, s: string, replacement: string) -> RegionCell:
 
 fn main():
     if traced(true, "a", "b") != "b" || traced(false, "a", "b") != "a":
-        throw "traced array mismatch"
+        throw Error("Failure", "traced array mismatch")
     if dynamicIndex(1, "a", "b") != "b":
-        throw "dynamic index mismatch"
+        throw Error("Failure", "dynamic index mismatch")
     if identicalCFG(true, "a").text != "a" || identicalCFG(false, "b").text != "b":
-        throw "identical edge mismatch"
+        throw Error("Failure", "identical edge mismatch")
     if changedCFG(true, "a", "b").text != "b" || changedCFG(false, "a", "b").text != "a":
-        throw "changed edge mismatch"
+        throw Error("Failure", "changed edge mismatch")
     println("Escape regions: PASS")

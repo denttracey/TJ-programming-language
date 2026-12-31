@@ -60,7 +60,22 @@ Native objects are cached by versioned input/content identities; corrupt or abse
 | `runtime/source/`, `runtime/generated/` | Editable runtime fragments and generated Unicode data |
 | `runtime/builtins.json`, `runtime/native_abi_effects.json` | Signature/declaration and fallibility registry inputs |
 
-The strict path lowers checked source to structured native control-flow and typed values. Eligible integer, boolean and floating scalars use LLVM `i64`, `i1` and `double`; managed/dynamic boundaries use the runtime ABI. Native fallible operations have checked error edges and cleanup, including loops and returns. Verified root slots and safepoints preserve managed references; physical root reuse has independent safety checks. Unknown external/indirect calls are conservative. The frozen VM remains separate.
+The strict path lowers checked source to structured native control-flow and typed values. Eligible integer, boolean and floating scalars use LLVM `i8`, `i16`, `i32`, `i64`, `i1` and `double`; managed/dynamic boundaries use the runtime ABI. Native fallible operations have checked error edges and cleanup, including loops and returns. Verified root slots and safepoints preserve managed references; physical root reuse has independent safety checks. Unknown external/indirect calls are conservative. The frozen VM remains separate.
+
+Phase 3 reuses the checked raw integer-index ABI for statically typed
+`bytes` and `bytearray` reads. The index remains an unboxed i64; the runtime
+uses its nonretaining stack-key fallback and retains synchronization and
+bounds checks. Strings, dynamic values and maps retain their existing paths.
+At `-O3`, fixed-size scalar-array literals (1–32 elements of int, float or
+bool) in the entry block may use native stack storage when all uses are
+verified direct typed reads/writes or their private root plumbing. This proof
+also runs in bounded extended graphs and straight-line raw graphs; immutable
+source aliases resolving to the same SSA owner are permitted. Returning,
+publishing, resizing, observing identity, widening, or passing the array
+to a call retains the heap representation. Non-entry allocation sites and
+unproven aliases remain heap-allocated. Checked bounds, exceptional exits,
+polls, and the collector's behavior are preserved; no narrow fixed-width
+aggregate support is added.
 
 R56 parses canonical generic `Option` / `Result` and nullable types rather than rewriting the full token stream, and parser-owned tuple destructuring and match use existing AST lowering. Canonical enum matching, multiline braces, half-open integer ranges, and elif-only branches are now the language surface. Generic inference uses scoped parsed patterns and bounded declaration-local substitution; complete declaration bodies still have token-template specialization, not fully hygienic AST substitution. Local binding/type IDs and structural pools are active, but textual spellings and mangled ABI identities still exist. Callable/tuple/sum objects use managed layouts. Private aggregate mutation plus fresh aggregate return has an opt-in native ABI for proven eligible straight-line calls, with caller-owned roots for managed outputs; public/indirect and branching cases remain open.
 

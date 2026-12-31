@@ -144,7 +144,7 @@ Offsets are zero-based Unicode scalars, group 0 is the whole match, an unmatched
 | deflate | compress, decompress(bytes, limit) |
 | archiveio | reader, writer, read, write, copy, startOutput and checked descriptor-based I/O |
 | archivemanager | defaults, quiet, create, open, extract, close |
-| crypto | md5, sha256, aesEncryptBlock, aesDecryptBlock, aesGcmSeal, aesGcmOpen |
+| crypto | md5, sha256, startSHA256, updateSHA256, finishSHA256, aesEncryptBlock, aesDecryptBlock, aesGcmSeal, aesGcmOpen |
 
 ```tj
 import "lib/archive"
@@ -162,7 +162,7 @@ The R55/R55.2 archive manager and file APIs use bounded chunk I/O with a 1 TiB s
 
 Reproducible archive creation defaults on: stable byte-order names, normalized timestamps/permissions and zero TAR owner/group; metadata-preserving mode retains supported source metadata. Archive filtering searches the whole index; marked entries persist across pages/filters and the selected row is retained during browsing. GUI limits: 64 chosen roots, 256 directory levels, independent hidden/metadata/VCS filters; no fixed expanded-member cap. ZIP compression levels select store/DEFLATE; bzip2 levels choose block sizes. Build `examples/tj-archive-gui.tj` for archive browsing, extraction and cancellation. See [testing](TESTING.md) for interoperability and large-file qualification.
 
-MD5/SHA256 return raw digest bytes; MD5 is legacy only. AES accepts 16/24/32-byte keys, block functions exactly 16 bytes, GCM 12-byte distinct nonce per key, ciphertext followed by 16-byte tag; authentication failure throws before plaintext is returned. R53 removes secret-indexed tables and uses fixed-work authentication comparison. No independent machine-code timing/side-channel audit is claimed; use audited TLS/external crypto for security-sensitive workloads with observable timing. Source fixed-work arithmetic does not guarantee constant-time execution or GC behavior.
+MD5/SHA256 return raw digest bytes; MD5 is legacy only. Phase 2 uses native `uint32` digest words and rotations, eliminating the bitwise emulation tables. SHA-256 streaming state is created with `startSHA256()`, updated via `updateSHA256(state, data)`, and finalized once using `finishSHA256(state)`; its obsolete XOR and power-table fields have been removed. AES byte arithmetic uses native bitwise operations; GHASH uses two scalar `uint64` limbs without per-block product/factor arrays. Existing byte input/output and authentication semantics are unchanged. AES accepts 16/24/32-byte keys, block functions exactly 16 bytes, GCM 12-byte distinct nonce per key, ciphertext followed by 16-byte tag; authentication failure throws before plaintext is returned. R53 removes secret-indexed tables and uses fixed-work authentication comparison. No independent machine-code timing/side-channel audit is claimed; use audited TLS/external crypto for security-sensitive workloads with observable timing. Source fixed-work arithmetic does not guarantee constant-time execution or GC behavior.
 
 ## SQLite and Redis
 

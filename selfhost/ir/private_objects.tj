@@ -873,8 +873,8 @@ fn sirPromoteCFGArrays(f: SIRFunction) -> SIRFunction:
     var round = 0
     while round < 8:
         var next = sirPromoteTracedArray(current)
-        if next.nextID == current.nextID && len(current.blocks) >= 2:
-            next = sirPromoteOneCFGArray(current)
+        if next.nextID == current.nextID:
+            next = sirPromoteOneCFGArray(current,len(current.blocks)<2)
         # Stack promotion always adds a poll for every access. With no accesses
         # it can preserve nextID, so stop after accepting the returned graph.
         let changed = next.nextID != current.nextID
@@ -884,12 +884,12 @@ fn sirPromoteCFGArrays(f: SIRFunction) -> SIRFunction:
         round += 1
     return current
 
-fn sirPromoteOneCFGArray(f: SIRFunction) -> SIRFunction:
+fn sirPromoteOneCFGArray(f: SIRFunction,rawOnly:bool) -> SIRFunction:
     var candidates: []int = []int{}
     var i = 0
     while i < compilerPackedLen(f.blocks[0].instructions):
         let ins = compilerPackedGet(f.blocks[0].instructions,i)
-        if sirInstOp(f.typeArena,ins) == sirOpArrayNew() && sirScalarType(sirArrayElem(sirInstType(f.typeArena,ins))) && sirInstArgCount(f.typeArena,ins) > 0 && sirInstArgCount(f.typeArena,ins) <= 32:
+        if sirInstOp(f.typeArena,ins) == sirOpArrayNew() && (!rawOnly || sirInstLiteral(f.typeArena,ins)=="raw") && sirScalarType(sirArrayElem(sirInstType(f.typeArena,ins))) && sirInstArgCount(f.typeArena,ins) > 0 && sirInstArgCount(f.typeArena,ins) <= 32:
             push(candidates, ins)
         i += 1
     if len(candidates) == 0:
@@ -911,7 +911,7 @@ fn sirPromoteOneCFGArray(f: SIRFunction) -> SIRFunction:
         var boxes: map[string]int = {"": 0}
         var ok = true
         i = 0
-        while i < sirInstArgCount(f.typeArena,obj):
+        while sirInstLiteral(f.typeArena,obj)!="raw" && i < sirInstArgCount(f.typeArena,obj):
             let key = intToString(sirInstArgGet(f.typeArena,obj,i))
             if sirCount(defs, key) == 0:
                 ok = false
@@ -932,7 +932,9 @@ fn sirPromoteOneCFGArray(f: SIRFunction) -> SIRFunction:
                     j += 1
                 if (sirInstOp(f.typeArena,ins) == sirOpArrayRead() || sirInstOp(f.typeArena,ins) == sirOpArrayWrite()) && sirInstArgGet(f.typeArena,ins,0) == sirInstId(f.typeArena,obj):
                     j = 1
-                    while j < sirInstArgCount(f.typeArena,ins):
+                    if rawOnly && sirInstLiteral(f.typeArena,ins)!="raw":
+                        ok = false
+                    while sirInstLiteral(f.typeArena,ins)!="raw" && j < sirInstArgCount(f.typeArena,ins):
                         let key = intToString(sirInstArgGet(f.typeArena,ins,j))
                         if sirCount(defs, key) == 0:
                             ok = false
@@ -973,7 +975,10 @@ fn sirPromoteOneCFGArray(f: SIRFunction) -> SIRFunction:
                     var args: []int = []int{}
                     var j = 0
                     while j < sirInstArgCount(f.typeArena,ins):
-                        push(args, sirCount(defs, intToString(sirInstArgGet(f.typeArena,ins,j))) - 1)
+                        var value=sirInstArgGet(f.typeArena,ins,j)
+                        if sirInstLiteral(f.typeArena,ins)!="raw":
+                            value=sirCount(defs,intToString(value))-1
+                        push(args,value)
                         j += 1
                     replacement = sirMakeInstructionIDs(out.typeArena, sirInstId(f.typeArena,ins), "stack.array." + intToString(len(args)) + "." + sirArrayElem(sirInstType(f.typeArena,obj)), sirOpStackArrayNew(), args, "", []int{})
                 elif sirCount(boxes, intToString(sirInstId(f.typeArena,ins))) != 0 || (sirInstOp(f.typeArena,ins) == sirOpRoot() && (sirInstArgGet(f.typeArena,ins,0) == sirInstId(f.typeArena,obj) || sirCount(boxes, intToString(sirInstArgGet(f.typeArena,ins,0))) != 0)):
@@ -982,7 +987,10 @@ fn sirPromoteOneCFGArray(f: SIRFunction) -> SIRFunction:
                     var args: []int = [sirInstId(f.typeArena,obj)]
                     var j = 1
                     while j < sirInstArgCount(f.typeArena,ins):
-                        push(args, sirCount(defs, intToString(sirInstArgGet(f.typeArena,ins,j))) - 1)
+                        var value=sirInstArgGet(f.typeArena,ins,j)
+                        if sirInstLiteral(f.typeArena,ins)!="raw":
+                            value=sirCount(defs,intToString(value))-1
+                        push(args,value)
                         j += 1
                     var stackOp=sirOpStackArrayRead()
                     if sirInstOp(f.typeArena,ins)==sirOpArrayWrite():
@@ -997,16 +1005,19 @@ fn sirPromoteOneCFGArray(f: SIRFunction) -> SIRFunction:
             return out
     return f
 
-# Apply only this bounded proof to extended typed graphs.
-fn sirPromoteTracedArrays(f:SIRFunction)->SIRFunction:
+# Bounded non-escape proofs only: traced arrays and raw scalar entry arrays.
+fn sirPromoteExtendedArrays(f:SIRFunction)->SIRFunction:
     if len(f.blocks)>48 || f.nextID>384:
         return f
     var current=f
     for round in 0..8:
-        let next=sirPromoteTracedArray(current)
+        var next=sirPromoteTracedArray(current)
         if next.nextID==current.nextID:
-            break
+            next=sirPromoteOneCFGArray(current,true)
+        let changed=next.nextID!=current.nextID
         current=next
+        if !changed:
+            break
     return current
 
 # Bounded managed arrays use independent traced slots, never stack V pointers.

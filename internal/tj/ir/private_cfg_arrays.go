@@ -11,8 +11,10 @@ func (f *Function) PromoteCFGArrays() *Function {
 	}
 	for i := 0; i < 8; i++ {
 		next := f.promoteTracedArray()
-		if next == f && len(f.Blocks) >= 2 {
-			next = f.promoteOneCFGArray()
+		if next == f {
+			// Straight-line boxed graphs retain their existing scalar fold.
+			// Raw typed arrays can also benefit in a single verified block.
+			next = f.promoteOneCFGArray(len(f.Blocks) < 2)
 		}
 		if next == f {
 			break
@@ -21,10 +23,10 @@ func (f *Function) PromoteCFGArrays() *Function {
 	}
 	return f
 }
-func (f *Function) promoteOneCFGArray() *Function {
+func (f *Function) promoteOneCFGArray(rawOnly bool) *Function {
 	var candidates []Instruction
 	for _, in := range f.Blocks[0].Instructions {
-		if in.Op == ArrayNew && StackArrayType(ArrayElem(in.Type()), len(in.Args)) != "" {
+		if in.Op == ArrayNew && (!rawOnly || in.Literal == "raw") && StackArrayType(ArrayElem(in.Type()), len(in.Args)) != "" {
 			candidates = append(candidates, in)
 		}
 	}
@@ -47,8 +49,10 @@ func (f *Function) promoteOneCFGArray() *Function {
 				boxes[v] = true
 			}
 		}
-		for _, a := range obj.Args {
-			add(a)
+		if obj.Literal != "raw" {
+			for _, a := range obj.Args {
+				add(a)
+			}
 		}
 		for _, b := range f.Blocks {
 			if b.End.Kind != "br" && b.End.Value == obj.ID {
@@ -61,8 +65,13 @@ func (f *Function) promoteOneCFGArray() *Function {
 					}
 				}
 				if (in.Op == ArrayRead || in.Op == ArrayWrite) && in.Args[0] == obj.ID {
-					for _, a := range in.Args[1:] {
-						add(a)
+					if in.Literal != "raw" {
+						if rawOnly {
+							ok = false
+						}
+						for _, a := range in.Args[1:] {
+							add(a)
+						}
 					}
 				}
 			}
@@ -94,11 +103,15 @@ func (f *Function) promoteOneCFGArray() *Function {
 				case in.ID == obj.ID:
 					in.Op = StackArrayNew
 					in.typeRef = out.instructionType(StackArrayType(ArrayElem(obj.Type()), len(obj.Args)))
-					in.Args = nil
+					args := make([]ValueID, 0, len(obj.Args))
 					for _, a := range obj.Args {
-						in.Args = append(in.Args, defs[a].Args[0])
+						if obj.Literal != "raw" {
+							a = defs[a].Args[0]
+						}
+						args = append(args, a)
 					}
-					in.Args = out.operands.copy(in.Args)
+					in.Literal = ""
+					in.Args = out.operands.copy(args)
 				case boxes[in.ID], in.Op == Root && (in.Args[0] == obj.ID || boxes[in.Args[0]]):
 					in = Instruction{ID: in.ID, typeRef: standaloneInstructionType(Void), Op: Poll}
 				case (in.Op == ArrayRead || in.Op == ArrayWrite) && in.Args[0] == obj.ID:
@@ -108,9 +121,13 @@ func (f *Function) promoteOneCFGArray() *Function {
 					}
 					args := []ValueID{obj.ID}
 					for _, a := range in.Args[1:] {
-						args = append(args, defs[a].Args[0])
+						if in.Literal != "raw" {
+							a = defs[a].Args[0]
+						}
+						args = append(args, a)
 					}
 					in.Op = op
+					in.Literal = ""
 					in.Args = out.operands.copy(args)
 				}
 				out.Blocks[bi].Instructions = append(out.Blocks[bi].Instructions, in)
@@ -126,14 +143,19 @@ func (f *Function) promoteOneCFGArray() *Function {
 	return f
 }
 
-// PromoteTracedArrays applies just the non-escaping managed-array proof in
-// extended typed graphs; scalar templates and dynamic escape passes stay gated.
-func (f *Function) PromoteTracedArrays() *Function {
+// PromoteExtendedArrays applies bounded non-escape proofs in extended graphs.
+// Raw scalar arrays use entry stack slots; managed arrays use traced slots.
+// No alias escape, identity observation, resize or dynamic-call use is
+// admitted by the raw scalar proof. Collector policy is unchanged.
+func (f *Function) PromoteExtendedArrays() *Function {
 	if len(f.Blocks) > 48 || f.Next > 384 {
 		return f
 	}
 	for i := 0; i < 8; i++ {
 		next := f.promoteTracedArray()
+		if next == f {
+			next = f.promoteOneCFGArray(true)
+		}
 		if next == f {
 			break
 		}

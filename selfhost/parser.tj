@@ -62,7 +62,7 @@ fn astUnpackEdges(ast: ASTStore,packed: int) -> []int:
     return out
 
 fn astNew() -> ASTStore:
-    let ast = ASTStore{decodeTypes:getEnv("TJ_COMPILER_TYPE_DECODE")=="1",needsSugar: false, emptyTokenArena:packTokenArena([]Token{}), emptyNodes:[]int{}, emptyParams:[]Param{}, needsEnums: false, kinds: bytearray(), texts: []string{}, values: []any{}, children: bytearray(), alternates: bytearray(), edgeData: bytearray(4), parameters: [], mutables: bytearray(), lines: bytearray(), columns: bytearray(), typeRefs: bytearray(), symbolRefs:bytearray(), paramSymbols:bytearray(), typeIDs: {"": 1, "int": 2, "int64": 3, "float64": 4, "float": 5, "bool": 6, "string": 7, "bytes": 8, "bytearray": 9, "any": 10, "void": 11, "function": 12}, typeNames: []string{"", "int", "int64", "float64", "float", "bool", "string", "bytes", "bytearray", "any", "void", "function"}, typeKinds: bytearray(48), typeKeys: bytearray(48), typeElements: bytearray(48), typeArguments: bytearray(48), typeInstances:{"":0}, arrayTypes: bytearray(52), mapTypes: {0: 0}}
+    let ast = ASTStore{decodeTypes:getEnv("TJ_COMPILER_TYPE_DECODE")=="1",needsSugar: false, emptyTokenArena:packTokenArena([]Token{}), emptyNodes:[]int{}, emptyParams:[]Param{}, needsEnums: false, kinds: bytearray(), texts: []string{}, values: []any{}, children: bytearray(), alternates: bytearray(), edgeData: bytearray(4), parameters: [], mutables: bytearray(), lines: bytearray(), columns: bytearray(), typeRefs: bytearray(), symbolRefs:bytearray(), paramSymbols:bytearray(), typeIDs: {"": 1, "int": 2, "int64": 3, "float64": 4, "float": 5, "bool": 6, "string": 7, "bytes": 8, "bytearray": 9, "any": 10, "void": 11, "function": 12, "uint8":13, "uint16":14, "uint32":15, "uint64":16, "int8":17, "int16":18, "int32":19}, typeNames: []string{"", "int", "int64", "float64", "float", "bool", "string", "bytes", "bytearray", "any", "void", "function", "uint8", "uint16", "uint32", "uint64", "int8", "int16", "int32"}, typeKinds: bytearray(76), typeKeys: bytearray(76), typeElements: bytearray(76), typeArguments: bytearray(76), typeInstances:{"":0}, arrayTypes: bytearray(80), mapTypes: {0: 0}}
     nodeAt(ast, 0, "", "", ast.emptyNodes, ast.emptyNodes, ast.emptyParams, false, 0, 0)
     nodeAt(ast, 25, "self", false, ast.emptyNodes, ast.emptyNodes, ast.emptyParams, false, 0, 0)
     return ast
@@ -1409,7 +1409,7 @@ fn lowerFinally(ast: ASTStore, p: Parser, t: Token, prefix: string, body: []int,
 fn parseEnum(ast: ASTStore, p: Parser, t: Token) -> int:
     ast.needsEnums = true
     let name = needText(p,"IDENT")
-    if name == "int" || name == "int64" || name == "float" || name == "float64" || name == "bool" || name == "string" || name == "bytes" || name == "bytearray" || name == "any" || name == "void" || name == "function" || name == "null" || name == "Task" || name == "Error":
+    if fixedSourceType(name) || name == "int" || name == "int64" || name == "float" || name == "float64" || name == "bool" || name == "string" || name == "bytes" || name == "bytearray" || name == "any" || name == "void" || name == "function" || name == "null" || name == "Task" || name == "Error":
         p.failed = true
         p.message = "enum name conflicts with built-in type " + name
         return 0
@@ -2081,7 +2081,7 @@ fn parseStatement(ast: ASTStore, p: Parser) -> int:
         return parserNode(ast,p, 8, "", false, parserEmptyNodes(p), parserEmptyNodes(p), parserEmptyParams(p), false,start)
     let expr = parseExpression(ast, p, 0)
     let op = parserKindAt(p,parserPeekIndex(p))
-    if op == "=" || op == ":=" || op == "+=" || op == "-=" || op == "*=" || op == "/=" || op == "%=" || op == "++" || op == "--":
+    if op == "=" || op == ":=" || op == "+=" || op == "-=" || op == "*=" || op == "/=" || op == "%=" || op == "++" || op == "--" || bitwiseAssignment(op):
         parserAdvance(p,1)
         var rhs = parserNode(ast,p, 26, "1", "1", parserEmptyNodes(p), parserEmptyNodes(p), parserEmptyParams(p), false,start)
         if op != "++" && op != "--":
@@ -2114,7 +2114,7 @@ fn parseInlineStatement(ast: ASTStore, p: Parser) -> int:
         return parserNode(ast,p, 37, name, typ, values, parserEmptyNodes(p), parserEmptyParams(p), mutable,start)
     let expr = parseExpression(ast, p, 0)
     let op = parserKindAt(p,parserPeekIndex(p))
-    if op == "=" || op == ":=" || op == "+=" || op == "-=" || op == "*=" || op == "/=" || op == "%=" || op == "++" || op == "--":
+    if op == "=" || op == ":=" || op == "+=" || op == "-=" || op == "*=" || op == "/=" || op == "%=" || op == "++" || op == "--" || bitwiseAssignment(op):
         parserAdvance(p,1)
         var rhs = parserNode(ast,p, 26, "1", "1", parserEmptyNodes(p), parserEmptyNodes(p), parserEmptyParams(p), false,start)
         if op != "++" && op != "--":
@@ -2127,19 +2127,33 @@ fn parseInlineStatement(ast: ASTStore, p: Parser) -> int:
         return parserNode2(ast,p, 2, op, false, expr, rhs, false,start)
     return parserNode1(ast,p, 11, "", false, expr, false,start)
 
+fn bitwiseBinary(op: string) -> bool:
+    return op == "&" || op == "|" || op == "^" || op == "<<" || op == ">>"
+
+fn bitwiseAssignment(op: string) -> bool:
+    return op == "&=" || op == "|=" || op == "^=" || op == "<<=" || op == ">>="
+
 fn precedence(op: string) -> int:
     if op == "||":
         return 1
     if op == "&&":
         return 2
-    if op == "==" || op == "!=":
+    if op == "|":
         return 3
-    if op == "<" || op == "<=" || op == ">" || op == ">=":
+    if op == "^":
         return 4
-    if op == "+" || op == "-":
+    if op == "&":
         return 5
-    if op == "*" || op == "/" || op == "%":
+    if op == "==" || op == "!=":
         return 6
+    if op == "<" || op == "<=" || op == ">" || op == ">=":
+        return 7
+    if op == "<<" || op == ">>":
+        return 8
+    if op == "+" || op == "-":
+        return 9
+    if op == "*" || op == "/" || op == "%":
+        return 10
     return 0
 
 fn interpolationLiteral(ast: ASTStore, p: Parser, t: Token, value: string) -> int:
@@ -2225,8 +2239,8 @@ fn parsePrefix(ast: ASTStore, p: Parser) -> int:
             needIndex(p, "}")
             return parserNode(ast,p, 31, name, false, fields, parserEmptyNodes(p), parserEmptyParams(p), false, t)
         return parserNode(ast,p, 25, name, false, parserEmptyNodes(p), parserEmptyNodes(p), parserEmptyParams(p), false, t)
-    if tokenKind == "-" || tokenKind == "!":
-        let rhs = parseExpression(ast, p, 7)
+    if tokenKind == "-" || tokenKind == "!" || tokenKind == "~":
+        let rhs = parseExpression(ast, p, 11)
         return parserNode1(ast,p, 35, tokenKind, false, rhs, false, t)
     if tokenKind == "(":
         let inner = parseExpression(ast, p, 0)
@@ -3700,7 +3714,7 @@ fn checkedScalarEvidence(expr: []Token, env: map[string][]Token) -> []Token:
     if len(expr)==0 || len(expr)>128:
         return []Token{}
     let ast=astNew()
-    let c=Checker{enums:[]int{},funcs:[]FnInfo{},funcIndex:{"":0},structIndex:{"":0},structTypeIndex:{0:0},structs:[]StructInfo{},vars:newSymbolStore(),nextSymbol:0,ret:11,depth:0,loops:0,error:"",currentClass:"",currentFunction:"",internals:false}
+    let c=Checker{enums:[]int{},funcs:[]FnInfo{},funcIndex:{"":0},structIndex:{"":0},structTypeIndex:{0:0},structs:[]StructInfo{},vars:newSymbolStore(),nextSymbol:0,ret:11,depth:0,loops:0,error:"",currentClass:"",currentFunction:"",internals:false,bitwiseIssue:""}
     var j=0
     for t in expr:
         if t.kind=="IDENT":
@@ -3712,7 +3726,7 @@ fn checkedScalarEvidence(expr: []Token, env: map[string][]Token) -> []Token:
         elif t.kind=="(":
             if j>0 && (expr[j-1].kind=="IDENT" || expr[j-1].kind==")"):
                 return []Token{}
-        elif t.kind!="NUMBER" && t.kind!="STRING" && t.kind!="true" && t.kind!="false" && t.kind!=")" && t.kind!="+" && t.kind!="-" && t.kind!="*" && t.kind!="/" && t.kind!="%" && t.kind!="!" && t.kind!="==" && t.kind!="!=" && t.kind!="<" && t.kind!="<=" && t.kind!=">" && t.kind!=">=" && t.kind!="&&" && t.kind!="||":
+        elif t.kind!="NUMBER" && t.kind!="STRING" && t.kind!="true" && t.kind!="false" && t.kind!=")" && t.kind!="+" && t.kind!="-" && t.kind!="*" && t.kind!="/" && t.kind!="%" && t.kind!="!" && t.kind!="==" && t.kind!="!=" && t.kind!="<" && t.kind!="<=" && t.kind!=">" && t.kind!=">=" && t.kind!="&&" && t.kind!="||" && t.kind!="~" && !bitwiseBinary(t.kind):
             return []Token{}
         j+=1
     let tokens=lambdaTokenRange(expr,0,len(expr))
@@ -4537,7 +4551,7 @@ fn validateLambdaStatements(ts: []Token,env: map[string][]Token,params: map[stri
             let v = line[j]
             if v.kind=="IDENT" && !mapHas(params,v.text) && mapHas(env,v.text) && (j==0 || line[j-1].kind!="."):
                 let op = line[j+1].kind
-                if op=="=" || op=="+=" || op=="-=" || op=="*=" || op=="/=" || op=="%=" || op=="++" || op=="--" || op==":=":
+                if op=="=" || op=="+=" || op=="-=" || op=="*=" || op=="/=" || op=="%=" || op=="++" || op=="--" || op==":=" || bitwiseAssignment(op):
                     return "cannot rebind a snapshot capture; mutate an explicit CaptureCell instead (captures hold values from closure construction)"
             j += 1
     return ""

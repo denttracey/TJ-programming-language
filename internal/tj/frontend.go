@@ -144,7 +144,7 @@ func Lex(src string) ([]Token, error) {
 				continue
 			}
 			matched := ""
-			for _, op := range []string{"..", "->", "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "%=", "++", "--", ":=", "&&", "||"} {
+			for _, op := range []string{"<<=", ">>=", "<<", ">>", "&=", "|=", "^=", "..", "->", "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "%=", "++", "--", ":=", "&&", "||"} {
 				if strings.HasPrefix(body[i:], op) {
 					matched = op
 					break
@@ -155,7 +155,7 @@ func Lex(src string) ([]Token, error) {
 				i += len(matched)
 				continue
 			}
-			if strings.ContainsRune("()[]{}:,.+-*/%<>=!;?&", rune(c)) {
+			if strings.ContainsRune("()[]{}:,.+-*/%<>=!;?&|^~", rune(c)) {
 				switch c {
 				case '{':
 					braceOpeners = append(braceOpeners, Pos{lineNo, len(line) - len(body) + col})
@@ -626,7 +626,7 @@ func (p *Parser) statement() (Stmt, error) {
 	if e != nil {
 		return nil, e
 	}
-	if p.match("=") || p.match(":=") || p.match("+=") || p.match("-=") || p.match("*=") || p.match("/=") || p.match("%=") || p.match("++") || p.match("--") {
+	if p.match("=") || p.match(":=") || p.match("+=") || p.match("-=") || p.match("*=") || p.match("/=") || p.match("%=") || p.match("++") || p.match("--") || p.match("&=") || p.match("|=") || p.match("^=") || p.match("<<=") || p.match(">>=") {
 		op := p.prev().Kind
 		var v Expr
 		if op != "++" && op != "--" {
@@ -1074,7 +1074,7 @@ func (p *Parser) statementInline() (Stmt, error) {
 	if e != nil {
 		return nil, e
 	}
-	if p.match(":=") || p.match("=") || p.match("+=") || p.match("-=") || p.match("*=") || p.match("/=") || p.match("%=") || p.match("++") || p.match("--") {
+	if p.match(":=") || p.match("=") || p.match("+=") || p.match("-=") || p.match("*=") || p.match("/=") || p.match("%=") || p.match("++") || p.match("--") || p.match("&=") || p.match("|=") || p.match("^=") || p.match("<<=") || p.match(">>=") {
 		op := p.prev().Kind
 		var v Expr
 		if op == "++" || op == "--" {
@@ -1097,7 +1097,9 @@ func (p *Parser) statementInline() (Stmt, error) {
 	return ExprStmt{base{t.Pos}, x}, nil
 }
 
-var prec = map[string]int{"||": 1, "&&": 2, "==": 3, "!=": 3, "<": 4, "<=": 4, ">": 4, ">=": 4, "+": 5, "-": 5, "*": 6, "/": 6, "%": 6}
+var prec = map[string]int{"||": 1, "&&": 2, "|": 3, "^": 4, "&": 5, "==": 6, "!=": 6, "<": 7, "<=": 7, ">": 7, ">=": 7, "<<": 8, ">>": 8, "+": 9, "-": 9, "*": 10, "/": 10, "%": 10}
+
+const unaryPrecedence = 11
 
 // Interpolation is explicit (f"...") so existing braces remain literal.
 // Expressions are lexed with the existing lexer and evaluated exactly once.
@@ -1219,8 +1221,8 @@ func (p *Parser) expression(min int) (Expr, error) {
 			return nil, e
 		}
 		x = Name{base{t.Pos}, name, new(int)}
-	case "-", "!":
-		v, e := p.expression(7)
+	case "-", "!", "~":
+		v, e := p.expression(unaryPrecedence)
 		if e != nil {
 			return nil, e
 		}
@@ -1379,12 +1381,16 @@ func (p *Parser) expression(min int) (Expr, error) {
 		if pr == 0 || pr < min {
 			break
 		}
-		p.take()
+		opToken := p.take()
 		r, e := p.expression(pr + 1)
 		if e != nil {
 			return nil, e
 		}
-		x = Binary{base{t.Pos}, op, x, r}
+		pos := t.Pos
+		if isBitwiseBinary(op) {
+			pos = opToken.Pos
+		}
+		x = Binary{base{pos}, op, x, r}
 	}
 	return x, nil
 }

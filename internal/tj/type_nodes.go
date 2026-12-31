@@ -199,7 +199,7 @@ func (p *sourceTypePool) intern(t string) sourceTypeID {
 			}
 		}
 		switch t {
-		case "int", "int64", "float64", "float", "bool", "string", "bytes", "bytearray", "any", "void", "Task", "Error":
+		case "int8", "int16", "int32", "uint8", "uint16", "uint32", "uint64", "int", "int64", "float64", "float", "bool", "string", "bytes", "bytearray", "any", "void", "Task", "Error":
 			n.Kind = sourcePrimitive
 		}
 	}
@@ -223,14 +223,14 @@ func (p *sourceTypePool) known(id sourceTypeID, declarations map[string]map[stri
 		_, ok := declarations[p.spelling(id)]
 		return ok
 	case sourceArray:
-		return p.spelling(n.Element) != "void" && p.known(n.Element, declarations)
+		return !fixedSource(p.spelling(n.Element)) && p.spelling(n.Element) != "void" && p.known(n.Element, declarations)
 	case sourceMap:
 		switch p.spelling(n.Key) {
 		case "string", "int", "bool", "any", "float64", "bytes":
 		default:
 			return false
 		}
-		return p.spelling(n.Element) != "void" && p.known(n.Element, declarations)
+		return !fixedSource(p.spelling(n.Element)) && p.spelling(n.Element) != "void" && p.known(n.Element, declarations)
 	}
 	return false
 }

@@ -225,12 +225,22 @@ func (c *checker) assignmentCompatible(op, want, got string) bool {
 	if op == "=" || op == ":=" {
 		return c.assignable(want, got)
 	}
+	if fixedSource(want) || fixedSource(got) {
+		if (op == "++" || op == "--") && fixedSource(want) && got == "int" {
+			return true
+		}
+		if len(op) < 2 {
+			return false
+		}
+		_, ok := fixedResult(strings.TrimSuffix(op, "="), want, got)
+		return ok
+	}
 	if op == "+=" && want == "string" && got == "string" {
 		return true
 	}
 	integer := func(t string) bool { return t == "int" || t == "int64" }
 	floating := func(t string) bool { return t == "float" || t == "float64" }
-	if op == "%=" {
+	if op == "%=" || isBitwiseAssignment(op) {
 		return integer(want) && integer(got)
 	}
 	switch op {
@@ -265,13 +275,16 @@ func Check(p *Program) error {
 	for _, s := range p.Stmts {
 		switch x := s.(type) {
 		case FnDecl:
+			if fixedSource(x.Name) || x.Name == "int" || x.Name == "int64" {
+				return diag(x.At(), "reserved integer conversion name %s", x.Name)
+			}
 			ps := []sourceTypeID{}
 			for _, a := range x.Params {
 				ps = append(ps, c.types.intern(a.Type))
 			}
 			c.funcs[x.Name] = signature{ps, c.types.intern(x.Ret)}
 		case StructDecl:
-			if x.Name == "Task" || x.Name == "Error" {
+			if x.Name == "Task" || x.Name == "Error" || fixedSource(x.Name) {
 				return diag(x.At(), "%s is a built-in type", x.Name)
 			}
 			m := map[string]string{}
@@ -280,7 +293,7 @@ func Check(p *Program) error {
 			}
 			c.structs[x.Name] = m
 		case ClassDecl:
-			if x.Name == "Task" || x.Name == "Error" {
+			if x.Name == "Task" || x.Name == "Error" || fixedSource(x.Name) {
 				return diag(x.At(), "%s is a built-in type", x.Name)
 			}
 			c.classes[x.Name] = x
@@ -311,12 +324,18 @@ func Check(p *Program) error {
 		switch x := decl.(type) {
 		case StructDecl:
 			for _, f := range x.Fields {
+				if fixedSource(f.Type) {
+					return diag(x.At(), "fixed-width scalar fields are not supported in this preview")
+				}
 				if f.Type == "void" || !c.knownType(f.Type) {
 					return diag(x.At(), "unknown or invalid field type %s.%s: %s", x.Name, f.Name, f.Type)
 				}
 			}
 		case ClassDecl:
 			for _, f := range x.Fields {
+				if fixedSource(f.Type) {
+					return diag(x.At(), "fixed-width scalar fields are not supported in this preview")
+				}
 				if f.Type == "void" || !c.knownType(f.Type) {
 					return diag(x.At(), "unknown or invalid field type %s.%s: %s", x.Name, f.Name, f.Type)
 				}
@@ -373,6 +392,9 @@ func Check(p *Program) error {
 			}
 			sym, _ := c.findSymbol(x.Name)
 			x.Type = c.types.spelling(sym.typ)
+			if fixedSource(x.Type) {
+				return diag(x.At(), "fixed-width integer module globals are not supported in this preview")
+			}
 			if x.Type == "void" || x.Type == "function" || !c.knownType(x.Type) {
 				return diag(x.At(), "invalid module global type %s", x.Type)
 			}
@@ -597,6 +619,9 @@ func (c *checker) stmts(ss []Stmt) error {
 					return e
 				}
 				if !(x.Op == "=" && c.assignableExpr(lt, rt, x.Value)) && !c.assignmentCompatible(x.Op, lt, rt) {
+					if isBitwiseAssignment(x.Op) {
+						return bitwiseTypeError(x.At(), x.Op, lt, rt)
+					}
 					return diag(x.At(), "type mismatch: cannot assign %s to %s variable '%s'", rt, lt, n.S)
 				}
 			} else {
@@ -618,11 +643,17 @@ func (c *checker) stmts(ss []Stmt) error {
 					element := c.types.spelling(node.Element)
 					if node.Kind == sourceArray {
 						if indexType != "int" || (!(x.Op == "=" && c.assignableExpr(element, rt, x.Value)) && !c.assignmentCompatible(x.Op, element, rt)) {
+							if indexType == "int" && isBitwiseAssignment(x.Op) {
+								return bitwiseTypeError(x.At(), x.Op, element, rt)
+							}
 							return diag(x.At(), "invalid array element assignment")
 						}
 					} else if node.Kind == sourceMap {
 						key := c.types.spelling(node.Key)
 						if !compatible(key, indexType) || (!(x.Op == "=" && c.assignableExpr(element, rt, x.Value)) && !c.assignmentCompatible(x.Op, element, rt)) {
+							if compatible(key, indexType) && isBitwiseAssignment(x.Op) {
+								return bitwiseTypeError(x.At(), x.Op, element, rt)
+							}
 							return diag(x.At(), "invalid map element assignment")
 						}
 						if target.WidenKey != nil {
@@ -645,6 +676,9 @@ func (c *checker) stmts(ss []Stmt) error {
 					}
 					fieldType, ok := fields[target.N]
 					if !ok || (!(x.Op == "=" && c.assignableExpr(fieldType, rt, x.Value)) && !c.assignmentCompatible(x.Op, fieldType, rt)) {
+						if ok && isBitwiseAssignment(x.Op) {
+							return bitwiseTypeError(x.At(), x.Op, fieldType, rt)
+						}
 						return diag(x.At(), "invalid assignment to field %s.%s", baseType, target.N)
 					}
 				default:
@@ -734,8 +768,10 @@ func (c *checker) stmts(ss []Stmt) error {
 				}
 			}
 		case Throw:
-			if _, e := c.expr(x.Value); e != nil {
+			if got, e := c.expr(x.Value); e != nil {
 				return e
+			} else if fixedSource(got) {
+				return diag(x.At(), "fixed-width integer throw values are not supported in this preview")
 			}
 		case TryCatch:
 			c.push()
@@ -762,6 +798,9 @@ func (c *checker) stmts(ss []Stmt) error {
 	return nil
 }
 func compatible(want, got string) bool {
+	if fixedSource(want) || fixedSource(got) {
+		return want == got
+	}
 	return want == got || want == "any" || want == "float64" && got == "int" || want == "int64" && got == "int"
 }
 func (c *checker) expr(e Expr) (string, error) {
@@ -795,6 +834,15 @@ func (c *checker) expr(e Expr) (string, error) {
 		if x.Op == numericMapKeyCast {
 			return "float64", nil
 		}
+		if fixedSource(t) && (x.Op == "~" || x.Op == "-" || x.Op == "+") {
+			return t, nil
+		}
+		if x.Op == "~" {
+			if t != "int" && t != "int64" {
+				return "", diag(x.At(), "operator ~ requires int or int64 operand, got %s", t)
+			}
+			return "int", nil
+		}
 		if x.Op == "!" && t != "bool" {
 			return "", diag(x.At(), "operator ! requires bool, got %s", t)
 		}
@@ -810,6 +858,18 @@ func (c *checker) expr(e Expr) (string, error) {
 		b, er := c.expr(x.R)
 		if er != nil {
 			return "", er
+		}
+		if fixedSource(a) || fixedSource(b) {
+			if result, ok := fixedResult(x.Op, a, b); ok {
+				return result, nil
+			}
+			return "", diag(x.At(), "operator %s requires matching fixed-width integer types (shift count must be int), got %s and %s", x.Op, a, b)
+		}
+		if isBitwiseBinary(x.Op) {
+			if (a != "int" && a != "int64") || (b != "int" && b != "int64") {
+				return "", bitwiseTypeError(x.At(), x.Op, a, b)
+			}
+			return "int", nil
 		}
 		if x.Op == "&&" || x.Op == "||" {
 			if a != "bool" || b != "bool" {
@@ -856,6 +916,9 @@ func (c *checker) expr(e Expr) (string, error) {
 		if er != nil {
 			return "", er
 		}
+		if fixedSource(t) {
+			return "", diag(x.At(), "fixed-width integer array elements are not supported in this preview")
+		}
 		for _, v := range x.Items[1:] {
 			u, er := c.expr(v)
 			if er != nil {
@@ -878,6 +941,9 @@ func (c *checker) expr(e Expr) (string, error) {
 		if er != nil {
 			return "", er
 		}
+		if fixedSource(k) || fixedSource(v) {
+			return "", diag(x.At(), "fixed-width integer map entries are not supported in this preview")
+		}
 		for i := 1; i < len(x.Keys); i++ {
 			kk, er := c.expr(x.Keys[i])
 			if er != nil {
@@ -886,6 +952,9 @@ func (c *checker) expr(e Expr) (string, error) {
 			vv, er := c.expr(x.Vals[i])
 			if er != nil {
 				return "", er
+			}
+			if fixedSource(kk) || fixedSource(vv) {
+				return "", diag(x.At(), "fixed-width integer map entries are not supported in this preview")
 			}
 			if !compatible(k, kk) {
 				return "", diag(x.At(), "map entries must use consistent key types")
@@ -1126,6 +1195,22 @@ func (c *checker) expr(e Expr) (string, error) {
 		if fname == "" {
 			return "", diag(x.At(), "call target must be a function name")
 		}
+		if fixedSource(fname) || ((fname == "int" || fname == "int64") && len(x.Args) == 1) {
+			if len(x.Args) != 1 {
+				return "", diag(x.At(), "%s conversion expects one integer", fname)
+			}
+			t, e := c.expr(x.Args[0])
+			if e != nil {
+				return "", e
+			}
+			if !integerSource(t) {
+				return "", diag(x.At(), "%s conversion requires an integer, got %s", fname, t)
+			}
+			if fname == "int64" {
+				fname = "int"
+			}
+			return fname, nil
+		}
 		if compilerInternalName(fname) && knob.CompilerInternals.Get() != "1" && !trustedGlobalHelper(c.currentFunction, fname) {
 			return "", diag(x.At(), "%s is a compiler-internal operation (TJ_COMPILER_INTERNALS=1 required)", fname)
 		}
@@ -1228,8 +1313,10 @@ func (c *checker) expr(e Expr) (string, error) {
 			if len(x.Args) != 2 {
 				return "", diag(x.At(), "%s expects a value and concrete type literal", fname)
 			}
-			if _, er := c.expr(x.Args[0]); er != nil {
+			if got, er := c.expr(x.Args[0]); er != nil {
 				return "", er
+			} else if fixedSource(got) {
+				return "", diag(x.At(), "fixed-width integer values do not support dynamic casts in this preview")
 			}
 			typ, ok := concreteTypeLiteral(x.Args[1])
 			if !ok {
@@ -1272,6 +1359,9 @@ func (c *checker) expr(e Expr) (string, error) {
 				if e != nil {
 					return "", e
 				}
+				if fname == "toString" && fixedSource(got) {
+					continue
+				}
 				if spec.strict && !builtinStrictMatch(spec.params[i], got) || !spec.strict && !c.assignableExpr(spec.params[i], got, arg) {
 					return "", diag(x.At(), "%s argument %d must be %s", fname, i+1, spec.params[i])
 				}
@@ -1295,7 +1385,7 @@ func (c *checker) expr(e Expr) (string, error) {
 			if e != nil {
 				return "", e
 			}
-			if !c.assignable(c.types.spelling(sig.params[0]), got) {
+			if fixedSource(got) || !c.assignable(c.types.spelling(sig.params[0]), got) {
 				return "", diag(x.At(), "spawn argument type mismatch: expected %s, got %s", c.types.spelling(sig.params[0]), got)
 			}
 			return "Task", nil
@@ -1371,7 +1461,7 @@ func stringsHasPrefix(s, p string) bool { return len(s) >= len(p) && s[:len(p)] 
 
 func builtinStrictMatch(want, got string) bool {
 	if want == "any" {
-		return true
+		return !fixedSource(got)
 	}
 	for _, choice := range strings.Split(want, "|") {
 		if got == choice {

@@ -167,13 +167,22 @@ func VerifyRuntimeCall(name string, result Type, args []Type) bool {
 // Runtime calls and dynamic aliases are valid verified instructions, but
 // cannot be interpreted as pure scalar/private aggregate templates yet.
 func (f *Function) ExtendedGraph() bool {
+	if FixedWidth(f.Result()) > 0 {
+		return true
+	}
+	for _, t := range f.Params() {
+		if FixedWidth(t) > 0 {
+			return true
+		}
+	}
+
 	for _, b := range f.Blocks {
 		for _, in := range b.Instructions {
 			if in.Op == Null && in.Type() != NullBox && in.Type() != Unit {
 				return true
 			}
 			switch in.Op {
-			case RuntimeCall, Unbox, Widen, RawPacked, StringBinary, DynamicEq, TaskSpawn, ErrorPending, TakeError, RaiseError, TypeCast:
+			case IntegerCast, FixedBinary, FixedText, RuntimeCall, Unbox, Widen, RawPacked, StringBinary, DynamicEq, TaskSpawn, ErrorPending, TakeError, RaiseError, TypeCast:
 				return true
 			}
 		}

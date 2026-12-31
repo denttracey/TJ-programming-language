@@ -32,6 +32,9 @@ func structuredType(t string, objects map[ir.Type]ir.ObjectSchema, pool *sourceT
 	return structuredTypeID(&scratch, scratch.intern(t), objects)
 }
 func structuredAtomicType(t string, objects map[ir.Type]ir.ObjectSchema) ir.Type {
+	if typ := ir.FixedType(t); typ != "" {
+		return typ
+	}
 	if t == "Task" || t == "Error" {
 		return ir.RuntimeType(t)
 	}
@@ -293,6 +296,16 @@ func (g *structuredBuilder) runtimeCall(name string, es []Expr, bindings map[str
 		if !ok || !ir.ValueType(t) {
 			return 0, "", false
 		}
+		if ir.FixedWidth(t) > 0 {
+			if name != "print" && name != "println" && name != "printError" && name != "toString" {
+				return 0, "", false
+			}
+			v = g.read(*block, ir.String, ir.FixedText, "", v)
+			t = ir.String
+			if name == "toString" {
+				return v, t, true
+			}
+		}
 		if i == 0 {
 			rawMap = ir.RawMapCall(name, t)
 		}
@@ -375,6 +388,27 @@ func (g *structuredBuilder) expr(e Expr, bindings map[string]scalarBinding, bloc
 		if x.Op == numericMapKeyCast && t == ir.Int {
 			return f.Emit(*block, ir.Float, ir.IntToFloat, "", a), ir.Float, true
 		}
+		if ir.FixedWidth(t) > 0 {
+			if x.Op == "+" {
+				return a, t, true
+			}
+			if x.Op == "-" || x.Op == "~" {
+				lit, op := "0", "-"
+				if x.Op == "~" {
+					lit = "-1"
+					op = "^"
+				}
+				raw := f.Emit(*block, ir.Int, ir.Const, lit)
+				v := f.Emit(*block, t, ir.IntegerCast, "", raw)
+				result, _ := g.fixedBinary(block, t, op, v, a, false)
+				return result, t, true
+			}
+			return bad()
+		}
+		if x.Op == "~" && t == ir.Int {
+			all := f.Emit(*block, ir.Int, ir.Const, "-1")
+			return f.Emit(*block, ir.Int, ir.BitXor, "", a, all), ir.Int, true
+		}
 		if x.Op == "!" && t == ir.Bool {
 			return f.Emit(*block, t, ir.Not, "", a), t, true
 		}
@@ -411,6 +445,24 @@ func (g *structuredBuilder) expr(e Expr, bindings map[string]scalarBinding, bloc
 			*block = join
 			return f.EmitPhi(join, ir.Bool, []ir.ValueID{a, c}, []int{left, right}), ir.Bool, true
 		}
+		if isBitwiseBinary(x.Op) {
+			a, at, ok := g.expr(x.L, bindings, block, depth+1)
+			if !ok {
+				return bad()
+			}
+			c, ct, ok := g.expr(x.R, bindings, block, depth+1)
+			if !ok {
+				return bad()
+			}
+			if ir.FixedWidth(at) > 0 {
+				v, t := g.fixedBinary(block, at, x.Op, a, c, fixedLiteralShift(x.R, at))
+				return v, t, true
+			}
+			if at != ir.Int || ct != ir.Int {
+				return bad()
+			}
+			return g.bitwise(block, x.Op, a, c, validLiteralShift(x.R)), ir.Int, true
+		}
 		ops := map[string]ir.Op{"+": ir.Add, "-": ir.Sub, "*": ir.Mul, "/": ir.Div, "%": ir.Rem, "==": ir.Eq, "!=": ir.Ne, "<": ir.Lt, "<=": ir.Le, ">": ir.Gt, ">=": ir.Ge}
 		op, ok := ops[x.Op]
 		if !ok {
@@ -419,6 +471,14 @@ func (g *structuredBuilder) expr(e Expr, bindings map[string]scalarBinding, bloc
 		a, at, ok := g.expr(x.L, bindings, block, depth+1)
 		if !ok {
 			return bad()
+		}
+		if ir.FixedWidth(at) > 0 {
+			c, ct, ok := g.expr(x.R, bindings, block, depth+1)
+			if !ok || ct != at {
+				return bad()
+			}
+			v, t := g.fixedBinary(block, at, x.Op, a, c, false)
+			return v, t, true
 		}
 		if strictGate(knob.CompilerExtendedTyped) && (op == ir.Eq || op == ir.Ne) {
 			c, ct, ok := g.expr(x.R, bindings, block, depth+1)
@@ -598,7 +658,7 @@ func (g *structuredBuilder) expr(e Expr, bindings map[string]scalarBinding, bloc
 		if !ok || vt != keyType {
 			return bad()
 		}
-		if op == ir.ArrayRead && ir.ArrayElem(t) == elem && rawIndexArray(elem) {
+		if op == ir.ArrayRead && ir.RawIndexable(t, elem) && rawIndexArray(elem) {
 			return g.read(*block, elem, op, "raw", a, v), elem, true
 		}
 		box := g.storage(*block, v, vt)
@@ -606,6 +666,22 @@ func (g *structuredBuilder) expr(e Expr, bindings map[string]scalarBinding, bloc
 	case Call:
 		if strictGate(knob.CompilerExtendedTyped) {
 			if n, ok := x.F.(Name); ok {
+				if dest := ir.FixedType(n.S); dest != "" || n.S == "int" || n.S == "int64" {
+					if len(x.Args) != 1 {
+						return bad()
+					}
+					a, at, ok := g.expr(x.Args[0], bindings, block, depth+1)
+					if !ok || ir.IntegerWidth(at) == 0 {
+						return bad()
+					}
+					if dest == "" {
+						dest = ir.Int
+					}
+					if at == dest {
+						return a, at, true
+					}
+					return f.Emit(*block, dest, ir.IntegerCast, "", a), dest, true
+				}
 				if n.S == "spawn" && len(x.Args) == 2 {
 					worker, ok := x.Args[0].(Name)
 					if !ok {
@@ -872,7 +948,14 @@ func (g *structuredBuilder) declare(bindings map[string]scalarBinding, b int, na
 // Hoist fixed-size allocas to entry; stores stay at the declaration site.
 // Apply the source compound-assignment operation after evaluating the RHS.
 // Aggregate reads/writes use exactly the original receiver and key values.
-func (g *structuredBuilder) compound(b int, typ ir.Type, old, value ir.ValueID, op string) (ir.ValueID, bool) {
+func (g *structuredBuilder) compound(block *int, typ ir.Type, old, value ir.ValueID, op string, literalShift bool) (ir.ValueID, bool) {
+	b := *block
+	if isBitwiseAssignment(op) {
+		if typ != ir.Int {
+			return 0, false
+		}
+		return g.bitwise(block, strings.TrimSuffix(op, "="), old, value, literalShift), true
+	}
 	if typ == ir.String && op == "+=" {
 		return g.read(b, typ, ir.StringBinary, "+", old, value), true
 	}
@@ -940,7 +1023,7 @@ func (g *structuredBuilder) statements(body []Stmt, bindings map[string]scalarBi
 					}
 					if s.Op != "=" {
 						old := g.read(b, ft, ir.FieldRead, target.N, obj)
-						v, ok = g.compound(b, ft, old, v, s.Op)
+						v, ok = g.compound(&b, ft, old, v, s.Op, validLiteralShift(s.Value))
 						if !ok {
 							return 0, false
 						}
@@ -983,7 +1066,7 @@ func (g *structuredBuilder) statements(body []Stmt, bindings map[string]scalarBi
 							read = ir.ArrayRead
 						}
 						old := g.read(b, elem, read, literal, obj, kb)
-						v, ok = g.compound(b, elem, old, v, s.Op)
+						v, ok = g.compound(&b, elem, old, v, s.Op, validLiteralShift(s.Value))
 						if !ok {
 							return 0, false
 						}
@@ -1009,6 +1092,28 @@ func (g *structuredBuilder) statements(body []Stmt, bindings map[string]scalarBi
 			if !ok || !binding.slot {
 				return 0, false
 			}
+			if ir.FixedWidth(binding.typ) > 0 && s.Op != "=" {
+				rhs, rt, ok := g.expr(s.Value, bindings, &b, 0)
+				if !ok {
+					return 0, false
+				}
+				op := strings.TrimSuffix(s.Op, "=")
+				if op == "++" || op == "--" {
+					if rt != ir.Int {
+						return 0, false
+					}
+					rhs = f.Emit(b, binding.typ, ir.IntegerCast, "", rhs)
+					if op == "++" {
+						op = "+"
+					} else {
+						op = "-"
+					}
+				}
+				old := f.Emit(b, binding.typ, ir.Load, "", binding.id)
+				v, _ := g.fixedBinary(&b, binding.typ, op, old, rhs, fixedLiteralShift(s.Value, binding.typ))
+				f.Emit(b, ir.Void, ir.Store, "", binding.id, v)
+				continue
+			}
 			v, t, ok := g.exprAs(s.Value, bindings, &b, 0, binding.typ)
 			if !ok || t != binding.typ {
 				return 0, false
@@ -1025,12 +1130,11 @@ func (g *structuredBuilder) statements(body []Stmt, bindings map[string]scalarBi
 				continue
 			}
 			if s.Op != "=" {
-				op := map[string]ir.Op{"+=": ir.Add, "++": ir.Add, "-=": ir.Sub, "--": ir.Sub, "*=": ir.Mul, "/=": ir.Div, "%=": ir.Rem}[s.Op]
-				if op == 0 || t == ir.Bool || (op == ir.Rem && t != ir.Int) {
+				old := f.Emit(b, t, ir.Load, "", binding.id)
+				v, ok = g.compound(&b, t, old, v, s.Op, validLiteralShift(s.Value))
+				if !ok {
 					return 0, false
 				}
-				old := f.Emit(b, t, ir.Load, "", binding.id)
-				v = f.Emit(b, t, op, "", old, v)
 			}
 			f.Emit(b, ir.Void, ir.Store, "", binding.id, v)
 		case TryCatch:

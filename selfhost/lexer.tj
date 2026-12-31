@@ -197,10 +197,14 @@ fn lexReference(source: string) -> []Token:
                             i += 1
                     push(out, makeToken("NUMBER", substr(line, start, i - start), li + 1, start - visual + 1))
                 else:
-                    let pair = substr(line, i, 2)
-                    if pair == ".." || pair == "->" || pair == "==" || pair == "!=" || pair == "<=" || pair == ">=" || pair == "+=" || pair == "-=" || pair == "*=" || pair == "/=" || pair == "%=" || pair == "++" || pair == "--" || pair == ":=" || pair == "&&" || pair == "||":
+                    var pair = substr(line, i, 2)
+                    if pair == ".." || pair == "->" || pair == "==" || pair == "!=" || pair == "<=" || pair == ">=" || pair == "+=" || pair == "-=" || pair == "*=" || pair == "/=" || pair == "%=" || pair == "++" || pair == "--" || pair == ":=" || pair == "&&" || pair == "||" || pair == "&=" || pair == "|=" || pair == "^=" || pair == "<<" || pair == ">>":
+                        var width = 2
+                        if (pair == "<<" || pair == ">>") && i + 2 < len(line) && charAt(line, i + 2) == "=":
+                            pair += "="
+                            width = 3
                         push(out, makeToken(pair, pair, li + 1, i - visual + 1))
-                        i += 2
+                        i += width
                     else:
                         if (c == "{" || c == "}") && !lexTrackBrace(braces, c == "{", li + 1, i + 1):
                             push(out, makeToken("ERROR", "unmatched '}'", li + 1, i + 1))
@@ -343,10 +347,14 @@ fn lexAsciiInto(source: string,out: LexOutput):
                             i += 1
                     lexEmit(out, "NUMBER", substr(line, start, i - start), li + 1, start - visual + 1)
                 else:
-                    let pair = substr(line, i, 2)
-                    if pair == ".." || pair == "->" || pair == "==" || pair == "!=" || pair == "<=" || pair == ">=" || pair == "+=" || pair == "-=" || pair == "*=" || pair == "/=" || pair == "%=" || pair == "++" || pair == "--" || pair == ":=" || pair == "&&" || pair == "||":
+                    var pair = substr(line, i, 2)
+                    if pair == ".." || pair == "->" || pair == "==" || pair == "!=" || pair == "<=" || pair == ">=" || pair == "+=" || pair == "-=" || pair == "*=" || pair == "/=" || pair == "%=" || pair == "++" || pair == "--" || pair == ":=" || pair == "&&" || pair == "||" || pair == "&=" || pair == "|=" || pair == "^=" || pair == "<<" || pair == ">>":
+                        var width = 2
+                        if (pair == "<<" || pair == ">>") && i + 2 < size && compilerStringByteAt(line, i + 2) == 61:
+                            pair += "="
+                            width = 3
                         lexEmit(out, pair, pair, li + 1, i - visual + 1)
-                        i += 2
+                        i += width
                     else:
                         if (c == 123 || c == 125) && !lexTrackBrace(braces, c == 123, li + 1, i + 1):
                             lexEmit(out, "ERROR", "unmatched '}'", li + 1, i + 1)

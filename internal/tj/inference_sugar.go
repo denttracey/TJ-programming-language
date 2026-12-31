@@ -257,7 +257,7 @@ func checkedScalarEvidence(expr []Token, env map[string][]Token) []Token {
 			if _, ok := c.find(t.Text); !ok {
 				_ = c.declare(t.Text, typ, t.Pos, false)
 			}
-		case "NUMBER", "STRING", "true", "false", "(", ")", "+", "-", "*", "/", "%", "!", "==", "!=", "<", "<=", ">", ">=", "&&", "||":
+		case "NUMBER", "STRING", "true", "false", "(", ")", "+", "-", "*", "/", "%", "!", "==", "!=", "<", "<=", ">", ">=", "&&", "||", "&", "|", "^", "~", "<<", ">>":
 		default:
 			return nil
 		}

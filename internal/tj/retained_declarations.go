@@ -4,6 +4,8 @@ package tj
 var retainedCoreDecls = [][]string{
 	{"tj_int_div", "i64", "i64", "i64"},
 	{"tj_int_rem", "i64", "i64", "i64"},
+	{"tj_uint_to_string", "ptr", "i64"},
+	{"tj_sint_to_string", "ptr", "i64"},
 	{"tj_null", "ptr"},
 	{"tj_int", "ptr", "i64"},
 	{"tj_float", "ptr", "double"},

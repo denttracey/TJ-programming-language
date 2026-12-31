@@ -1206,6 +1206,14 @@ fn irJoin(parts: []string, separator: string) -> string:
 # Long literals are not retained in the cache.
 # Seeded parser primitive IDs, shared by checker and ABI lowering.
 fn irNativeTypeID(id:int)->string:
+    if id==13 || id==17:
+        return "i8"
+    if id==14 || id==18:
+        return "i16"
+    if id==15 || id==19:
+        return "i32"
+    if id==16:
+        return "i64"
     if id==2 || id==3:
         return "i64"
     if id==4 || id==5:
@@ -1336,7 +1344,7 @@ fn irOptimizeRender(context: IRRenderContext, f: SIRFunction, scratch: SIRRootSc
         if context.options.aggregate && context.options.privateObjects && sirHasManagedRoots(f) && getEnv("TJ_COMPILER_NATIVE_AGGREGATE_ABI")=="1" && getEnv("TJ_COMPILER_NATIVE_AGGREGATE_REFS")=="1":
             optimized=sirReplacePrivateObjects(f,context.privateAccessors)
         if context.options.aggregate && context.options.privateObjects && sirHasManagedRoots(optimized):
-            optimized=sirPromoteTracedArrays(optimized)
+            optimized=sirPromoteExtendedArrays(optimized)
         if context.options.liveness && sirHasManagedRoots(optimized):
             return sirShortenRootsScratch(optimized,scratch,last)
         return optimized
@@ -2592,6 +2600,8 @@ fn irCoreDeclRecords()->[][]string:
     push(records,["tj_scalar_stack_bool", "void", "ptr", "i32"])
     push(records,["tj_int_div", "i64", "i64", "i64"])
     push(records,["tj_int_rem", "i64", "i64", "i64"])
+    push(records,["tj_uint_to_string","ptr","i64"])
+    push(records,["tj_sint_to_string","ptr","i64"])
     push(records,["tj_null", "ptr"])
     push(records,["tj_int", "ptr", "i64"])
     push(records,["tj_float", "ptr", "double"])

@@ -797,7 +797,47 @@ fn sirOpScalarFieldWrite()->int:
 fn sirOpScalarObjectNew()->int:
     return 57
 
+fn sirOpBitAnd()->int:
+    return 58
+
+fn sirOpBitOr()->int:
+    return 59
+
+fn sirOpBitXor()->int:
+    return 60
+
+fn sirOpShl()->int:
+    return 61
+
+fn sirOpAShr()->int:
+    return 62
+
+fn sirOpIntegerCast()->int:
+    return 63
+
+fn sirOpFixedBinary()->int:
+    return 64
+
+fn sirOpFixedText()->int:
+    return 65
+
 fn sirOpcodeID(op: string) -> int:
+    if op=="integer.cast":
+        return sirOpIntegerCast()
+    if op=="fixed.binary":
+        return sirOpFixedBinary()
+    if op=="fixed.text":
+        return sirOpFixedText()
+    if op == "and":
+        return sirOpBitAnd()
+    if op == "or":
+        return sirOpBitOr()
+    if op == "xor":
+        return sirOpBitXor()
+    if op == "shl":
+        return sirOpShl()
+    if op == "ashr":
+        return sirOpAShr()
     if op == "const":
         return sirOpConst()
     if op == "add":
@@ -915,6 +955,22 @@ fn sirOpcodeID(op: string) -> int:
     return 0
 
 fn sirOpcodeName(op: int) -> string:
+    if op==sirOpIntegerCast():
+        return "integer.cast"
+    if op==sirOpFixedBinary():
+        return "fixed.binary"
+    if op==sirOpFixedText():
+        return "fixed.text"
+    if op == sirOpBitAnd():
+        return "and"
+    if op == sirOpBitOr():
+        return "or"
+    if op == sirOpBitXor():
+        return "xor"
+    if op == sirOpShl():
+        return "shl"
+    if op == sirOpAShr():
+        return "ashr"
     if op == sirOpConst():
         return "const"
     if op == sirOpAdd():
@@ -1037,6 +1093,9 @@ fn sirManagedOperation(op:int)->bool:
 fn sirRuntimeOperation(op:int)->bool:
     return op==sirOpRuntimeCall() || op==sirOpUnbox() || op==sirOpWiden() || op==sirOpPackedRaw() || op==sirOpStringBinary() || op==sirOpErrorPending() || op==sirOpErrorTake() || op==sirOpErrorRaise() || op==sirOpTypeCast() || op==sirOpDynamicEq() || op==sirOpTaskSpawn()
 
+fn sirBitwiseOperation(op:int)->bool:
+    return op==sirOpBitAnd() || op==sirOpBitOr() || op==sirOpBitXor() || op==sirOpShl() || op==sirOpAShr()
+
 fn sirArithmeticOperation(op:int)->bool:
     return op==sirOpAdd() || op==sirOpSub() || op==sirOpMul() || op==sirOpDiv() || op==sirOpRem() || op==sirOpNeg()
 
@@ -1046,8 +1105,50 @@ fn sirCompareCode(op: int) -> bool:
 fn sirCompare(op: string) -> bool:
     return op == "eq" || op == "ne" || op == "slt" || op == "sle" || op == "sgt" || op == "sge"
 
+fn sirFixedType(typ:string)->string:
+    if typ=="int8":
+        return "s8"
+    if typ=="int16":
+        return "s16"
+    if typ=="int32":
+        return "s32"
+    if typ=="uint8":
+        return "i8"
+    if typ=="uint16":
+        return "i16"
+    if typ=="uint32":
+        return "i32"
+    if typ=="uint64":
+        return "u64"
+    return ""
+
+fn sirSignedFixed(typ:string)->bool:
+    return typ=="s8" || typ=="s16" || typ=="s32"
+
+fn sirFixedWidth(typ:string)->int:
+    if typ=="i8" || typ=="s8":
+        return 8
+    if typ=="i16" || typ=="s16":
+        return 16
+    if typ=="i32" || typ=="s32":
+        return 32
+    if typ=="u64":
+        return 64
+    return 0
+
+fn sirIntegerWidth(typ:string)->int:
+    if typ=="i64":
+        return 64
+    return sirFixedWidth(typ)
+
+fn sirFixedCompare(op:string)->bool:
+    return op=="==" || op=="!=" || op=="<" || op=="<=" || op==">" || op==">="
+
+fn sirFixedOperator(op:string)->bool:
+    return sirFixedCompare(op) || op=="+" || op=="-" || op=="*" || op=="/" || op=="%" || op=="&" || op=="|" || op=="^" || op=="<<" || op==">>"
+
 fn sirScalarType(typ: string) -> bool:
-    return typ == "i64" || typ == "i1" || typ == "double"
+    return typ == "i64" || typ == "i1" || typ == "double" || sirFixedWidth(typ)>0
 
 # Private stack handles are intentionally excluded from source value types.
 fn sirStackArrayCount(typ: string) -> int:
@@ -1080,15 +1181,20 @@ fn sirSequenceElem(typ:string)->string:
         return "i64"
     return sirArrayElem(typ)
 
+# The raw integer accessor accepts byte sequences using its checked stack-key
+# fallback. Strings and maps retain their existing boxed paths.
+fn sirRawIndexable(typ:string,elem:string)->bool:
+    return elem!="" && (sirArrayElem(typ)==elem || ((typ=="bytes" || typ=="bytearray") && elem=="i64"))
+
 fn sirArrayElem(typ: string) -> string:
     if typ.startswith("array."):
         let elem = substr(typ, 6, len(typ) - 6)
-        if sirValueType(elem):
+        if sirValueType(elem) && sirFixedWidth(elem)==0:
             return elem
     return ""
 
 fn sirKeyType(typ: string) -> bool:
-    return sirScalarType(typ) || typ == "string" || typ == "any"
+    return (sirScalarType(typ) && sirFixedWidth(typ)==0) || typ == "string" || typ == "any"
 
 fn sirMapKey(typ: string) -> string:
     if !typ.startswith("map."):
@@ -1107,11 +1213,13 @@ fn sirMapElem(typ: string) -> string:
     if key != "":
         let start = 5 + len(key)
         let elem = substr(typ, start, len(typ) - start)
-        if sirValueType(elem):
+        if sirValueType(elem) && sirFixedWidth(elem)==0:
             return elem
     return ""
 
 fn sirStorageType(typ: string) -> string:
+    if sirFixedWidth(typ)>0:
+        return ""
     if sirScalarType(typ):
         return "box." + typ
     if sirValueType(typ):
@@ -1121,7 +1229,7 @@ fn sirStorageType(typ: string) -> string:
 fn sirBoxElem(typ: string) -> string:
     if typ.startswith("box."):
         let elem = substr(typ, 4, len(typ) - 4)
-        if sirScalarType(elem):
+        if sirScalarType(elem) && sirFixedWidth(elem)==0:
             return elem
     return ""
 
@@ -2122,6 +2230,8 @@ fn sirBuildRuntimeCatalog()->map[string][]string:
 # END GENERATED TYPED RUNTIME SIGNATURES
 
 fn sirRuntimeType(typ:string)->string:
+    if sirFixedType(typ)!="":
+        return sirFixedType(typ)
     if typ.startswith("!"):
         return sirRuntimeType(substr(typ,1,len(typ)-1))
     if typ=="int" || typ=="int64":
@@ -2407,16 +2517,29 @@ fn sirStringBinaryType(op:string)->string:
     return ""
 
 fn sirExtendedGraph(f:SIRFunction)->bool:
+    if sirFixedWidth(sirSignatureResult(f.signature))>0:
+        return true
+    for pi in 0..sirVectorLen(f.signature.paramIDs):
+        if sirFixedWidth(sirSignatureParam(f.signature,pi))>0:
+            return true
     for block in f.blocks:
         var sirRowIter1=0
         while sirRowIter1<compilerPackedLen(block.instructions):
             let ins=compilerPackedGet(block.instructions,sirRowIter1)
             sirRowIter1+=1
-            if (sirRuntimeOperation(sirInstOp(f.typeArena,ins))) || (sirInstOp(f.typeArena,ins)==sirOpNull() && sirInstType(f.typeArena,ins)!="box.null" && sirInstType(f.typeArena,ins)!="unit"):
+            if sirInstOp(f.typeArena,ins)==sirOpIntegerCast() || sirInstOp(f.typeArena,ins)==sirOpFixedBinary() || sirInstOp(f.typeArena,ins)==sirOpFixedText() || (sirRuntimeOperation(sirInstOp(f.typeArena,ins))) || (sirInstOp(f.typeArena,ins)==sirOpNull() && sirInstType(f.typeArena,ins)!="box.null" && sirInstType(f.typeArena,ins)!="unit"):
                 return true
     return false
 
 fn sirLLVMType(typ: string) -> string:
+    if typ=="s8":
+        return "i8"
+    if typ=="s16":
+        return "i16"
+    if typ=="s32":
+        return "i32"
+    if typ=="u64":
+        return "i64"
     if sirManagedType(typ) || sirSlotType(typ)!="" || sirRootSlotElem(typ)!="":
         return "ptr"
     return typ
@@ -2570,7 +2693,7 @@ fn sirNativeAggregateSymbol(name:string)->bool:
 fn sirNativeOutputElem(typ:string)->string:
     if typ.startswith("native.out."):
         let elem=substr(typ,11,len(typ)-11)
-        if sirScalarType(elem):
+        if sirScalarType(elem) && sirFixedWidth(elem)==0:
             return elem
     return ""
 
@@ -3450,6 +3573,9 @@ fn sirVerifyInternal(f: SIRFunction, countUses: bool) -> SIRVerification:
                 elif resultCode == 3:
                     if !sirValidFloat(sirInstLiteral(f.typeArena,ins)):
                         return sirBad("invalid float constant")
+                elif sirFixedWidth(resultType)>0:
+                    if !sirValidFixedConst(resultType,sirInstLiteral(f.typeArena,ins)):
+                        return sirBad("invalid fixed-width integer constant")
                 elif resultCode != 2 || (sirInstLiteral(f.typeArena,ins) != "0" && sirInstLiteral(f.typeArena,ins) != "1"):
                     return sirBad("invalid boolean constant")
             elif op == sirOpAlloca():
@@ -3621,7 +3747,7 @@ fn sirVerifyInternal(f: SIRFunction, countUses: bool) -> SIRVerification:
                     key = sirMapKey(args[0])
                 var wantKey=sirStorageType(key)
                 if raw:
-                    if (!sirScalarType(elem) && !sirManagedType(elem)) || sirArrayElem(args[0])!=elem:
+                    if (!sirScalarType(elem) && !sirManagedType(elem)) || !sirRawIndexable(args[0],elem):
                         return sirBad("invalid raw array read")
                     wantKey=key
                 if elem != resultType || args[1] != wantKey:
@@ -3698,11 +3824,26 @@ fn sirVerifyInternal(f: SIRFunction, countUses: bool) -> SIRVerification:
                 if !sirVerifyRuntimeCallSpec(sirInstLiteral(f.typeArena,ins),resultType,args,sirRegistryRuntimeSpec(f.signatures,sirInstLiteral(f.typeArena,ins))):
                     return sirBad("invalid runtime ABI call")
             elif op == sirOpUnbox():
-                if n!=1 || !sirScalarType(resultType) || (args[0]!="box."+resultType && args[0]!="any") || sirInstLiteral(f.typeArena,ins)!="":
+                if n!=1 || !sirScalarType(resultType) || sirFixedWidth(resultType)>0 || (args[0]!="box."+resultType && args[0]!="any") || sirInstLiteral(f.typeArena,ins)!="":
                     return sirBad("invalid unbox")
             elif op == sirOpWiden():
                 if n!=1 || !sirManagedType(args[0]) || (resultType!="any" && !sirCanUpcast(f.signatures,args[0],resultType)) || sirInstLiteral(f.typeArena,ins)!="":
                     return sirBad("invalid managed widening")
+            elif op==sirOpIntegerCast():
+                if n!=1 || sirIntegerWidth(args[0])==0 || sirIntegerWidth(resultType)==0 || (sirFixedWidth(args[0])==0 && sirFixedWidth(resultType)==0) || sirInstLiteral(f.typeArena,ins)!="":
+                    return sirBad("invalid integer cast")
+            elif op==sirOpFixedBinary():
+                let operator=sirInstLiteral(f.typeArena,ins)
+                if n!=2 || sirFixedWidth(args[0])==0 || args[0]!=args[1] || !sirFixedOperator(operator):
+                    return sirBad("invalid fixed-width integer operands")
+                var want=args[0]
+                if sirFixedCompare(operator):
+                    want="i1"
+                if resultType!=want:
+                    return sirBad("invalid fixed-width integer result")
+            elif op==sirOpFixedText():
+                if n!=1 || sirFixedWidth(args[0])==0 || resultType!="string" || sirInstLiteral(f.typeArena,ins)!="":
+                    return sirBad("invalid fixed-width integer text")
             elif op == sirOpSitofp():
                 if n!=1 || args[0]!="i64" || resultCode!=3 || sirInstLiteral(f.typeArena,ins)!="":
                     return sirBad("invalid integer-to-float conversion")
@@ -3714,12 +3855,15 @@ fn sirVerifyInternal(f: SIRFunction, countUses: bool) -> SIRVerification:
                 if op == sirOpNot() && resultCode != 2:
                     return sirBad("invalid not type")
             else:
-                if n != 2 || sirInstLiteral(f.typeArena,ins) != "" || !sirScalarType(args[0]) || args[0] != args[1]:
+                if n != 2 || sirInstLiteral(f.typeArena,ins) != "" || !sirScalarType(args[0]) || sirFixedWidth(args[0])>0 || args[0] != args[1]:
                     return sirBad("invalid binary operands")
                 let typ: string = args[0]
                 if sirCompareCode(op):
                     if resultCode != 2 || (typ == "i1" && op != sirOpEq() && op != sirOpNe()):
                         return sirBad("comparison result type")
+                elif sirBitwiseOperation(op):
+                    if typ!="i64" || resultType!="i64":
+                        return sirBad("invalid integer bitwise operand")
                 elif (op != sirOpAdd() && op != sirOpSub() && op != sirOpMul() && op != sirOpDiv() && op != sirOpRem()) || (typ != "i64" && typ != "double") || (op == sirOpRem() && typ != "i64") || resultType != typ:
                     return sirBad("unsupported opcode or result type")
             i += 1
@@ -4366,6 +4510,9 @@ fn sirScalarLeafGraphAllowPoll(f:SIRFunction,allowPoll:bool)->bool:
                     return false
             elif op==sirOpNot():
                 if typ!="i1":
+                    return false
+            elif sirBitwiseOperation(op):
+                if typ!="i64":
                     return false
             elif sirArithmeticOperation(op):
                 if typ!="i64":
@@ -5460,7 +5607,7 @@ fn sirLowerDirect(view:SIRPreparedEmission,plan:SIRDirectPlan)->string:
             else:
                 values[instID] = "%sir.v" + key
             if managed && instOp == sirOpAlloca():
-                sirTargetEmit2(plan,3,values[instID],sirSlotType(instType))
+                sirTargetEmit2(plan,3,values[instID],sirLLVMType(sirSlotType(instType)))
             if managed && (instOp == sirOpObjectNew() || instOp == sirOpScalarObjectNew() || instOp == sirOpClassNew()):
                 sirTargetCString(plan, "%sir.type." + key, sirObjectName(instType))
                 let fields = view.signatures.objects[sirObjectIndex(view.signatures, instType)].fields
@@ -5564,7 +5711,7 @@ fn sirLowerDirect(view:SIRPreparedEmission,plan:SIRDirectPlan)->string:
                     key=intToString(instID)
                 if instOp == sirOpAlloca():
                     if !managed:
-                        sirTargetEmit2(plan,3,name,sirSlotType(instType))
+                        sirTargetEmit2(plan,3,name,sirLLVMType(sirSlotType(instType)))
                 elif instOp == sirOpStackArrayNew():
                     let elem = sirStackArrayElem(instType)
                     let count = sirStackArrayCount(instType)
@@ -5607,11 +5754,11 @@ fn sirLowerDirect(view:SIRPreparedEmission,plan:SIRDirectPlan)->string:
                 elif instOp == sirOpRootStore():
                     sirTargetEmit3(plan,5,"ptr",values[compilerPackedGet(instArgs, instArgStart + 1)],values[compilerPackedGet(instArgs, instArgStart + 0)])
                 elif instOp == sirOpLoad():
-                    sirTargetEmit3(plan,4,name,instType,values[compilerPackedGet(instArgs, instArgStart + 0)])
+                    sirTargetEmit3(plan,4,name,sirLLVMType(instType),values[compilerPackedGet(instArgs, instArgStart + 0)])
                 elif instOp == sirOpStore():
-                    sirTargetEmit3(plan,5,types[compilerPackedGet(instArgs,instArgStart+1)],values[compilerPackedGet(instArgs, instArgStart + 1)],values[compilerPackedGet(instArgs, instArgStart + 0)])
+                    sirTargetEmit3(plan,5,sirLLVMType(types[compilerPackedGet(instArgs,instArgStart+1)]),values[compilerPackedGet(instArgs, instArgStart + 1)],values[compilerPackedGet(instArgs, instArgStart + 0)])
                 elif instOp == sirOpPhi():
-                    var phiFields: []string = [name,instType]
+                    var phiFields: []string = [name,sirLLVMType(instType)]
                     var ai = 0
                     while ai < instArgCount:
                         push(phiFields,values[compilerPackedGet(instArgs,instArgStart+ai)])
@@ -5625,7 +5772,7 @@ fn sirLowerDirect(view:SIRPreparedEmission,plan:SIRDirectPlan)->string:
                             push(incomingValues,values[compilerPackedGet(instArgs,instArgStart+pi)])
                             push(predecessors,compilerPackedGet(instIncoming,instIncomingStart+pi))
                             pi+=1
-                        push(plan.phis,SIRPhiSite{position:compilerPackedLen(plan.targetKinds),result:name,llvmType:instType,values:incomingValues,predecessors:predecessors})
+                        push(plan.phis,SIRPhiSite{position:compilerPackedLen(plan.targetKinds),result:name,llvmType:sirLLVMType(instType),values:incomingValues,predecessors:predecessors})
                     sirTargetEmit(plan,11,phiFields)
                 elif instOp == sirOpPoll():
                     if instLiteral!="loop" || !view.coalesceLoopPolls:
@@ -5903,6 +6050,23 @@ fn sirLowerDirect(view:SIRPreparedEmission,plan:SIRDirectPlan)->string:
                         sirTargetEmit5(plan,7,name,"sub","i64","0",operand)
                 elif instOp == sirOpNot():
                     sirTargetEmit5(plan,7,name,"xor","i1",values[compilerPackedGet(instArgs, instArgStart + 0)],"true")
+                elif instOp==sirOpIntegerCast():
+                    let a=compilerPackedGet(instArgs,instArgStart)
+                    sirTargetIntegerCast(plan,name,types[a],instType,values[a])
+                elif instOp==sirOpFixedBinary():
+                    let a=compilerPackedGet(instArgs,instArgStart)
+                    let b=compilerPackedGet(instArgs,instArgStart+1)
+                    sirTargetFixedBinary(plan,name,types[a],instLiteral,values[a],values[b])
+                elif instOp==sirOpFixedText():
+                    let a=compilerPackedGet(instArgs,instArgStart)
+                    var value=values[a]
+                    if sirFixedWidth(types[a])<64:
+                        sirTargetIntegerCast(plan,name+".wide",types[a],"u64",value)
+                        value=name+".wide"
+                    var symbol="tj_uint_to_string"
+                    if sirSignedFixed(types[a]):
+                        symbol="tj_sint_to_string"
+                    sirTargetCall(plan,symbol,name,"ptr",["i64",value])
                 else:
                     var op = sirOpcodeName(instOp)
                     let typ: string = types[compilerPackedGet(instArgs, instArgStart + 0)]
@@ -5925,7 +6089,14 @@ fn sirLowerDirect(view:SIRPreparedEmission,plan:SIRDirectPlan)->string:
                             op = "icmp " + op
                     elif typ == "double":
                         op = "f" + op
-                    if typ == "i64" && (op == "div" || op == "rem"):
+                    if instOp==sirOpShl() || instOp==sirOpAShr():
+                        var rhs=values[compilerPackedGet(instArgs, instArgStart + 1)]
+                        if !sirValidInt(rhs) || parseInt(rhs)<0 || parseInt(rhs)>=64:
+                            let masked=name+".shift.count"
+                            sirTargetEmit5(plan,7,masked,"and","i64",rhs,"63")
+                            rhs=masked
+                        sirTargetEmit5(plan,7,name,op,"i64",values[compilerPackedGet(instArgs,instArgStart)],rhs)
+                    elif typ == "i64" && (op == "div" || op == "rem"):
                         let rhs = values[compilerPackedGet(instArgs, instArgStart + 1)]
                         if sirValidInt(rhs) && rhs != "0" && rhs != "-1":
                             sirTargetEmit5(plan,7,name,"s"+op,"i64",values[compilerPackedGet(instArgs, instArgStart + 0)],rhs)
@@ -6570,3 +6741,93 @@ fn sirStaticMethod(registry:SIRRegistry,typ:string,name:string)->SIRMethodSignat
             if m.name==name:
                 return m
     return sirEmptyMethod()
+
+
+fn sirTargetIntegerCast(plan:SIRDirectPlan,name:string,fromType:string,toType:string,value:string):
+    let a=sirIntegerWidth(fromType)
+    let b=sirIntegerWidth(toType)
+    if a==b:
+        sirTargetEmit5(plan,7,name,"add",sirLLVMType(toType),value,"0")
+        return
+    var op="zext"
+    if sirSignedFixed(fromType):
+        op="sext"
+    if a>b:
+        op="trunc"
+    sirTargetEmit5(plan,9,name,op,sirLLVMType(fromType),value,sirLLVMType(toType))
+
+fn sirTargetFixedBinary(plan:SIRDirectPlan,name:string,t:string,operator:string,a:string,right:string):
+    let typ=sirLLVMType(t)
+    let ops={"+":"add","-":"sub","*":"mul","/":"udiv","%":"urem","&":"and","|":"or","^":"xor","<<":"shl",">>":"lshr","==":"icmp eq","!=":"icmp ne","<":"icmp ult","<=":"icmp ule",">":"icmp ugt",">=":"icmp uge"}
+    var instruction=ops[operator]
+    if sirSignedFixed(t):
+        if operator=="/":
+            instruction="sdiv"
+        elif operator=="%":
+            instruction="srem"
+        elif operator==">>":
+            instruction="ashr"
+        elif operator=="<":
+            instruction="icmp slt"
+        elif operator=="<=":
+            instruction="icmp sle"
+        elif operator==">":
+            instruction="icmp sgt"
+        elif operator==">=":
+            instruction="icmp sge"
+    var b=right
+    if operator=="<<" || operator==">>":
+        let masked=name+".shift.count"
+        sirTargetEmit5(plan,7,masked,"and",typ,b,intToString(sirFixedWidth(t)-1))
+        b=masked
+    if operator=="/" || operator=="%":
+        var valid=name+".nonzero"
+        let safe=name+".divisor"
+        sirTargetEmit5(plan,7,valid,"icmp ne",typ,b,"0")
+        if sirSignedFixed(t):
+            let isMin=name+".min"
+            let isMinusOne=name+".minusone"
+            let overflow=name+".overflow"
+            let noOverflow=name+".nooverflow"
+            let both=name+".valid"
+            var minimum="-2147483648"
+            if t=="s8":
+                minimum="-128"
+            elif t=="s16":
+                minimum="-32768"
+            sirTargetEmit5(plan,7,isMin,"icmp eq",typ,a,minimum)
+            sirTargetEmit5(plan,7,isMinusOne,"icmp eq",typ,b,"-1")
+            sirTargetEmit5(plan,7,overflow,"and","i1",isMin,isMinusOne)
+            sirTargetEmit5(plan,7,noOverflow,"xor","i1",overflow,"true")
+            sirTargetEmit5(plan,7,both,"and","i1",valid,noOverflow)
+            valid=both
+        sirTargetEmit5(plan,8,safe,valid,typ,b,"1")
+        b=safe
+    sirTargetEmit5(plan,7,name,instruction,typ,a,b)
+
+
+fn sirValidFixedConst(typ:string,text:string)->bool:
+    if sirSignedFixed(typ):
+        if !sirValidInt(text):
+            return false
+        let n=parseInt(text)
+        if text!=intToString(n):
+            return false
+        if typ=="s8":
+            return n>=-128 && n<=127
+        if typ=="s16":
+            return n>=-32768 && n<=32767
+        return n>=-2147483648 && n<=2147483647
+    if len(text)==0 || (len(text)>1 && text[0]=="0"):
+        return false
+    for i in 0..len(text):
+        if text[i]<"0" || text[i]>"9":
+            return false
+    var limit="18446744073709551615"
+    if typ=="i8":
+        limit="255"
+    elif typ=="i16":
+        limit="65535"
+    elif typ=="i32":
+        limit="4294967295"
+    return len(text)<len(limit) || (len(text)==len(limit) && text<=limit)

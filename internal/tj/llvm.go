@@ -230,6 +230,9 @@ func foldPrimitive(e Expr) (any, bool) {
 		}
 		switch a := v.(type) {
 		case int64:
+			if x.Op == "~" {
+				return ^a, true
+			}
 			if x.Op == "-" {
 				return -a, true
 			}
@@ -257,6 +260,20 @@ func foldPrimitive(e Expr) (any, bool) {
 		if ai, ok := a.(int64); ok {
 			if bi, yes := b.(int64); yes {
 				switch x.Op {
+				case "&":
+					return ai & bi, true
+				case "|":
+					return ai | bi, true
+				case "^":
+					return ai ^ bi, true
+				case "<<":
+					if bi >= 0 && bi < 64 {
+						return ai << uint(bi), true
+					}
+				case ">>":
+					if bi >= 0 && bi < 64 {
+						return ai >> uint(bi), true
+					}
 				case "+":
 					return ai + bi, true
 				case "-":
@@ -372,6 +389,9 @@ func (g *llvmGen) inferNativeExprType(e Expr) string {
 		if x.Op == "!" && t == "i1" {
 			return "i1"
 		}
+		if x.Op == "~" && t == "i64" {
+			return t
+		}
 		if (x.Op == "+" || x.Op == "-") && (t == "i64" || t == "double") {
 			return t
 		}
@@ -391,7 +411,7 @@ func (g *llvmGen) inferNativeExprType(e Expr) string {
 			if a == "i64" || a == "double" {
 				return a
 			}
-		case "%":
+		case "%", "&", "|", "^", "<<", ">>":
 			if a == "i64" {
 				return a
 			}
@@ -732,6 +752,13 @@ func (g *llvmGen) nativeExpr(e Expr) (string, string, bool, error) {
 				return "", "", false, nil
 			}
 			return v, t, true, nil
+		case "~":
+			if t != "i64" {
+				return "", "", false, nil
+			}
+			v := g.tmp()
+			g.emit(fmt.Sprintf("%s = xor i64 %s, -1", v, a))
+			return v, t, true, nil
 		case "!":
 			if t != "i1" {
 				return "", "", false, nil
@@ -787,6 +814,13 @@ func (g *llvmGen) nativeExpr(e Expr) (string, string, bool, error) {
 				op = "fdiv"
 			} else if at == "i64" {
 				op = "sdiv"
+			}
+		case "&", "|", "^", "<<", ">>":
+			if at == "i64" {
+				op = map[string]string{"&": "and", "|": "or", "^": "xor", "<<": "shl", ">>": "ashr"}[x.Op]
+				if x.Op == "<<" || x.Op == ">>" {
+					b = g.legacyShiftCount(b, validLiteralShift(x.R))
+				}
 			}
 		case "%":
 			if at == "i64" {
@@ -1547,7 +1581,7 @@ func (g *llvmGen) stmt(s Stmt) error {
 			if !found {
 				return diag(x.At(), "undefined variable '%s'", n.S)
 			}
-			if nt := nativeType(g.findNameType(n)); g.typedEnabled && nt != "" && (x.Op == "=" || x.Op == "+=" || x.Op == "-=" || x.Op == "*=" || x.Op == "/=" || x.Op == "%=" || x.Op == "++" || x.Op == "--") {
+			if nt := nativeType(g.findNameType(n)); g.typedEnabled && nt != "" && (x.Op == "=" || x.Op == "+=" || x.Op == "-=" || x.Op == "*=" || x.Op == "/=" || x.Op == "%=" || x.Op == "++" || x.Op == "--" || isBitwiseAssignment(x.Op)) {
 				nv, vt, ok, er := g.nativeExpr(x.Value)
 				if er != nil {
 					return er
@@ -1572,12 +1606,15 @@ func (g *llvmGen) stmt(s Stmt) error {
 					if x.Op == "--" {
 						op = "-"
 					}
-					opcode := map[string]string{"+": "add", "-": "sub", "*": "mul", "/": "sdiv", "%": "srem"}[op]
+					opcode := map[string]string{"+": "add", "-": "sub", "*": "mul", "/": "sdiv", "%": "srem", "&": "and", "|": "or", "^": "xor", "<<": "shl", ">>": "ashr"}[op]
 					if nt == "double" {
 						opcode = map[string]string{"+": "fadd", "-": "fsub", "*": "fmul", "/": "fdiv"}[op]
 					}
 					if opcode == "" {
 						return diag(x.At(), "unsupported compound assignment %s for %s", x.Op, nt)
+					}
+					if opcode == "shl" || opcode == "ashr" {
+						nv = g.legacyShiftCount(nv, validLiteralShift(x.Value))
 					}
 					combined := g.tmp()
 					if nt == "i64" && (opcode == "sdiv" || opcode == "srem") {
@@ -2284,7 +2321,7 @@ func LLVMIRWithConfig(p *Program, cfg CompilerConfig) (string, error) {
 						}
 					}
 					if extended && cfg.ScalarReplace && cfg.PrivateObjects && sf.HasManagedRoots() {
-						sf = sf.PromoteTracedArrays()
+						sf = sf.PromoteExtendedArrays()
 					}
 					// The bounded virtual interpreter explicitly supports selected runtime
 					// operations on real rooted references. Keep other extended-graph

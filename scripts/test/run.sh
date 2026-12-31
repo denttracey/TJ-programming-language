@@ -54,6 +54,7 @@ if [ "$tier" != fast ]; then
     sh scripts/test/test-math-library.sh "$@"
     sh scripts/test/test-web-library.sh "$@"
     python3 tests/native_standard_libraries.py "$@"
+    python3 tests/native_crypto_words.py "$@"
     sh scripts/test/test-native-gui.sh "$@"
     python3 tests/native_gui_sanitizers.py "$@"
     sh scripts/test/test-native-torrent-gui.sh "$@"

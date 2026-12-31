@@ -22,21 +22,25 @@ def check(ir,enabled):
         assert '@tj_fn_privateRead(' not in body(ir,'localCalls') and '@tj_fn_privateWrite(' not in body(ir,'localCalls')
         assert '@tj_method_PrivateCounter_' not in body(ir,'localClass')
         assert '@tj_fn_readPrivateMap(' not in body(ir,'localMap')
-        # Typed arrays currently lower to tj_array_{int,bool,float}_fixed/*_raw rather than stack [3 x T].
+        # Raw private entry arrays use checked native stack slots. Escaping
+        # calls keep the heap constructor and original root lifetime.
         typed_arrays=[
-            ('localArray','@tj_array_int_fixed(',('@tj_array_index_int_raw(','@tj_array_set_int_raw(')),
-            ('dynamicArray','@tj_array_int_fixed(',('@tj_array_index_int_raw(',)),
-            ('dynamicMutation','@tj_array_int_fixed(',('@tj_array_index_int_raw(','@tj_array_set_int_raw(')),
-            ('dynamicBool','@tj_array_bool_fixed(',('@tj_array_index_bool_raw(',)),
-            ('dynamicFloat','@tj_array_float_fixed(',('@tj_array_index_float_raw(','@tj_array_set_float_raw(')),
-            ('privateArrayCall','@tj_array_int_fixed(',('@tj_fn_readPrivateArray(',)),
+            ('localArray','[4 x i64]',4),
+            ('dynamicArray','[3 x i64]',1),
+            ('dynamicMutation','[3 x i64]',5),
+            ('dynamicBool','[3 x i1]',1),
+            ('dynamicFloat','[3 x double]',2),
         ]
-        for name,ctor,ops in typed_arrays:
+        for name,layout,checks in typed_arrays:
             fn=body(ir,name)
-            for token in ('@tj_struct_fixed(','@tj_array_fixed(','@tj_map_fixed','@tj_int(','@tj_bool(','@tj_float(','@tj_setindex(','@tj_setfield('):
+            for token in ('@tj_struct_fixed(','@tj_array_fixed(','@tj_map_fixed','@tj_int(','@tj_bool(','@tj_float(','@tj_setindex(','@tj_setfield(','store ptr null, ptr %sir.root.'):
                 assert token not in fn,(name,token,fn)
-            assert ctor in fn and all(op in fn for op in ops),(name,'unexpected typed array lowering',fn)
-            assert '@tj_gc_poll()' in fn and '%sir.root.' in fn and 'store ptr null, ptr %sir.root.' in fn,(name,'lost poll or root clear',fn)
+            assert not re.search(r'call [^\n]*@tj_array_(?:\w+_fixed|(?:index|set)_\w+_raw)\(',fn),(name,fn)
+            assert 'alloca '+layout in fn and fn.count('call void @tj_check_array_bounds(')==checks,(name,fn)
+            assert fn.count('call i1 @tj_has_error(')>=checks and '@tj_gc_poll()' in fn and '%sir.root.' not in fn,(name,'lost checked access or unexpected root',fn)
+        fn=body(ir,'privateArrayCall')
+        assert '@tj_array_int_fixed(' in fn and '@tj_fn_readPrivateArray(' in fn,fn
+        assert '@tj_gc_poll()' in fn and 'store ptr null, ptr %sir.root.' in fn,fn
     else:
         # Some older scalar replacement paths may remove constant-only arrays.
         for name,token in [('localPair','@tj_struct_fixed('),('localClass','@tj_struct_fixed('),('dynamicArray','@tj_array_int_fixed('),('dynamicMutation','@tj_array_int_fixed('),('localMap','@tj_map_fixed')]:

@@ -1085,6 +1085,8 @@ V *tj_unary(char *op, V *a) {
         return tj_bool(!tj_truth(a));
     if (!strcmp(op, "-"))
         return a->tag == F ? tj_float(-a->x.f) : tj_int(tj_wrap_i64(0 - (uint64_t)a->x.i));
+    if (!strcmp(op, "~") && a->tag == I)
+        return tj_int(tj_wrap_i64(~(uint64_t)a->x.i));
     return tj_null();
 }
 static int eq(V *a, V *b) {
@@ -1134,6 +1136,19 @@ V *tj_error_message(V *error) {
     return error->x.error.message;
 }
 
+/* Unsigned formatting is the only managed boundary for unsigned scalars. */
+V *tj_uint_to_string(uint64_t value) {
+    char text[32];
+    int n = snprintf(text, sizeof text, "%llu", (unsigned long long)value);
+    return tj_string_copy(text, (size_t)n);
+}
+
+V *tj_sint_to_string(int64_t value) {
+    char text[32];
+    int n = snprintf(text, sizeof text, "%lld", (long long)value);
+    return tj_string_copy(text, (size_t)n);
+}
+
 /* Native scalar arithmetic allocates only when raising a checked error. */
 int64_t tj_int_div(int64_t a, int64_t b) {
     if (!b) {
@@ -1164,7 +1179,12 @@ enum {
     TJ_OP_SUB = 8,
     TJ_OP_MUL = 9,
     TJ_OP_DIV = 10,
-    TJ_OP_REM = 11
+    TJ_OP_REM = 11,
+    TJ_OP_BIT_AND = 12,
+    TJ_OP_BIT_OR = 13,
+    TJ_OP_BIT_XOR = 14,
+    TJ_OP_SHL = 15,
+    TJ_OP_ASHR = 16
 };
 static int tj_binary_decode(const char *op) {
     if (!op || !op[0])
@@ -1198,11 +1218,38 @@ static int tj_binary_decode(const char *op) {
         return TJ_OP_DIV;
     case 37:
         return TJ_OP_REM;
+    case 38:
+        return TJ_OP_BIT_AND;
+    case 124:
+        return TJ_OP_BIT_OR;
+    case 94:
+        return TJ_OP_BIT_XOR;
+    case 15420:
+        return TJ_OP_SHL;
+    case 15934:
+        return TJ_OP_ASHR;
     default:
         return 0;
     }
 }
 V *tj_binary_opcode(int op, V *a, V *b) {
+    if (op >= TJ_OP_BIT_AND && op <= TJ_OP_ASHR) {
+        if (a->tag != I || b->tag != I)
+            return tj_builtin_error("TypeMismatch", "bitwise operators require int operands");
+        uint64_t x = (uint64_t)a->x.i, y = (uint64_t)b->x.i;
+        if (op == TJ_OP_BIT_AND)
+            return tj_int(tj_wrap_i64(x & y));
+        if (op == TJ_OP_BIT_OR)
+            return tj_int(tj_wrap_i64(x | y));
+        if (op == TJ_OP_BIT_XOR)
+            return tj_int(tj_wrap_i64(x ^ y));
+        if (y >= 64)
+            return tj_builtin_error("ShiftOutOfRange", "shift count must be between 0 and 63");
+        if (op == TJ_OP_SHL)
+            return tj_int(tj_wrap_i64(x << y));
+        /* Explicit sign extension, avoiding implementation-defined signed shifts. */
+        return tj_int(tj_wrap_i64(a->x.i < 0 ? ~(~x >> y) : x >> y));
+    }
     if (op == TJ_OP_EQ)
         return tj_bool(eq(a, b));
     if (op == TJ_OP_NE)

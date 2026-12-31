@@ -10,6 +10,84 @@ Source is UTF-8 text, with indentation increasing by four columns (tabs advance 
 
 `int` and `int64` denote the same signed 64-bit integer type. `float64` and `float` denote the same binary64 floating point type. `bool`, `string`, `bytes`, `bytearray`, `Task`, `Error`, `any`, and `void` are distinct. Arrays `[]T` and maps `map[K]V` are mutable reference aggregates. Named structs, classes, interfaces, traits and payload-bearing enums are supported. Mutable array references are invariant: neither `[]string` to `[]any` nor `[]any` to `[]int` is implicit. Fresh untyped array literals can be checked contextually against their destination element type; explicitly typed literals check each element. Numeric operators accept canonical numeric aliases; implicit integer-to-float scalar compatibility remains. Ordinary native signed 64-bit addition, subtraction, multiplication and unary negation wrap modulo 2^64, interpreted as signed two's complement. Integer comparisons are exact. Native division truncates toward zero; INT64_MIN / -1 wraps to INT64_MIN and the remainder is zero. Native integer division or remainder by zero throws an `Error` with code `DivisionByZero` and message `division by zero`. Floating-point division follows IEEE-754 in native execution. `parseInt(string)` accepts an optional ASCII sign and one or more ASCII decimal digits, consumes the complete string, and throws for invalid syntax, embedded NUL, whitespace or values outside the signed 64-bit range. `toInt(string)` is a deprecated alias for `parseInt`. `mapInt(map,key)` accepts an existing integer or valid decimal string and throws on absent keys, malformed values, other runtime types or range errors. Use `mapGet` with an explicit default when absence is valid. Validate bounds before performing arithmetic on sizes, offsets and counts. `any` is dynamically typed. `isInt`, `isFloat`, `isBool`, `isString`, `isBytes`, `isBytearray` check the exact runtime tag; corresponding `asInt`, `asFloat`, `asBool`, `asString`, `asBytes`, `asBytearray` return the checked value or throw. `isType(value, "Name")` and `asType(value, "Name")` require a literal concrete primitive, `Task`, `Error`, or a declared struct/class name. Nominal matches are exact, not subtype tests. Erased array/map element types and interfaces/traits cannot be checked by these operations. No automatic flow narrowing is implied.
 
+### Bitwise operators
+
+TJ supports `&`, `|`, `^`, `~`, `<<` and
+`>>`, and the compound assignments `&=`, `|=`, `^=`, `<<=` and `>>=`.
+For ordinary 64-bit signed operations, operands must be `int` or its alias
+`int64`; results have type `int`. Other fixed-width operations follow the rules below. No implicit
+conversion from float, bool, `any`, strings or aggregates is allowed.
+Binary operators associate left-to-right.
+From tightest to loosest, precedence is postfix calls/index/member access,
+unary `-`/`!`/`~`, `*`/`/`/`%`, `+`/`-`, `<<`/`>>`, relational
+comparisons, equality, `&`, `^`, `|`, `&&`, `||`. Use parentheses
+for tests such as `(flags & mask) != 0`. Compound assignments retain
+ordinary assignment target and mutability rules. The `&` separator in
+generic interface constraints is unchanged.
+
+Ordinary signed 64-bit bitwise operations work on the two's-complement representation.
+`~` complements all 64 bits; left shift discards bits beyond bit 63, and
+right shift is arithmetic (sign-extending). The left operand is evaluated
+once before the right operand, including for invalid counts. A count below
+0 or above 63 throws an `Error` with code `ShiftOutOfRange` and message
+`shift count must be between 0 and 63`. Invalid compound shifts do not
+store a result. Aggregate receiver and index expressions are evaluated
+once according to ordinary compound-assignment rules.
+
+Both native compilers lower ordinary signed 64-bit bitwise operations to unboxed LLVM
+`i64` instructions. Dynamic shift counts are guarded before use;
+the exceptional edge alone constructs the error. No heap allocation is
+required by scalar bitwise operations on valid inputs. Standard boxing or
+aggregate storage may still be needed at value boundaries.
+
+### Fixed-width integer scalars
+
+The unsigned types are `uint8`, `uint16`, `uint32`, and `uint64`. The signed
+types are `int8`, `int16`, `int32`, and the existing `int` / `int64` alias.
+Locals, including zero-initialized mutable locals, and direct function
+parameters and returns use native LLVM `i8`, `i16`, `i32`, or `i64` at
+the declared width, without scalar boxes.
+
+Construct a value explicitly, for example `uint8(255)` or `int16(-12)`.
+Narrowing retains the low bits modulo 2^width, interpreted at the target
+signedness. Widening zero-extends an unsigned source and sign-extends a signed
+source, including when converting to a wider type of the other signedness.
+Same-width conversions reinterpret the bit pattern. `int(u)` zero-extends
+narrow unsigned values and interprets a `uint64` bit pattern as signed two's
+complement; `int(s)` sign-extends narrow signed values. Decimal literals
+remain signed; use `uint64(-1)` to construct the maximum unsigned 64-bit
+value. No implicit conversions between widths or signedness are provided.
+
+Addition, subtraction, multiplication, negation and left shift wrap modulo
+2^width. Comparisons, division and remainder follow the declared signedness.
+Signed division truncates toward zero; MIN / -1 wraps to MIN with remainder
+zero. Division or remainder by zero throws `DivisionByZero`. Complement and
+binary bitwise operations work at the declared width. Right shift zero-fills
+unsigned values and sign-extends signed values. Binary operands must have the
+same fixed-width type, except shift counts, which must be signed `int` (or
+`int64`) in the range 0 through width−1. Invalid shifts throw
+`ShiftOutOfRange` with the width-specific limit and do not update a compound
+assignment target. Operands evaluate once in left-to-right order. Native
+operations on valid scalar inputs require no heap allocation. `print`,
+`println`, `printError` and `toString` format the full signed or unsigned
+decimal value.
+
+This scalar-only preview does not provide fixed-width managed aggregate fields,
+array/map elements, module globals, dynamic `any` boxing/casts, task
+arguments or thrown values. Generic instantiations that require managed
+fixed-width storage are therefore unsupported as well. Existing signed range
+bounds and signed-only library APIs are unchanged. Use an explicit conversion
+where signed storage or a signed API is intended.
+
+```tj
+fn main():
+    let mask = uint32(-1)
+    let low = uint8(255) + uint8(1)
+    println(mask >> 1, low, uint64(-1))
+    println(int8(127) + int8(1), int32(int8(-12)))
+```
+
+
 ### Brace literals
 
 Struct literals such as `Point{x: 1, y: 2}`, typed slice literals such as

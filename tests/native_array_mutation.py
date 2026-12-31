@@ -18,8 +18,9 @@ SITES = {'mutate': (2, 1), 'overwrite': (2, 2), 'aliasMutate': (2, 1),
 STACK_CHECKS = ('dynamicWrite', 'badWrite', 'branchWrite')
 # The strict private-object pass can eliminate nonescaping arrays locally or
 # promote checked accesses to stack slots. Loop-local and escaping arrays
-# retain storage in the boxed-array ablation.
-BOXED_RETAINED = ('loopMutate', 'escapeWrite')
+# retain storage; raw private entry arrays now use the same checked
+# stack representation as the boxed-array private-object proof.
+HEAP_RETAINED = ('loopMutate', 'escapeWrite')
 
 
 def run(args, env=BASE):
@@ -52,10 +53,10 @@ with tempfile.TemporaryDirectory(prefix='tj-array-mutation-') as d:
                 body = bodies[name]
                 context = (compiler, roots, profile, raw, name)
                 reference = name == 'stringWrite'
-                if profile == '-O3' and (reference or (raw == '0' and name not in BOXED_RETAINED)):
+                if profile == '-O3' and (reference or name not in HEAP_RETAINED):
                     # No heap array or generic/raw array accesses may survive.
                     assert not re.search(r'\bcall [^\n]*@tj_(?:array_(?:\w+_)?fixed|(?:parallel_)?(?:setindex|index(?:_int)?)|array_(?:set|index)_\w+_raw)\(', body), (context, body)
-                    if name in STACK_CHECKS:
+                    if not reference and (raw == '1' or name in STACK_CHECKS):
                         assert re.search(r'alloca \[3 x i64\]', body), (context, body)
                         assert calls(body, 'tj_check_array_bounds') == reads + writes, (context, body)
                         assert calls(body, 'tj_has_error') >= reads + writes, (context, body)

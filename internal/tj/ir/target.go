@@ -143,7 +143,7 @@ func (f *Function) targetScalarLeafAllowPoll(allowPoll bool) bool {
 				if in.Type() != Bool {
 					return false
 				}
-			case Add, Sub, Mul, Neg, Div, Rem:
+			case Add, Sub, Mul, Neg, Div, Rem, BitAnd, BitOr, BitXor, Shl, AShr:
 				if in.Type() != Int {
 					return false
 				}

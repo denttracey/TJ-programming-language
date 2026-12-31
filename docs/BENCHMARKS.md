@@ -252,3 +252,61 @@ are scoped counters, not isolated timing measurements or qualification of
 the historical R56 benchmark. Direct map indexing, insertion and dynamic
 or retaining operations may still require boxes. The collector policy,
 publication barrier and shared destination synchronization are unchanged.
+
+## R56.1 Phase 2 crypto preview (Linux observation)
+
+Measured 2026-12-31 on the shared Linux x86-64 workspace (kernel 6.18.64,
+Clang 19.1.7); both library versions were built with the same rebuilt
+Phase 1D Stage 2 compiler (SHA-256
+`592fe90f3db9944f37c98edc9a2c742b645e955a74e86414876d566e5c02e340`).
+The baseline is the Phase 1D library before the Phase 2 crypto rewrite.
+One process hashes a 16 KiB input four times (MD5/SHA-256), or seals it
+once (AES-128-GCM, empty AAD). Every before/after output matched. With
+generational GC and `TJ_REQUIRE_GC=1`, timings are medians of seven
+alternating paired runs without profiling; counts are from a separate
+profiled run per variant.
+
+| Workload | Before median (ms) | After median (ms) | Managed requests before / after | Requested payload bytes before / after |
+|---|---:|---:|---:|---:|
+| MD5 x4 | 151.971 | 34.854 | 1,644,971 / 329,087 | 92,403,782 / 18,708,834 |
+| SHA-256 x4 | 1020.769 | 48.651 | 7,697,900 / 329,160 | 431,108,114 / 18,452,966 |
+| AES-128-GCM x1 | 1342.672 | 573.801 | 91,359 / 87,259 | 4,880,117 / 4,699,717 |
+
+Host isolation is not established; these measurements are scoped
+development observations, not isolated release qualification or C
+performance comparisons. No historical baseline was relabeled. Digest
+schedules still use managed signed arrays, since fixed-width aggregate
+storage is outside this phase. These results are not a cryptographic
+side-channel audit.
+
+## R56.1 Phase 3 temporary-allocation preview (Linux observation)
+
+Measured 2026-12-31 on the same shared Linux x86-64 workspace (kernel
+6.18.64, Clang 19.1.7). Both versions use the identical Phase 2 library and
+runtime, strict `-O3`, generational GC and `TJ_REQUIRE_GC=1`. The only
+compiler change is Phase 3: the Phase 2 Stage 2 executable SHA-256
+`592fe90f3db9944f37c98edc9a2c742b645e955a74e86414876d566e5c02e340`
+versus Phase 3 Stage 2 (identical to its rebuild)
+`26425c1cc64a7777958b6e6dfecc139a3637ef9eba4add43fb3d05839c331290`.
+Timings are medians of seven alternating paired unprofiled runs; managed
+allocation and collection counts are from a separate profiled run per
+variant. All outputs matched. The synthetic workload performs 100,000
+iterations of byte indexing and a small private scalar-array helper.
+The crypto workload uses a 16 KiB input, with the same repetition counts
+as the preceding Phase 2 measurement.
+
+| Workload | Before median (ms) | After median (ms) | Managed requests before / after | Requested payload bytes before / after | GC collection calls before / after |
+|---|---:|---:|---:|---:|---:|
+| Synthetic temporary churn | 124.687 | 22.384 | 300,009 / 9 | 13,600,460 / 460 | 6 / 0 |
+| MD5 x4 | 60.619 | 18.536 | 329,087 / 119 | 18,708,833 / 286,337 | 8 / 0 |
+| SHA-256 x4 | 76.779 | 32.169 | 329,160 / 200 | 18,452,965 / 31,205 | 8 / 0 |
+| AES-128-GCM x1 | 496.877 | 495.246 | 87,259 / 21,627 | 4,699,716 / 1,024,324 | 2 / 0 |
+
+These are shared-host development observations, not isolated release
+qualification or comparisons against C. AES-GCM does not show a clear
+timing improvement. Its runtime writer-wait call count remains 6,217;
+the MD5 and SHA-256 counts also remain unchanged. The synthetic helper
+retains conservative GC polls, including additional emitted sites for
+fallible stack bounds checks (six before versus twelve after in Stage 2).
+No collector or safepoint policy change, poll-free claim for that helper,
+or new cryptographic security qualification is made.

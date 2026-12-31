@@ -131,6 +131,8 @@ fn sirSourceTypeID(ast: ASTStore, id: int, registry: SIRRegistry) -> string:
         return ""
     # Nominal object ABI names remain a serialization bridge.
     let typ=astTypeName(ast,id)
+    if sirFixedType(typ)!="":
+        return sirFixedType(typ)
     if typ=="Task" || typ=="Error":
         return sirRuntimeType(typ)
     if len(typ)>4096:
@@ -421,9 +423,15 @@ fn sirRuntimeCall(ast:ASTStore,f:SIRFunction,bindings:SIRBindings,edges:int,edge
         var i=1
         while i<edgeCount:
             let want=sirRuntimeOperandType(name,types,len(types),spec)
-            let value=sirExprAs(ast,f,bindings,astEdgeGet(ast,edges,i),cursor,depth+1,want)
+            var value=sirExprAs(ast,f,bindings,astEdgeGet(ast,edges,i),cursor,depth+1,want)
             if !sirValueType(sirExprType(f,value)):
                 return sirUnsupported()
+            if sirFixedWidth(sirExprType(f,value))>0:
+                if name!="print" && name!="println" && name!="printError" && name!="toString":
+                    return sirUnsupported()
+                value=sirExprResult(f,sirRead1(f,cursor.block,"string",sirOpFixedText(),"",sirExprID(value)),"string")
+                if name=="toString":
+                    return value
             if len(types)==0:
                 rawMap=sirRawMapCall(name,sirExprType(f,value))
             if rawMap!="":
@@ -500,6 +508,23 @@ fn sirExpr(ast: ASTStore, f: SIRFunction, bindings: SIRBindings, e: int, cursor:
         let value = sirExpr(ast, f, bindings, astEdgeGet(ast,edges, 0), cursor, depth + 1)
         if ast.texts[e]=="__tj_numeric_map_key_float" && sirExprType(f,value)=="i64":
             return sirExprResult(f,sirEmit1(f,cursor.block,"double", sirOpSitofp(),"", sirExprID(value)),"double")
+        let fixedType=sirExprType(f,value)
+        if sirFixedWidth(fixedType)>0:
+            if ast.texts[e]=="+":
+                return value
+            if ast.texts[e]=="~" || ast.texts[e]=="-":
+                var literal="0"
+                var op="-"
+                if ast.texts[e]=="~":
+                    literal="-1"
+                    op="^"
+                let raw=sirEmit0(f,cursor.block,"i64",sirOpConst(),literal)
+                let v=sirEmit1(f,cursor.block,fixedType,sirOpIntegerCast(),"",raw)
+                return sirFixedBinary(f,cursor,fixedType,op,v,sirExprID(value),false)
+            return sirUnsupported()
+        if ast.texts[e]=="~" && sirExprType(f,value)=="i64":
+            let all=sirEmit0(f,cursor.block,"i64",sirOpConst(),"-1")
+            return sirExprResult(f,sirEmit2(f,cursor.block,"i64",sirOpBitXor(),"",sirExprID(value),all),"i64")
         if ast.texts[e] == "!" && sirExprType(f,value) == "i1":
             let id = sirEmit1(f, cursor.block, "i1", sirOpNot(), "", sirExprID(value))
             return sirExprResult(f,id,"i1")
@@ -532,6 +557,15 @@ fn sirExpr(ast: ASTStore, f: SIRFunction, bindings: SIRBindings, e: int, cursor:
             cursor.block = join
             let id = sirEmitPhi2(f, join, "i1", sirExprID(left), sirExprID(right), leftBlock, rightBlock)
             return sirExprResult(f,id,"i1")
+        if bitwiseBinary(ast.texts[e]):
+            let left=sirExpr(ast,f,bindings,astEdgeGet(ast,edges,0),cursor,depth+1)
+            let right=sirExpr(ast,f,bindings,astEdgeGet(ast,edges,1),cursor,depth+1)
+            if sirFixedWidth(sirExprType(f,left))>0:
+                return sirFixedBinary(f,cursor,sirExprType(f,left),ast.texts[e],sirExprID(left),sirExprID(right),sirFixedLiteralShift(ast,astEdgeGet(ast,edges,1),sirExprType(f,left)))
+            if sirExprType(f,left)!="i64" || sirExprType(f,right)!="i64":
+                return sirUnsupported()
+            let id=sirBitwise(f,cursor,ast.texts[e],sirExprID(left),sirExprID(right),sirValidLiteralShift(ast,astEdgeGet(ast,edges,1)))
+            return sirExprResult(f,id,"i64")
         var op = 0
         if ast.texts[e] == "+":
             op = sirOpAdd()
@@ -558,6 +592,11 @@ fn sirExpr(ast: ASTStore, f: SIRFunction, bindings: SIRBindings, e: int, cursor:
         if op == 0:
             return sirUnsupported()
         var left = sirExpr(ast, f, bindings, astEdgeGet(ast,edges, 0), cursor, depth + 1)
+        if sirFixedWidth(sirExprType(f,left))>0:
+            let right=sirExpr(ast,f,bindings,astEdgeGet(ast,edges,1),cursor,depth+1)
+            if sirExprType(f,right)!=sirExprType(f,left):
+                return sirUnsupported()
+            return sirFixedBinary(f,cursor,sirExprType(f,left),ast.texts[e],sirExprID(left),sirExprID(right),false)
         if f.signatures.extended && (op == sirOpEq() || op == sirOpNe()):
             let right=sirExpr(ast,f,bindings,astEdgeGet(ast,edges,1),cursor,depth+1)
             if !sirValueType(sirExprType(f,left)) || !sirValueType(sirExprType(f,right)):
@@ -711,7 +750,7 @@ fn sirExpr(ast: ASTStore, f: SIRFunction, bindings: SIRBindings, e: int, cursor:
             return sirUnsupported()
         var literal=""
         var boxed=sirExprID(index)
-        if f.signatures.rawArrays && op==sirOpArrayRead() && sirArrayElem(sirExprType(f,array))==elem && (sirScalarType(elem) || (f.signatures.rawRefIndex && sirManagedType(elem))):
+        if f.signatures.rawArrays && op==sirOpArrayRead() && sirRawIndexable(sirExprType(f,array),elem) && (sirScalarType(elem) || (f.signatures.rawRefIndex && sirManagedType(elem))):
             literal="raw"
         else:
             boxed=sirStorage(f,cursor.block,index)
@@ -787,6 +826,19 @@ fn sirExpr(ast: ASTStore, f: SIRFunction, bindings: SIRBindings, e: int, cursor:
         return sirExprResult(f,id,sirSignatureResult(method.signature))
     if expressionKind == kindCall() && edgeCount > 0 && compilerPackedGet(ast.kinds, astEdgeGet(ast,edges, 0)) == kindName():
         let name = ast.texts[astEdgeGet(ast,edges, 0)]
+        var dest=sirFixedType(name)
+        if dest!="" || name=="int" || name=="int64":
+            if edgeCount!=2:
+                return sirUnsupported()
+            let v=sirExpr(ast,f,bindings,astEdgeGet(ast,edges,1),cursor,depth+1)
+            let fromType=sirExprType(f,v)
+            if sirIntegerWidth(fromType)==0:
+                return sirUnsupported()
+            if dest=="":
+                dest="i64"
+            if dest==fromType:
+                return v
+            return sirExprResult(f,sirEmit1(f,cursor.block,dest,sirOpIntegerCast(),"",sirExprID(v)),dest)
         if f.signatures.extended && name=="spawn" && edgeCount==3:
             let worker=astEdgeGet(ast,edges,1)
             if compilerPackedGet(ast.kinds,worker)!=kindName():
@@ -931,7 +983,44 @@ fn sirBlockLimit(extended:bool)->int:
         return 2048
     return 256
 
-fn sirCompound(f:SIRFunction,block:int,typ:string,old:int,value:int,operator:string)->int:
+# The raw shift op masks the count at rendering. This separate native
+# guard raises an ordinary Error only on the invalid edge.
+fn sirValidLiteralShift(ast:ASTStore,e:int)->bool:
+    if compilerPackedGet(ast.kinds,e)!=kindNumber() || !sirValidInt(ast.texts[e]):
+        return false
+    let count=parseInt(ast.texts[e])
+    return count>=0 && count<64
+
+fn sirBitwise(f:SIRFunction,cursor:SIRCursor,operator:string,a:int,b:int,literalShift:bool)->int:
+    var op=sirOpBitXor()
+    if operator=="&":
+        op=sirOpBitAnd()
+    elif operator=="|":
+        op=sirOpBitOr()
+    elif operator=="<<":
+        op=sirOpShl()
+    elif operator==">>":
+        op=sirOpAShr()
+    if (op==sirOpShl() || op==sirOpAShr()) && !literalShift:
+        let mask=sirEmit0(f,cursor.block,"i64",sirOpConst(),"63")
+        let masked=sirEmit2(f,cursor.block,"i64",sirOpBitAnd(),"",b,mask)
+        let valid=sirEmit2(f,cursor.block,"i1",sirOpEq(),"",b,masked)
+        let good=sirAddBlock(f)
+        let invalid=sirAddBlock(f)
+        sirCond(f,cursor.block,valid,good,invalid)
+        let code=sirRead0(f,invalid,"string",sirOpStringNew(),"ShiftOutOfRange")
+        let message=sirRead0(f,invalid,"string",sirOpStringNew(),"shift count must be between 0 and 63")
+        sirRead2(f,invalid,"unit",sirOpRuntimeCall(),"raiseError",code,message)
+        sirBranch(f,invalid,good)
+        cursor.block=good
+    return sirEmit2(f,cursor.block,"i64",op,"",a,b)
+
+fn sirCompound(f:SIRFunction,cursor:SIRCursor,typ:string,old:int,value:int,operator:string,literalShift:bool)->int:
+    let block=cursor.block
+    if bitwiseAssignment(operator):
+        if typ!="i64":
+            return -1
+        return sirBitwise(f,cursor,substr(operator,0,len(operator)-1),old,value,literalShift)
     if typ=="string" && operator=="+=":
         return sirRead2(f,block,typ,sirOpStringBinary(),"+",old,value)
     var op=0
@@ -1001,6 +1090,20 @@ fn sirStatements(ast: ASTStore, f: SIRFunction, bindings: SIRBindings, body: int
                     return sirBadStatement(ast,f,s)
                 let bindingType=bindings.types[at]
                 let bindingID=sirBindingID(bindings,at)
+                if sirFixedWidth(bindingType)>0 && ast.texts[s]!="=":
+                    let rhs=sirExpr(ast,f,bindings,astEdgeGet(ast,edges,1),cursor,0)
+                    var right=sirExprID(rhs)
+                    var op=substr(ast.texts[s],0,len(ast.texts[s])-1)
+                    if ast.texts[s]=="++" || ast.texts[s]=="--":
+                        right=sirEmit1(f,cursor.block,bindingType,sirOpIntegerCast(),"",right)
+                        op="+"
+                        if ast.texts[s]=="--":
+                            op="-"
+                    let old=sirEmit1(f,cursor.block,bindingType,sirOpLoad(),"",bindingID)
+                    let v=sirFixedBinary(f,cursor,bindingType,op,old,right,sirFixedLiteralShift(ast,astEdgeGet(ast,edges,1),bindingType))
+                    sirEmit2(f,cursor.block,"void",sirOpStore(),"",bindingID,sirExprID(v))
+                    i+=1
+                    continue
                 let value = sirExprAs(ast, f, bindings, astEdgeGet(ast,edges, 1), cursor, 0,bindingType)
                 if sirExprType(f,value) != bindingType:
                     return sirBadStatement(ast,f,s)
@@ -1015,21 +1118,10 @@ fn sirStatements(ast: ASTStore, f: SIRFunction, bindings: SIRBindings, body: int
                     i+=1
                     continue
                 if ast.texts[s] != "=":
-                    var op = 0
-                    if ast.texts[s] == "+=" || ast.texts[s] == "++":
-                        op = sirOpAdd()
-                    elif ast.texts[s] == "-=" || ast.texts[s] == "--":
-                        op = sirOpSub()
-                    elif ast.texts[s] == "*=":
-                        op = sirOpMul()
-                    elif ast.texts[s] == "/=":
-                        op = sirOpDiv()
-                    elif ast.texts[s] == "%=":
-                        op = sirOpRem()
-                    if op == 0 || bindingType == "i1" || (op == sirOpRem() && bindingType != "i64"):
-                        return sirBadStatement(ast,f,s)
                     let old = sirEmit1(f, cursor.block, bindingType, sirOpLoad(), "", bindingID)
-                    id = sirEmit2(f, cursor.block, bindingType, op, "", old, id)
+                    id=sirCompound(f,cursor,bindingType,old,id,ast.texts[s],bitwiseAssignment(ast.texts[s]) && sirValidLiteralShift(ast,astEdgeGet(ast,edges,1)))
+                    if id<0:
+                        return sirBadStatement(ast,f,s)
                 sirEmit2(f, cursor.block, "void", sirOpStore(), "", bindingID, id)
         elif statementKind == kindAssign() && edgeCount == 2 && (ast.texts[s] == "=" || f.signatures.extended):
             let target = astEdgeGet(ast,edges, 0)
@@ -1043,7 +1135,7 @@ fn sirStatements(ast: ASTStore, f: SIRFunction, bindings: SIRBindings, body: int
                     return sirBadStatement(ast,f,s)
                 if ast.texts[s]!="=":
                     let old=sirRead1(f,cursor.block,typ,sirOpFieldRead(),ast.texts[target],sirExprID(obj))
-                    let updated=sirCompound(f,cursor.block,typ,old,sirExprID(value),ast.texts[s])
+                    let updated=sirCompound(f,cursor,typ,old,sirExprID(value),ast.texts[s],bitwiseAssignment(ast.texts[s]) && sirValidLiteralShift(ast,astEdgeGet(ast,edges,1)))
                     if updated<0:
                         return sirBadStatement(ast,f,s)
                     value=sirExprResult(f,updated,sirExprType(f,value))
@@ -1080,7 +1172,7 @@ fn sirStatements(ast: ASTStore, f: SIRFunction, bindings: SIRBindings, body: int
                     if op==sirOpArrayWrite():
                         read=sirOpArrayRead()
                     let old=sirRead2(f,cursor.block,elem,read,literal,sirExprID(obj),kb)
-                    let updated=sirCompound(f,cursor.block,elem,old,sirExprID(value),ast.texts[s])
+                    let updated=sirCompound(f,cursor,elem,old,sirExprID(value),ast.texts[s],bitwiseAssignment(ast.texts[s]) && sirValidLiteralShift(ast,astEdgeGet(ast,edges,1)))
                     if updated<0:
                         return sirBadStatement(ast,f,s)
                     value=sirExprResult(f,updated,sirExprType(f,value))
@@ -1556,3 +1648,38 @@ fn sirPruneUnreachable(f:SIRFunction)->bool:
     f.typeArena=out.typeArena
     f.nextID=out.nextID
     return true
+
+
+fn sirFixedLiteralShift(ast:ASTStore,e:int,t:string)->bool:
+    if compilerPackedGet(ast.kinds,e)!=kindNumber() || !sirValidInt(ast.texts[e]):
+        return false
+    let count=parseInt(ast.texts[e])
+    return count>=0 && count<sirFixedWidth(t)
+
+fn sirFixedGuard(f:SIRFunction,cursor:SIRCursor,valid:int,code:string,message:string):
+    let good=sirAddBlock(f)
+    let invalid=sirAddBlock(f)
+    sirCond(f,cursor.block,valid,good,invalid)
+    let c=sirRead0(f,invalid,"string",sirOpStringNew(),code)
+    let m=sirRead0(f,invalid,"string",sirOpStringNew(),message)
+    sirRead2(f,invalid,"unit",sirOpRuntimeCall(),"raiseError",c,m)
+    sirBranch(f,invalid,good)
+    cursor.block=good
+
+fn sirFixedBinary(f:SIRFunction,cursor:SIRCursor,t:string,op:string,a:int,right:int,literalShift:bool)->int:
+    var b=right
+    if op=="<<" || op==">>":
+        if !literalShift:
+            let mask=sirEmit0(f,cursor.block,"i64",sirOpConst(),intToString(sirFixedWidth(t)-1))
+            let masked=sirEmit2(f,cursor.block,"i64",sirOpBitAnd(),"",b,mask)
+            let valid=sirEmit2(f,cursor.block,"i1",sirOpEq(),"",b,masked)
+            sirFixedGuard(f,cursor,valid,"ShiftOutOfRange","shift count must be between 0 and "+intToString(sirFixedWidth(t)-1))
+        b=sirEmit1(f,cursor.block,t,sirOpIntegerCast(),"",b)
+    if op=="/" || op=="%":
+        let zero=sirEmit0(f,cursor.block,t,sirOpConst(),"0")
+        let valid=sirEmit2(f,cursor.block,"i1",sirOpFixedBinary(),"!=",b,zero)
+        sirFixedGuard(f,cursor,valid,"DivisionByZero","division by zero")
+    var result=t
+    if sirFixedCompare(op):
+        result="i1"
+    return sirExprResult(f,sirEmit2(f,cursor.block,result,sirOpFixedBinary(),op,a,b),result)

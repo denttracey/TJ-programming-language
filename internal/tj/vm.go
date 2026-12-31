@@ -357,13 +357,24 @@ func (v *VM) run(code []Instruction, frame TJValue) (TJValue, error) {
 					}
 					z = FloatValue(float64(x.I))
 				case "-":
-					if x.Tag == ValueInt {
+					if fixedVMWidth(x.Tag) > 0 {
+						z = fixedVMValue(x.Tag, 0-uint64(x.I))
+					} else if x.Tag == ValueInt {
 						z = IntValue(-x.I)
 					} else if x.Tag == ValueFloat {
 						z = FloatValue(-x.F)
 					} else {
 						return NullValue(), diag(in.P, "operator - requires a number")
 					}
+				case "~":
+					if fixedVMWidth(x.Tag) > 0 {
+						z = fixedVMValue(x.Tag, ^uint64(x.I))
+						break
+					}
+					if x.Tag != ValueInt {
+						return NullValue(), diag(in.P, "operator ~ requires int")
+					}
+					z = IntValue(^x.I)
 				case "!":
 					if x.Tag != ValueBool {
 						return NullValue(), diag(in.P, "operator ! requires bool")
@@ -674,6 +685,9 @@ func (v *VM) run(code []Instruction, frame TJValue) (TJValue, error) {
 	}
 }
 func (v *VM) call(name string, args []TJValue, p Pos) (TJValue, error) {
+	if fixedSource(name) || name == "int" || name == "int64" {
+		return fixedVMConvert(name, args, p)
+	}
 	switch name {
 	case "compilerPublishArtifact":
 		if len(args) != 3 || args[0].Tag != ValueString || args[1].Tag != ValueString || args[2].Tag != ValueBool {
@@ -2713,6 +2727,30 @@ func (v *VM) InternedStringCount() int     { _, _, _, _, n := v.memory.Stats(); 
 func (v *VM) CollectGarbage()              { v.memory.Collect(v.roots(nil)) }
 func (v *VM) StringValue(s string) TJValue { return v.memory.StringValue(s) }
 func applyTJBinary(op string, a, b TJValue, m *TJMemory) (TJValue, error) {
+	if fixedVMWidth(a.Tag) > 0 || fixedVMWidth(b.Tag) > 0 {
+		return applyFixedVM(op, a, b, m)
+	}
+	if isBitwiseBinary(op) {
+		if a.Tag != ValueInt || b.Tag != ValueInt {
+			return NullValue(), fmt.Errorf("operator %s requires int operands", op)
+		}
+		switch op {
+		case "&":
+			return IntValue(a.I & b.I), nil
+		case "|":
+			return IntValue(a.I | b.I), nil
+		case "^":
+			return IntValue(a.I ^ b.I), nil
+		case "<<", ">>":
+			if b.I < 0 || b.I >= 64 {
+				return vmRuntimeError(m, shiftErrorCode, shiftErrorMessage)
+			}
+			if op == "<<" {
+				return IntValue(a.I << uint(b.I)), nil
+			}
+			return IntValue(a.I >> uint(b.I)), nil
+		}
+	}
 	switch op {
 	case "==":
 		if a.Tag == ValueFloat && b.Tag == ValueFloat {
@@ -2864,6 +2902,9 @@ func applyTJBinary(op string, a, b TJValue, m *TJMemory) (TJValue, error) {
 	return NullValue(), fmt.Errorf("operator %s is not defined for %s and %s", op, a.String(), b.String())
 }
 func defaultTJValue(m *TJMemory, typ string) TJValue {
+	if fixedSource(typ) {
+		return fixedVMValue(fixedVMTag(typ), 0)
+	}
 	switch typ {
 	case "int", "int64":
 		return IntValue(0)
@@ -2883,6 +2924,9 @@ func defaultTJValue(m *TJMemory, typ string) TJValue {
 	return NullValue()
 }
 func checkTJValueType(m *TJMemory, v TJValue, t string) error {
+	if fixedSource(t) && v.Tag == fixedVMTag(t) {
+		return nil
+	}
 	switch t {
 	case "Task":
 		if v.Tag == ValueTask {

@@ -34,6 +34,10 @@ python3 tests/native_generic_results.py ./tjc ./tjc-stage2-rebuilt
 python3 tests/native_multiline_literals.py ./tjc ./tjc-stage2-rebuilt
 python3 tests/native_range_loops.py ./tjc ./tjc-stage2-rebuilt
 python3 tests/native_elif_only.py ./tjc ./tjc-stage2-rebuilt
+python3 tests/native_unsigned.py ./tjc ./tjc-stage2-rebuilt
+python3 tests/native_signed.py ./tjc ./tjc-stage2-rebuilt
+python3 tests/native_crypto_words.py ./tjc ./tjc-stage2-rebuilt
+python3 tests/native_temporary_allocations.py ./tjc ./tjc-stage2-rebuilt
 ```
 
 Strict emission requires retained-path trace evidence (`text_imports=0 legacy_escape=0`), not merely a successful process exit. The standalone corpus is 311 entries per compiler; temporary negative/semantic test fixtures do not change the count. Report native graph/constructor lifetime modes separately when explicitly requested. Use clean `TJ_CACHE_DIR` and explicit optimization profiles; the multi-platform runner retains the exact required profile and evidence gates, including `--native-graph` and `--constructor-lifetimes`. Historical revision-specific runners deliberately retain their older corpus sizes and are not the current source audit.
@@ -62,6 +66,21 @@ configurations; generated code is checked under both collectors and schedulers,
 including forced GC.
 The consolidated runner requires this gate; it does not replace the parallel
 runtime sanitizer gates or benchmark qualification.
+
+The Phase 3 temporary-allocation suite checks raw byte-sequence index reads,
+bounded nonescaping scalar-array promotion, checked read/write bounds at
+integer extremes, and retained heap storage for returned, called, resized,
+and non-entry arrays. It checks the compiler IR and allocation counters
+at two loop sizes, direct packed lexer evidence, all five optimization
+profiles, both collectors, forced GC, boxed/raw runtime arrays, and shared
+bytearray readers in both scheduler modes. The existing array-mutation
+suite also checks exact stack bounds/error calls for newly promoted
+raw arrays; heap and boxed fallbacks remain strict. The private-object and
+private-CFG suites likewise distinguish verified native stack arrays from
+managed fallbacks. Phase 3 passes 311/311 strict emissions in each default
+compiler, deterministic Stage 2 bootstrap, and the targeted ASan/UBSan
+matrix (LeakSanitizer disabled); graph and constructor switches have focused
+coverage, not full variant qualification.
 
 The allocation-qualification V3 checkpoint resolves the historical
 `native_typed_cfg_lifetimes.py` allocation-count failure through compact

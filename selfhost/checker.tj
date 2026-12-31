@@ -1,3 +1,27 @@
+fn fixedSourceType(typ:string)->bool:
+    return typ=="uint8" || typ=="uint16" || typ=="uint32" || typ=="uint64" || typ=="int8" || typ=="int16" || typ=="int32"
+
+fn fixedSourceID(ast:ASTStore,id:int)->bool:
+    return id>=13 && id<=19
+
+fn fixedCompare(op:string)->bool:
+    return op=="==" || op=="!=" || op=="<" || op=="<=" || op==">" || op==">="
+
+fn fixedOperator(op:string)->bool:
+    return fixedCompare(op) || op=="+" || op=="-" || op=="*" || op=="/" || op=="%" || bitwiseBinary(op)
+
+fn fixedCheckOperator(ast:ASTStore,c:Checker,e:int,operator:string,a:int,b:int)->int:
+    if fixedSourceID(ast,a):
+        if operator=="<<" || operator==">>":
+            if b==2 || b==3:
+                return a
+        elif a==b && fixedOperator(operator):
+            if fixedCompare(operator):
+                return 6
+            return a
+    recordBitwiseTypeIssue(c,bitwiseDiagnostic(ast,e,"operator "+operator+" requires matching fixed-width integer types (shift count must be int), got "+astTypeName(ast,a)+" and "+astTypeName(ast,b)))
+    return 10
+
 # TJ-written static checker. Mirrors the Go checker: declaration collection,
 # nested lexical scopes, function/struct signatures, aggregate typing and flow.
 struct FnInfo:
@@ -57,6 +81,7 @@ struct Checker:
     currentClass: string
     currentFunction: string
     internals: bool
+    bitwiseIssue: string
 
 fn isSuperReceiver(ast: ASTStore, e: int) -> bool:
     return (compilerPackedGet(ast.kinds, e) == kindName() && ast.texts[e] == "super") || (compilerPackedGet(ast.kinds, e) == kindCall() && astEdgeLen(ast,compilerPackedGet(ast.children,e)) == 1 && compilerPackedGet(ast.kinds, astEdgeGet(ast,compilerPackedGet(ast.children,e), 0)) == kindName() && ast.texts[astEdgeGet(ast,compilerPackedGet(ast.children,e), 0)] == "super")
@@ -142,16 +167,16 @@ fn popScope(c: Checker):
     c.depth -= 1
 
 fn knownTypeID(ast: ASTStore, c: Checker, typ: int) -> bool:
-    if (typ >= 2 && typ <= 11) || astTypeName(ast, typ) == "Task" || astTypeName(ast, typ) == "Error":
+    if (typ >= 2 && typ <= 11) || fixedSourceID(ast,typ) || astTypeName(ast, typ) == "Task" || astTypeName(ast, typ) == "Error":
         return true
     let kind = astTypeKind(ast, typ)
     if kind == 1:
         let elem = astTypeElement(ast, typ)
-        return elem != 11 && knownTypeID(ast, c, elem)
+        return !fixedSourceID(ast,elem) && elem != 11 && knownTypeID(ast, c, elem)
     if kind == 2:
         let key = astTypeKey(ast, typ)
         let elem = astTypeElement(ast, typ)
-        return (key == 7 || key == 2 || key == 6 || key == 10 || key == 4 || key == 8) && elem != 11 && knownTypeID(ast, c, elem)
+        return (key == 7 || key == 2 || key == 6 || key == 10 || key == 4 || key == 8) && !fixedSourceID(ast,elem) && elem != 11 && knownTypeID(ast, c, elem)
     return lookupStructID(c, typ) >= 0
 
 fn knownType(ast: ASTStore, c: Checker, typ: string) -> bool:
@@ -180,6 +205,28 @@ fn structFieldType(ast: ASTStore, c: Checker, typ: string, field: string) -> str
 # expression recursion avoids string decoding for arithmetic, names and tests.
 # Complex types are interned only by the serial checker; no worker writes to
 # the published type registry.
+fn bitwiseDiagnostic(ast: ASTStore, e: int, message: string) -> string:
+    return "TJ:" + intToString(compilerPackedGet(ast.lines,e)) + ":" + intToString(compilerPackedGet(ast.columns,e)) + ": " + message
+
+fn bitwiseTypeError(ast: ASTStore, e: int, op: string, left: int, right: int) -> string:
+    return bitwiseDiagnostic(ast,e,"operator " + op + " requires int or int64 operands, got " + astTypeName(ast,left) + " and " + astTypeName(ast,right))
+
+# Keep the primary diagnostic even if an enclosing expression reports a
+# consequent type mismatch.
+fn recordBitwiseTypeIssue(c: Checker, message: string):
+    if c.bitwiseIssue=="":
+        c.bitwiseIssue=message
+    c.error=message
+
+fn bitwiseAssignmentError(ast: ASTStore, c: Checker, s: int, left: int, right: int, fallback: string) -> string:
+    if bitwiseAssignment(ast.texts[s]) && (fixedSourceID(ast,left) || fixedSourceID(ast,right)):
+        recordBitwiseTypeIssue(c,bitwiseDiagnostic(ast,s,"operator "+ast.texts[s]+" requires matching fixed-width integer types (shift count must be int), got "+astTypeName(ast,left)+" and "+astTypeName(ast,right)))
+        return c.error
+    if bitwiseAssignment(ast.texts[s]):
+        recordBitwiseTypeIssue(c,bitwiseTypeError(ast,s,ast.texts[s],left,right))
+        return c.error
+    return fallback
+
 fn checkNumericType(t: int) -> bool:
     return t >= 2 && t <= 5
 
@@ -226,6 +273,12 @@ fn checkExpressionID(ast: ASTStore, c: Checker, e: int) -> int:
         let typ = checkExpressionID(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,e), 0))
         if ast.texts[e]=="__tj_numeric_map_key_float":
             return 4
+        if fixedSourceID(ast,typ) && (ast.texts[e]=="~" || ast.texts[e]=="-" || ast.texts[e]=="+"):
+            return typ
+        if ast.texts[e] == "~":
+            if typ != 2 && typ != 3:
+                recordBitwiseTypeIssue(c,bitwiseDiagnostic(ast,e,"operator ~ requires int or int64 operand, got " + astTypeName(ast,typ)))
+            return 2
         if ast.texts[e] == "!":
             if typ != 6:
                 c.error = "operator ! requires bool, got " + astTypeName(ast, typ)
@@ -238,6 +291,12 @@ fn checkExpressionID(ast: ASTStore, c: Checker, e: int) -> int:
         let a = checkExpressionID(ast, c, astEdgeGet(ast,edges, 0))
         let b = checkExpressionID(ast, c, astEdgeGet(ast,edges, 1))
         let op = ast.texts[e]
+        if fixedSourceID(ast,a) || fixedSourceID(ast,b):
+            return fixedCheckOperator(ast,c,e,op,a,b)
+        if bitwiseBinary(op):
+            if (a != 2 && a != 3) || (b != 2 && b != 3):
+                recordBitwiseTypeIssue(c,bitwiseTypeError(ast,e,op,a,b))
+            return 2
         if op == "&&" || op == "||":
             if a != 6 || b != 6:
                 c.error = "logical operators require bool operands"
@@ -277,6 +336,9 @@ fn checkComplexExpressionID(ast: ASTStore, c: Checker, e: int) -> int:
         if astEdgeLen(ast,compilerPackedGet(ast.children,e)) == 0:
             return astArrayTypeID(ast, 10)
         let first = checkExpressionID(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,e), 0))
+        if fixedSourceID(ast,first):
+            c.error="fixed-width integer array elements are not supported in this preview"
+            return 10
         var i = 1
         while i < astEdgeLen(ast,compilerPackedGet(ast.children,e)):
             let next = checkExpressionID(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,e), i))
@@ -290,11 +352,17 @@ fn checkComplexExpressionID(ast: ASTStore, c: Checker, e: int) -> int:
         let first = astEdgeGet(ast,compilerPackedGet(ast.children,e), 0)
         let keyType = checkExpressionID(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,first), 0))
         var valueType = checkExpressionID(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,first), 1))
+        if fixedSourceID(ast,keyType) || fixedSourceID(ast,valueType):
+            c.error="fixed-width integer map entries are not supported in this preview"
+            return 10
         var i = 1
         while i < astEdgeLen(ast,compilerPackedGet(ast.children,e)):
             let entry = astEdgeGet(ast,compilerPackedGet(ast.children,e), i)
             let kt = checkExpressionID(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,entry), 0))
             let vt = checkExpressionID(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,entry), 1))
+            if fixedSourceID(ast,kt) || fixedSourceID(ast,vt):
+                c.error="fixed-width integer map entries are not supported in this preview"
+                return 10
             if !assignableTypeID(ast, c, keyType, kt):
                 c.error = "map entries must use consistent key types"
             checkWidenMapKey(ast,entry,0,keyType,kt)
@@ -487,7 +555,10 @@ fn checkComplexExpressionID(ast: ASTStore, c: Checker, e: int) -> int:
             if argc != 2:
                 c.error = "dynamic cast expects a value and concrete type literal"
                 return 10
-            let ignored = checkExpressionID(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,e), 1))
+            let source = checkExpressionID(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,e), 1))
+            if fixedSourceID(ast,source):
+                c.error="fixed-width integer values do not support dynamic casts in this preview"
+                return 10
             let target = astEdgeGet(ast,compilerPackedGet(ast.children,e), 2)
             if compilerPackedGet(ast.kinds, target) != kindString():
                 c.error = "concrete type literal required"
@@ -514,6 +585,17 @@ fn checkComplexExpressionID(ast: ASTStore, c: Checker, e: int) -> int:
                 c.error = "sequence required"
             return 2
         let builtin = fixedBuiltinSpec(name)
+        if fixedSourceType(name) || name=="int" || name=="int64":
+            if argc!=1:
+                c.error=name+" conversion expects one integer"
+                return 10
+            let value=checkExpressionID(ast,c,astEdgeGet(ast,compilerPackedGet(ast.children,e),1))
+            if value!=2 && value!=3 && !fixedSourceID(ast,value):
+                c.error=name+" conversion requires an integer, got "+astTypeName(ast,value)
+                return 10
+            if name=="int" || name=="int64":
+                return 2
+            return astTypeID(ast,name)
         if len(builtin) > 0:
             let result = astTypeID(ast, builtin[1])
             if argc != len(builtin) - 2:
@@ -524,11 +606,14 @@ fn checkComplexExpressionID(ast: ASTStore, c: Checker, e: int) -> int:
                 let argument = astEdgeGet(ast,compilerPackedGet(ast.children,e), bi + 1)
                 let want = builtin[bi + 2]
                 let got = checkExpressionID(ast, c, argument)
+                if name=="toString" && fixedSourceID(ast,got):
+                    bi+=1
+                    continue
                 var valid = false
                 if want.startswith("!"):
                     let expected = substr(want, 1, len(want) - 1)
                     if expected == "any":
-                        valid = true
+                        valid = !fixedSourceID(ast,got)
                     else:
                         let choices = split(expected, "|")
                         var ci = 0
@@ -555,7 +640,7 @@ fn checkComplexExpressionID(ast: ASTStore, c: Checker, e: int) -> int:
                 c.error = "spawn worker must accept one argument and return int"
                 return 2
             let got = checkExpressionID(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,e), 2))
-            if !assignableTypeID(ast, c, info.params[0].type, got):
+            if fixedSourceID(ast,got) || !assignableTypeID(ast, c, info.params[0].type, got):
                 c.error = "spawn argument type mismatch"
             return astTypeID(ast, "Task")
         if name == "print" || name == "println":
@@ -716,18 +801,24 @@ fn checkStatements(ast: ASTStore, c: Checker, body: int, first: int, end: int):
                     if compilerPackedGet(c.vars.mutables,vi)==0:
                         c.error = "cannot assign to immutable binding " + ast.texts[target]
                     elif !assignmentExpressionID(ast,c,ast.texts[s],compilerPackedGet(c.vars.types,vi),got,rhs):
-                        c.error = "assignment type mismatch for '" + ast.texts[target] + "'"
+                        c.error = bitwiseAssignmentError(ast,c,s,compilerPackedGet(c.vars.types,vi),got,"assignment type mismatch for '" + ast.texts[target] + "'")
             elif compilerPackedGet(ast.kinds, target) == kindIndex():
                 let targetType=checkExpressionID(ast,c,astEdgeGet(ast,compilerPackedGet(ast.children,target),0))
                 let indexType=checkExpressionID(ast,c,astEdgeGet(ast,compilerPackedGet(ast.children,target),1))
                 let kind=astTypeKind(ast,targetType)
                 if kind==1:
                     if indexType!=2 || !assignmentExpressionID(ast,c,ast.texts[s],astTypeElement(ast,targetType),got,rhs):
-                        c.error="invalid array element assignment"
+                        if indexType==2:
+                            c.error=bitwiseAssignmentError(ast,c,s,astTypeElement(ast,targetType),got,"invalid array element assignment")
+                        else:
+                            c.error="invalid array element assignment"
                 elif kind==2:
                     let key=astTypeKey(ast,targetType)
                     if !assignableTypeID(ast,c,key,indexType) || !assignmentExpressionID(ast,c,ast.texts[s],astTypeElement(ast,targetType),got,rhs):
-                        c.error="invalid map element assignment"
+                        if assignableTypeID(ast,c,key,indexType):
+                            c.error=bitwiseAssignmentError(ast,c,s,astTypeElement(ast,targetType),got,"invalid map element assignment")
+                        else:
+                            c.error="invalid map element assignment"
                     else:
                         checkWidenMapKey(ast,target,1,key,indexType)
                 else:
@@ -736,14 +827,19 @@ fn checkStatements(ast: ASTStore, c: Checker, body: int, first: int, end: int):
                 let baseType=checkExpressionID(ast,c,astEdgeGet(ast,compilerPackedGet(ast.children,target),0))
                 let fieldType=structFieldTypeID(ast,c,baseType,ast.texts[target])
                 if fieldType<=1 || !assignmentExpressionID(ast,c,ast.texts[s],fieldType,got,rhs):
-                    c.error = "invalid struct field assignment"
+                    if fieldType>1:
+                        c.error=bitwiseAssignmentError(ast,c,s,fieldType,got,"invalid struct field assignment")
+                    else:
+                        c.error = "invalid struct field assignment"
             else:
                 c.error = "invalid assignment target"
         elif compilerPackedGet(ast.kinds, s) == kindExpr():
             let ignored = checkExpression(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,s), 0))
         elif compilerPackedGet(ast.kinds, s) == kindThrow():
             if astEdgeLen(ast,compilerPackedGet(ast.children,s)) > 0:
-                let ignored = checkExpression(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,s), 0))
+                let thrown = checkExpression(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,s), 0))
+                if fixedSourceType(thrown):
+                    c.error="fixed-width integer throw values are not supported in this preview"
         elif compilerPackedGet(ast.kinds, s) == kindTry():
             pushScope(c)
             checkStatements(ast, c, compilerPackedGet(ast.children,s), 0, astEdgeLen(ast,compilerPackedGet(ast.children,s)))
@@ -952,6 +1048,8 @@ fn prepareClassFeatures(ast: ASTStore, program: int) -> string:
     return ""
 
 fn assignableTypeID(ast: ASTStore, c: Checker, want: int, got: int) -> bool:
+    if fixedSourceID(ast,want) || fixedSourceID(ast,got):
+        return want==got
     if want == got || want == 10 || ((want == 4 || want == 3) && got == 2):
         return true
     # Nominal lookup retains its string-keyed declaration index; equality
@@ -1006,13 +1104,19 @@ fn assignmentExpressionID(ast:ASTStore,c:Checker,op:string,want:int,got:int,e:in
         return assignableExpression(ast,c,want,got,e)
     if op==":=":
         return assignableTypeID(ast,c,want,got)
+    if fixedSourceID(ast,want) || fixedSourceID(ast,got):
+        if (op=="++" || op=="--") && fixedSourceID(ast,want) && got==2:
+            return true
+        if fixedSourceID(ast,want) && (op=="<<=" || op==">>="):
+            return got==2 || got==3
+        return fixedSourceID(ast,want) && want==got && fixedOperator(substr(op,0,len(op)-1))
     if op=="+=" && want==7 && got==7:
         return true
     let wi=want==2 || want==3
     let gi=got==2 || got==3
     let wf=want==4 || want==5
     let gf=got==4 || got==5
-    if op=="%=":
+    if op=="%=" || bitwiseAssignment(op):
         return wi && gi
     if op=="+=" || op=="-=" || op=="*=" || op=="/=" || op=="++" || op=="--":
         return (wi && gi) || (wf && (gi || gf))
@@ -1035,7 +1139,7 @@ fn checkProgram(ast: ASTStore, program: int) -> string:
         return features
     var functionIndex: map[string]int = {"": 0}
     var typeIndex: map[string]int = {"": 0}
-    var c = Checker{enums: enums, funcs: []FnInfo{}, funcIndex: functionIndex, structIndex: typeIndex, structTypeIndex: {0: 0}, structs: []StructInfo{}, vars: newSymbolStore(), nextSymbol:0, ret: astTypeID(ast, "void"), depth: 0, loops: 0, error: "", currentClass: "", currentFunction:"", internals: getEnv("TJ_COMPILER_INTERNALS") == "1"}
+    var c = Checker{enums: enums, funcs: []FnInfo{}, funcIndex: functionIndex, structIndex: typeIndex, structTypeIndex: {0: 0}, structs: []StructInfo{}, vars: newSymbolStore(), nextSymbol:0, ret: astTypeID(ast, "void"), depth: 0, loops: 0, error: "", currentClass: "", currentFunction:"", internals: getEnv("TJ_COMPILER_INTERNALS") == "1", bitwiseIssue:""}
     var i = 0
     while i < astEdgeLen(ast,compilerPackedGet(ast.children,program)):
         let item = astEdgeGet(ast,compilerPackedGet(ast.children,program), i)
@@ -1044,7 +1148,7 @@ fn checkProgram(ast: ASTStore, program: int) -> string:
                 c.funcIndex[ast.texts[item]] = len(c.funcs) + 1
             push(c.funcs, FnInfo{name: ast.texts[item], params: ast.parameters[item], ret: compilerPackedGet(ast.typeRefs, item)})
         elif compilerPackedGet(ast.kinds, item) == kindStruct() || compilerPackedGet(ast.kinds, item) == kindClass() || compilerPackedGet(ast.kinds, item) == kindInterface():
-            if ast.texts[item] == "Task" || ast.texts[item] == "Error":
+            if ast.texts[item] == "Task" || ast.texts[item] == "Error" || fixedSourceType(ast.texts[item]):
                 return ast.texts[item] + " is a built-in type"
             if lookupStruct(c, ast.texts[item]) < 0:
                 c.structIndex[ast.texts[item]] = len(c.structs) + 1
@@ -1069,10 +1173,14 @@ fn checkProgram(ast: ASTStore, program: int) -> string:
     for structure in c.structs:
         for field in structure.fields:
             let typ = astTypeName(ast, field.type)
+            if fixedSourceType(typ):
+                return "fixed-width scalar fields are not supported in this preview"
             if typ == "void" || !knownTypeID(ast, c, field.type):
                 return "unknown or invalid field type " + structure.name + "." + field.name + ": " + typ
     for function in c.funcs:
         let ret = astTypeName(ast, function.ret)
+        if fixedSourceType(function.name) || function.name=="int" || function.name=="int64":
+            return "reserved integer conversion name "+function.name
         if function.name.startswith("__tj_local_constraint_"):
             let ci = lookupStructID(c,function.ret)
             if ci<0 || c.structs[ci].kind!=kindInterface():
@@ -1106,6 +1214,8 @@ fn checkProgram(ast: ASTStore, program: int) -> string:
             checkStatements(ast,c,rootEdges,i,i+1)
             if c.error=="":
                 let typ=compilerPackedGet(c.vars.types,lookupSymbol(c,ast.texts[item]))
+                if fixedSourceID(ast,typ):
+                    return "fixed-width integer module globals are not supported in this preview"
                 if typ==11 || typ==12 || !knownTypeID(ast,c,typ):
                     return "invalid module global type "+astTypeName(ast,typ)
                 compilerPackedSet(ast.typeRefs,item,typ)
@@ -1181,6 +1291,8 @@ fn checkProgram(ast: ASTStore, program: int) -> string:
             checkStatements(ast, c, compilerPackedGet(ast.children,program), i, i + 1)
         i += 1
     popScope(c)
+    if c.bitwiseIssue!="":
+        return c.bitwiseIssue
     if c.error=="" && len(globalTypes)>0:
         lowerModuleGlobalNodes(ast,program,globalSlots,globalTypes)
         # Recheck generated typed helpers and reset old lexical identities.

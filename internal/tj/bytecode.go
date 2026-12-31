@@ -276,6 +276,8 @@ func compoundAssignmentOp(op string) string {
 		return "/"
 	case "%=":
 		return "%"
+	case "&=", "|=", "^=", "<<=", ">>=":
+		return op[:len(op)-1]
 	}
 	return ""
 }

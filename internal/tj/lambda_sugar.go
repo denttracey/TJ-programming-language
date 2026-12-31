@@ -542,7 +542,7 @@ func validateLambdaStatements(ts []Token, env map[string][]Token, params map[str
 				continue
 			}
 			switch line[j+1].Kind {
-			case "=", "+=", "-=", "*=", "/=", "%=", "++", "--", ":=":
+			case "=", "+=", "-=", "*=", "/=", "%=", "++", "--", ":=", "&=", "|=", "^=", "<<=", ">>=":
 				return diag(v.Pos, "cannot rebind a snapshot capture; mutate an explicit CaptureCell instead (captures hold values from closure construction)")
 			}
 		}

@@ -29,6 +29,11 @@ The promotion gate passed 310/310 strict `-O3` emissions on rebuilt Stage 2. All
 - Fresh loop-local roots can die after the last proven use; other loop-local and cross-block proofs remain separately controlled. Immutable byte sources no longer take copy locks; the mutable destination and both mutable operands retain their existing guards.
 - See [focused verification](docs/TESTING.md#additional-focused-qualification). This is a development preview, not isolated benchmark or release qualification evidence.
 
+## Phase 3 temporary-allocation preview
+
+- Both compilers use checked unboxed indices for typed byte-sequence reads and promote eligible nonescaping scalar arrays in bounded extended and raw graphs. Escaping and unproven cases retain their managed representation.
+- Pass both default 311-entry strict corpora, byte-identical Stage 2 bootstrap, and focused semantic and sanitizer coverage. See [shared-host observations](docs/BENCHMARKS.md#r561-phase-3-temporary-allocation-preview-linux-observation); no full release qualification is asserted.
+
 # Phase 6 R56 compiler and native aggregate ABI preview
 
 ## R56 surface cleanup and documentation checkpoint

@@ -18,11 +18,14 @@ def check(ir,on):
         if on:
             assert 'alloca i64' in fn and 'store i64' in fn and 'load i64' in fn,(name,fn)
             assert '@tj_scalar_enter()' in fn and '@tj_scalar_leave()' in fn and '@tj_gc_poll()' not in fn and '@tj_gc_enter(' not in fn,(name,fn)
-    # Typed int arrays currently lower to tj_array_int_fixed/*_raw rather than stack [4 x i64].
+    # Raw private entry arrays now promote across branches and loop reads.
     a=body(ir,'cfgArray')
-    assert '@tj_array_int_fixed(' in a and '@tj_array_fixed(' not in a,a
+    assert '@tj_array_fixed(' not in a,a
     if on:
-        assert '@tj_array_set_int_raw(' in a and '@tj_array_index_int_raw(' in a and '@tj_gc_poll()' in a and 'store ptr null, ptr %sir.root.' in a,a
+        assert 'alloca [4 x i64]' in a and '@tj_array_int_fixed(' not in a,a
+        assert '@tj_array_set_int_raw(' not in a and '@tj_array_index_int_raw(' not in a,a
+        assert a.count('call void @tj_check_array_bounds(')==4 and a.count('call i1 @tj_has_error(')>=4,a
+        assert '@tj_gc_poll()' in a and '%sir.root.' not in a,a
         for name in ('cfgChild','escapedChild'):
             fn=body(ir,name)
             assert fn.count('@tj_struct_fixed(')==1,(name,fn)
@@ -37,6 +40,7 @@ def check(ir,on):
         call=fn.index('@tj_fn_passRef('); clear=fn.index('store ptr null, ptr %sir.root.',call)
         assert 'store ptr %sir.v' in fn[call:clear] and 'call void @tj_gc_poll()' in fn[call:clear],fn
     else:
+        assert '@tj_array_int_fixed(' in a and '@tj_array_set_int_raw(' in a and '@tj_array_index_int_raw(' in a,a
         for name in ('cfgChild','escapedChild'):
             assert body(ir,name).count('@tj_struct_fixed(')>=2,(name,body(ir,name))
     # Separate terminal escape blocks materialize independently.

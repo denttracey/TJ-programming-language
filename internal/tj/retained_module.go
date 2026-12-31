@@ -26,6 +26,9 @@ func (m *retainedModule) add(name, result string, sf *ir.Function, internal bool
 	if e != nil {
 		return e
 	}
+	if ir.FixedWidth(sf.Result()) > 0 {
+		result = string(ir.LLVMType(sf.Result()))
+	}
 	f := retainedFunction{name: name, result: result, internal: internal, body: b, borrow: sf.BorrowFacts(), boxes: sf.BorrowBoxes()}
 	for i, t := range sf.Params() {
 		f.params = append(f.params, ir.TargetArg{Type: string(ir.LLVMType(t)), Value: fmt.Sprintf("%%arg%d", i)})

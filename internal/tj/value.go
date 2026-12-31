@@ -19,6 +19,13 @@ const (
 	ValueObject
 	ValueBytes
 	ValueTask
+	ValueUInt8
+	ValueUInt16
+	ValueUInt32
+	ValueUInt64
+	ValueSInt8
+	ValueSInt16
+	ValueSInt32
 )
 
 type TJValue struct {
@@ -45,6 +52,8 @@ func (v TJValue) String() string {
 		return "false"
 	case ValueTask:
 		return "<task>"
+	case ValueUInt8, ValueUInt16, ValueUInt32, ValueUInt64, ValueSInt8, ValueSInt16, ValueSInt32:
+		return fixedVMString(v)
 	case ValueInt:
 		return fmt.Sprint(v.I)
 	case ValueFloat:
@@ -235,7 +244,7 @@ func EqualValue(a, b TJValue) bool {
 		return true
 	case ValueBool:
 		return a.B == b.B
-	case ValueInt, ValueTask:
+	case ValueInt, ValueTask, ValueUInt8, ValueUInt16, ValueUInt32, ValueUInt64, ValueSInt8, ValueSInt16, ValueSInt32:
 		return a.I == b.I
 	case ValueFloat:
 		return a.F == b.F || math.IsNaN(a.F) && math.IsNaN(b.F)
@@ -303,6 +312,8 @@ func (m *TJMemory) Format(v TJValue) string {
 		return "false"
 	case ValueTask:
 		return "<task>"
+	case ValueUInt8, ValueUInt16, ValueUInt32, ValueUInt64, ValueSInt8, ValueSInt16, ValueSInt32:
+		return fixedVMString(v)
 	case ValueInt:
 		return fmt.Sprint(v.I)
 	case ValueFloat:

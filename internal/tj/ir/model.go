@@ -93,6 +93,14 @@ const (
 	TaskSpawn        Op = 55
 	ScalarFieldWrite Op = 56
 	ScalarObjectNew  Op = 57
+	BitAnd           Op = 58
+	BitOr            Op = 59
+	BitXor           Op = 60
+	Shl              Op = 61
+	AShr             Op = 62
+	IntegerCast      Op = 63
+	FixedBinary      Op = 64
+	FixedText        Op = 65
 )
 
 var opcodeNames = [...]string{
@@ -153,6 +161,14 @@ var opcodeNames = [...]string{
 	TaskSpawn:        "task.spawn",
 	ScalarFieldWrite: "field.write.scalar",
 	ScalarObjectNew:  "object.new.scalar",
+	BitAnd:           "and",
+	BitOr:            "or",
+	BitXor:           "xor",
+	Shl:              "shl",
+	AShr:             "ashr",
+	IntegerCast:      "integer.cast",
+	FixedBinary:      "fixed.binary",
+	FixedText:        "fixed.text",
 }
 
 func (op Op) String() string {
@@ -272,7 +288,7 @@ func StackType(t Type) Type {
 // NativeOutputType is a scalar-only caller-owned write-only return address.
 // It is distinct from ordinary local storage and never a managed root.
 func NativeOutputType(t Type) Type {
-	if ScalarType(t) {
+	if ScalarType(t) && FixedWidth(t) == 0 {
 		return Type("native.out." + string(t))
 	}
 	return ""
@@ -334,7 +350,7 @@ func StackArrayParts(t Type) (Type, int) {
 	return Type(elem), n
 }
 func ArrayType(elem Type) Type {
-	if ValueType(elem) {
+	if FixedWidth(elem) == 0 && ValueType(elem) {
 		return Type("array." + string(elem))
 	}
 	return ""
@@ -350,17 +366,25 @@ func SequenceElem(t Type) Type {
 	}
 	return ArrayElem(t)
 }
+
+// RawIndexable accepts only typed arrays and scalar byte-sequence reads.
+// The checked raw integer accessor already handles byte sequences through
+// its non-retaining stack-key fallback; strings and maps stay boxed.
+func RawIndexable(t, elem Type) bool {
+	return elem != "" && (ArrayElem(t) == elem || ((t == Bytes || t == ByteArray) && elem == Int))
+}
+
 func ArrayElem(t Type) Type {
 	if strings.HasPrefix(string(t), "array.") {
 		v := Type(string(t)[6:])
-		if ValueType(v) {
+		if FixedWidth(v) == 0 && ValueType(v) {
 			return v
 		}
 	}
 	return ""
 }
 func BoxType(t Type) Type {
-	if ScalarType(t) {
+	if ScalarType(t) && FixedWidth(t) == 0 {
 		return Type("box." + string(t))
 	}
 	return ""
@@ -372,10 +396,10 @@ func BoxElem(t Type) Type {
 	}
 	return ""
 }
-func KeyType(t Type) bool    { return ScalarType(t) || t == String || t == Any }
+func KeyType(t Type) bool    { return (ScalarType(t) && FixedWidth(t) == 0) || t == String || t == Any }
 func MapType(elem Type) Type { return TypedMap(Int, elem) }
 func TypedMap(key, elem Type) Type {
-	if KeyType(key) && ValueType(elem) {
+	if KeyType(key) && FixedWidth(elem) == 0 && ValueType(elem) {
 		return Type("map." + string(key) + "." + string(elem))
 	}
 	return ""
@@ -385,7 +409,7 @@ func mapParts(t Type) (Type, Type) {
 		return "", ""
 	}
 	key, elem, ok := strings.Cut(string(t)[4:], ".")
-	if ok && KeyType(Type(key)) && ValueType(Type(elem)) {
+	if ok && KeyType(Type(key)) && FixedWidth(Type(elem)) == 0 && ValueType(Type(elem)) {
 		return Type(key), Type(elem)
 	}
 	return "", ""
@@ -446,6 +470,16 @@ func ManagedType(t Type) bool {
 	return ArrayElem(t) != "" || MapElem(t) != "" || BoxElem(t) != "" || ObjectName(t) != "" || t == NullBox || t == String || t == Any || t == Bytes || t == ByteArray || t == Unit || t == Task || t == ErrorValue
 }
 func LLVMType(t Type) Type {
+	switch t {
+	case UInt64:
+		return Int
+	case SInt8:
+		return UInt8
+	case SInt16:
+		return UInt16
+	case SInt32:
+		return UInt32
+	}
 	if ManagedType(t) || SlotType(t) != "" || RootSlotElem(t) != "" {
 		return "ptr"
 	}
@@ -463,7 +497,7 @@ func Accessor(t Type) string {
 	return ""
 }
 
-func ScalarType(t Type) bool { return t == Int || t == Bool || t == Float }
+func ScalarType(t Type) bool { return t == Int || t == Bool || t == Float || FixedWidth(t) != 0 }
 
 func IsCompare(op Op) bool {
 	switch op {
@@ -926,7 +960,9 @@ func (f *Function) verify(countUses bool) (map[ValueID]int, error) {
 						return bad("invalid float constant")
 					}
 				default:
-					return bad("invalid constant type")
+					if FixedWidth(in.Type()) == 0 || !validFixedConst(in.Type(), in.Literal) {
+						return bad("invalid constant type")
+					}
 				}
 			case Alloca:
 				if bi != 0 || SlotType(in.Type()) == "" || len(args) != 0 || in.Literal != "" {
@@ -1142,7 +1178,7 @@ func (f *Function) verify(countUses bool) (map[ValueID]int, error) {
 				}
 				wantKey := StorageType(key)
 				if in.Literal == "raw" {
-					if (!ScalarType(elem) && !ManagedType(elem)) || ArrayElem(args[0]) != elem {
+					if (!ScalarType(elem) && !ManagedType(elem)) || !RawIndexable(args[0], elem) {
 						return bad("invalid raw array read")
 					}
 					wantKey = key
@@ -1228,12 +1264,31 @@ func (f *Function) verify(countUses bool) (map[ValueID]int, error) {
 					return bad("invalid runtime ABI call")
 				}
 			case Unbox:
-				if len(args) != 1 || !ScalarType(in.Type()) || (args[0] != BoxType(in.Type()) && args[0] != Any) || in.Literal != "" {
+				if len(args) != 1 || !ScalarType(in.Type()) || FixedWidth(in.Type()) > 0 || (args[0] != BoxType(in.Type()) && args[0] != Any) || in.Literal != "" {
 					return bad("invalid unbox")
 				}
 			case Widen:
 				if len(args) != 1 || !ManagedType(args[0]) || (in.Type() != Any && !CanUpcast(f.Objects, args[0], in.Type())) || in.Literal != "" {
 					return bad("invalid managed widening")
+				}
+			case IntegerCast:
+				if len(args) != 1 || IntegerWidth(args[0]) == 0 || IntegerWidth(in.Type()) == 0 || (FixedWidth(args[0]) == 0 && FixedWidth(in.Type()) == 0) || in.Literal != "" {
+					return bad("invalid integer cast")
+				}
+			case FixedBinary:
+				if len(args) != 2 || FixedWidth(args[0]) == 0 || args[0] != args[1] || !FixedOperator(in.Literal) {
+					return bad("invalid fixed-width integer operands")
+				}
+				want := args[0]
+				if FixedCompare(in.Literal) {
+					want = Bool
+				}
+				if in.Type() != want {
+					return bad("invalid fixed-width integer result")
+				}
+			case FixedText:
+				if len(args) != 1 || FixedWidth(args[0]) == 0 || in.Type() != String || in.Literal != "" {
+					return bad("invalid fixed-width integer text")
 				}
 			case IntToFloat:
 				if len(args) != 1 || args[0] != Int || in.Type() != Float || in.Literal != "" {
@@ -1244,13 +1299,17 @@ func (f *Function) verify(countUses bool) (map[ValueID]int, error) {
 					return bad("invalid unary operand")
 				}
 			default:
-				if len(args) != 2 || in.Literal != "" || !ScalarType(args[0]) || args[0] != args[1] {
+				if len(args) != 2 || in.Literal != "" || !ScalarType(args[0]) || FixedWidth(args[0]) > 0 || args[0] != args[1] {
 					return bad("invalid binary operands")
 				}
 				t := args[0]
 				if IsCompare(in.Op) {
 					if in.Type() != Bool || (t == Bool && in.Op != Eq && in.Op != Ne) {
 						return bad("comparison result type")
+					}
+				} else if IsBitwise(in.Op) {
+					if t != Int || in.Type() != Int {
+						return bad("invalid integer bitwise operand")
 					}
 				} else if (in.Op != Add && in.Op != Sub && in.Op != Mul && in.Op != Div && in.Op != Rem) || (t != Int && t != Float) || (in.Op == Rem && t != Int) || in.Type() != t {
 					return bad("unsupported opcode or result type")
@@ -1596,7 +1655,7 @@ func (f *Function) lowerTarget(executable, retained bool) (*TargetBody, error) {
 			case Poll:
 				leaf = false
 				hasPoll = true
-			case TypeCast, ErrorPending, TakeError, RaiseError, RawPacked, StringBinary, DynamicEq, TaskSpawn, RuntimeCall, Unbox, Widen, Call, Box, ArrayNew, ArrayRead, MapNew, MapRead, ObjectNew, ScalarObjectNew, FieldRead, FieldWrite, ScalarFieldWrite, MapWrite, ArrayWrite, Null, ClassNew, ClassInit, MethodCall, StringNew:
+			case FixedText, TypeCast, ErrorPending, TakeError, RaiseError, RawPacked, StringBinary, DynamicEq, TaskSpawn, RuntimeCall, Unbox, Widen, Call, Box, ArrayNew, ArrayRead, MapNew, MapRead, ObjectNew, ScalarObjectNew, FieldRead, FieldWrite, ScalarFieldWrite, MapWrite, ArrayWrite, Null, ClassNew, ClassInit, MethodCall, StringNew:
 				leaf = false
 				onlyPoll = false
 			}
@@ -1642,7 +1701,7 @@ func (f *Function) lowerTarget(executable, retained bool) (*TargetBody, error) {
 			for _, in := range b.Instructions {
 				switch in.Op {
 				case Alloca:
-					out.Emit(canonicalAlloca, names[in.ID], string(SlotType(in.Type())))
+					out.Emit(canonicalAlloca, names[in.ID], string(LLVMType(SlotType(in.Type()))))
 				case StackArrayNew:
 					if retained {
 						elem, count := StackArrayParts(in.Type())
@@ -1741,7 +1800,7 @@ func (f *Function) lowerTarget(executable, retained bool) (*TargetBody, error) {
 			switch in.Op {
 			case Alloca:
 				if !executable {
-					out.Emit(canonicalAlloca, n, string(SlotType(in.Type())))
+					out.Emit(canonicalAlloca, n, string(LLVMType(SlotType(in.Type()))))
 				}
 				continue
 			case StackArrayNew:
@@ -1792,17 +1851,17 @@ func (f *Function) lowerTarget(executable, retained bool) (*TargetBody, error) {
 				out.Emit(canonicalStore, "ptr", names[in.Args[1]], names[in.Args[0]])
 				continue
 			case Load:
-				out.Emit(canonicalLoad, n, string(in.Type()), names[in.Args[0]])
+				out.Emit(canonicalLoad, n, string(LLVMType(in.Type())), names[in.Args[0]])
 				continue
 			case Store:
-				out.Emit(canonicalStore, string(types[in.Args[1]]), names[in.Args[1]], names[in.Args[0]])
+				out.Emit(canonicalStore, string(LLVMType(types[in.Args[1]])), names[in.Args[1]], names[in.Args[0]])
 				continue
 			case Phi:
 				args := make([]TargetArg, len(in.Args))
 				for i, a := range in.Args {
 					args[i] = TargetArg{blockLabel(in.Incoming[i]), names[a]}
 				}
-				out.Phi(n, string(in.Type()), args)
+				out.Phi(n, string(LLVMType(in.Type())), args)
 				continue
 			case Poll:
 				if in.Literal != "loop" || !coalesceLoopPolls {
@@ -2112,6 +2171,27 @@ func (f *Function) lowerTarget(executable, retained bool) (*TargetBody, error) {
 				continue
 			}
 			typ := types[in.Args[0]]
+			if in.Op == IntegerCast {
+				out.integerCast(n, typ, in.Type(), names[in.Args[0]])
+				continue
+			}
+			if in.Op == FixedBinary {
+				out.fixedBinary(n, typ, in.Literal, names[in.Args[0]], names[in.Args[1]])
+				continue
+			}
+			if in.Op == FixedText {
+				src := names[in.Args[0]]
+				if FixedWidth(typ) < 64 {
+					out.integerCast(n+".wide", typ, UInt64, src)
+					src = n + ".wide"
+				}
+				symbol := "tj_uint_to_string"
+				if SignedFixed(typ) {
+					symbol = "tj_sint_to_string"
+				}
+				out.Call(n, "ptr", symbol, TargetArg{"i64", src})
+				continue
+			}
 			if in.Op == IntToFloat {
 				out.Emit(canonicalCast, n, "sitofp", "i64", names[in.Args[0]], "double")
 				continue
@@ -2129,6 +2209,16 @@ func (f *Function) lowerTarget(executable, retained bool) (*TargetBody, error) {
 				continue
 			}
 			op := in.Op.String()
+			if in.Op == Shl || in.Op == AShr {
+				rhs := names[in.Args[1]]
+				if count, err := strconv.ParseInt(rhs, 10, 64); err != nil || count < 0 || count >= 64 {
+					masked := n + ".shift.count"
+					out.Emit(canonicalBinary, masked, "and", "i64", rhs, "63")
+					rhs = masked
+				}
+				out.Emit(canonicalBinary, n, op, "i64", names[in.Args[0]], rhs)
+				continue
+			}
 			if typ == Int && (in.Op == Div || in.Op == Rem) {
 				if divisor, err := strconv.ParseInt(names[in.Args[1]], 10, 64); err == nil && divisor != 0 && divisor != -1 {
 					out.Emit(canonicalBinary, n, "s"+op, "i64", names[in.Args[0]], names[in.Args[1]])
@@ -2206,4 +2296,10 @@ func DirectCallSymbol(name string) string {
 		return "tj_method_" + strings.TrimPrefix(name, prefix)
 	}
 	return "tj_fn_" + name
+}
+
+// These operations have two integer operands and an integer result.
+// Raw shifts mask the count at serialization; source lowering checks range.
+func IsBitwise(op Op) bool {
+	return op == BitAnd || op == BitOr || op == BitXor || op == Shl || op == AShr
 }

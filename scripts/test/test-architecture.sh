@@ -5,8 +5,13 @@ if [ "$#" -eq 0 ]; then set -- ./tjc ./tjc-stage2-rebuilt; fi
 python3 scripts/bootstrap/generate-builtins.py --check
 python3 tests/native_language_semantics.py "$@"
 python3 tests/native_elif_only.py "$@"
+python3 tests/native_bitwise_frontend.py "$@"
+python3 tests/native_bitwise.py "$@"
+python3 tests/native_unsigned.py "$@"
+python3 tests/native_signed.py "$@"
 python3 tests/native_language_safety.py "$@"
 python3 tests/native_allocation_sources.py "$@"
+python3 tests/native_temporary_allocations.py "$@"
 python3 scripts/bootstrap/generate-unicode.py --check
 python3 tests/native_language_core.py "$@"
 python3 tests/native_typed_results.py "$@"

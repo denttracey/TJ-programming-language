@@ -1,0 +1,108 @@
+[
+  {
+    "name": "mathNativeUnary",
+    "symbol": "tj_math_unary",
+    "returns": "float64",
+    "params": [
+      "int",
+      "float64"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "mathNativeBinary",
+    "symbol": "tj_math_binary",
+    "returns": "float64",
+    "params": [
+      "int",
+      "float64",
+      "float64"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "mathNativeFma",
+    "symbol": "tj_math_fma",
+    "returns": "float64",
+    "params": [
+      "float64",
+      "float64",
+      "float64"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "mathNativePredicate",
+    "symbol": "tj_math_predicate",
+    "returns": "bool",
+    "params": [
+      "int",
+      "float64"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "mathNativeRound",
+    "symbol": "tj_math_round",
+    "returns": "int",
+    "params": [
+      "int",
+      "float64"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "mathNativeLdexp",
+    "symbol": "tj_math_ldexp",
+    "returns": "float64",
+    "params": [
+      "float64",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "mathNativeInteger",
+    "symbol": "tj_math_integer",
+    "returns": "int",
+    "params": [
+      "int",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "mathNativeFsum",
+    "symbol": "tj_math_fsum",
+    "returns": "float64",
+    "params": [
+      "[]float64"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  }
+]

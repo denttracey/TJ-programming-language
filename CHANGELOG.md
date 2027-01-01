@@ -34,6 +34,30 @@ The promotion gate passed 310/310 strict `-O3` emissions on rebuilt Stage 2. All
 - Both compilers use checked unboxed indices for typed byte-sequence reads and promote eligible nonescaping scalar arrays in bounded extended and raw graphs. Escaping and unproven cases retain their managed representation.
 - Pass both default 311-entry strict corpora, byte-identical Stage 2 bootstrap, and focused semantic and sanitizer coverage. See [shared-host observations](docs/BENCHMARKS.md#r561-phase-3-temporary-allocation-preview-linux-observation); no full release qualification is asserted.
 
+## Phase 4A/4B aggregate-temporary preview
+
+- Make checked typed scalar struct constructors and field writes the strict default, retaining explicit boxed-mode diagnostics and independently testable late fusion. Managed identities and reference fields retain their existing representation.
+- Extend verified private-field promotion to nonescaping scalar-only structs in extended graphs and project small read-only arrays of fresh scalar records into checked native stack fields. Mutating, replacing, escaping and publishing remain managed; 4C and 4D are not included.
+- Both default 311-entry strict corpora, deterministic Stage 2 bootstrap, targeted sanitizers and the new 104-configuration semantic suite pass. See [shared-host churn observations](docs/BENCHMARKS.md#r561-phase-4a4b-aggregate-temporary-preview-linux-observation); this is not a release qualification.
+
+## Pre-Phase-5 correctness and native-module registration preview
+
+- Dispatch public instance overrides through class and interface references; preserve direct super calls, constructors and nonoverridden direct calls. Reject incompatible overrides.
+- Add ordered map deletion, typed array pop/remove and the in-place standard sort module; remove session index tombstones and use the shared sort in Redis. Key string and byte hashing per process with SipHash-2-4. Root map key snapshots across concurrent deletion.
+- Divide native signature ownership into subsystem manifests and generate the shared compiler-internal access policy. This does not yet remove global native entry points, provide a general FFI or retire qualified diagnostic backends. Phase 4 optimizer passes remain intact.
+
+## Phase 4D temporary lifetime preview
+
+- Shorten proven fresh roots across blocks by default and on private dead branch arms; preserve existing root and physical-slot verification, explicit ablation switches and conservative escapes.
+- Scalar-replace nonescaping typed mixed records whose managed fields are unobserved in extended graphs; reuse a per-invocation stack constructor pack without changing runtime behavior.
+- Add focused GC, allocation, error, alias and scratch-layout tests. This is a development preview, not isolated release qualification.
+
+## Phase 4C private typed array replacement preview
+
+- Extend checked native stack-field projection to fresh scalar-only replacements, preserving the old element's scalar snapshot. For private growable arrays, reuse initial distinct records only when reverse CFG path checks rule out uses of old references after any replacement.
+- Enable the narrowly bounded growable proof at `-O2` as well as `-O3`; leave general private-object policy unchanged. Escaped identities, repeated owners, alias mutation and explicit local exception successors retain original managed operations. No runtime/collector/locking changes.
+- Add direct IR checks, allocation counters, all profiles and both GC/field-storage/task modes, plus negative alias and exception paths. The original churn ring no longer allocates during eligible steady-state replacement. See [Phase 4C churn evidence](docs/BENCHMARKS.md#r561-phase-4c-private-replacement-preview-linux-observation). Phase 4D remains separate; no full release qualification is asserted.
+
 # Phase 6 R56 compiler and native aggregate ABI preview
 
 ## R56 surface cleanup and documentation checkpoint

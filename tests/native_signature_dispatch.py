@@ -8,7 +8,7 @@ fixed=[];typed=[]
 for r in rows:
     if not r.get('receiver') and not r['polymorphic']:
         fixed.append([r['name'],r['symbol'],r['returns'],*[('!' if r.get('strict') else '')+x for x in r['params']]])
-    if (not r.get('special') and not r['polymorphic']) or r['name'] in {'mapHas','mapGet','mapKeys','iterationSequence','sequenceLen','push','bytearray','print','println','printError','isType'}:
+    if (not r.get('special') and not r['polymorphic']) or r['name'] in {'mapHas','mapGet','mapKeys','mapDelete','pop','removeAt','iterationSequence','sequenceLen','push','bytearray','print','println','printError','isType'}:
         params=([r['receiver']] if r.get('receiver') else [])+r['params']
         if r['name']=='push':params=['array','element']
         if r['name']=='bytearray':params=['int?']

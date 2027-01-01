@@ -16,7 +16,7 @@ with tempfile.TemporaryDirectory(prefix='tj-traced-payload-') as tmp:
             run([compiler,'emit-ir','examples/native_traced_payload_test.tj',opt,'-o',ll]);ir=ll.read_text()
             for name in ('payloadProbe','payloadText'):
                 fn=re.search(r'^define [^\n]*@tj_fn_'+name+r'\([^\n]*\) \{\n(.*?)^\}',ir,re.M|re.S)[1]
-                assert ('@tj_struct_fixed(' in fn)==(opt=='-O0'),(compiler,opt,name,fn)
+                assert ('@tj_struct_direct(' in fn)==(opt=='-O0') and '@tj_struct_fixed(' not in fn,(compiler,opt,name,fn)
                 if opt=='-O3':assert 'load ptr' in fn and '%sir.gc.roots' in fn,(compiler,opt,name,fn)
             run(['sh','dist/scripts/link-native.sh','runtime/tj_runtime.c',ll,exe,'-O3'])
             for stress in ('1','10'):

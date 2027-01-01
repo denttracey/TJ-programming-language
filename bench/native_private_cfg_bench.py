@@ -22,10 +22,10 @@ with tempfile.TemporaryDirectory(prefix='tj-cfg-bench-') as tmp:
                 env=dict(config,TJ_PRIVATE_OBJECTS=m)
                 start=time.perf_counter();run([compiler,'emit-ir','bench/native_private_cfg.tj','-o',ll],env);samples[m]['emit'].append((time.perf_counter()-start)*1000)
                 probe=body(ll.read_text(),'cfgProbe')
-                assert ('@tj_array_fixed(' in probe)==(m=='0'),(compiler,m,probe)
-                assert probe.count('@tj_struct_fixed(')==1,(compiler,m,probe)
-                assert ('@tj_struct_fixed(' in probe.split('sir.b1:')[0])==(m=='0'),(compiler,m,probe)
-                samples[m]['allocation_sites']=sum(probe.count(t) for t in ('@tj_struct_fixed(','@tj_array_fixed(','@tj_int('))
+                assert ('@tj_array_int_fixed(' in probe)==(m=='0'),(compiler,m,probe)
+                assert probe.count('@tj_struct_direct(')==1 and '@tj_struct_fixed(' not in probe and '@tj_array_fixed(' not in probe,(compiler,m,probe)
+                assert ('@tj_struct_direct(' in probe.split('sir.b1:')[0])==(m=='0'),(compiler,m,probe)
+                samples[m]['allocation_sites']=sum(probe.count(t) for t in ('@tj_struct_direct(','@tj_array_int_fixed(','@tj_int('))
                 samples[m]['ir_bytes']=ll.stat().st_size
                 if trial==4:
                     run(['sh','dist/scripts/link-native.sh','runtime/tj_runtime.c',ll,exe,'-O3'],base)

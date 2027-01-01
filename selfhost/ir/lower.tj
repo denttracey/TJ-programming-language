@@ -675,7 +675,7 @@ fn sirExpr(ast: ASTStore, f: SIRFunction, bindings: SIRBindings, e: int, cursor:
             return sirUnsupported()
         let start=sirReserveOperands(f,edgeCount)
         var op=sirOpObjectNew()
-        if getEnv("TJ_COMPILER_SCALAR_CONSTRUCTOR_IR")=="1":
+        if getEnv("TJ_COMPILER_SCALAR_CONSTRUCTOR_IR")!="0":
             for field in schema.fields:
                 if sirScalarType(field.type):
                     op=sirOpScalarObjectNew()
@@ -808,7 +808,10 @@ fn sirExpr(ast: ASTStore, f: SIRFunction, bindings: SIRBindings, e: int, cursor:
             let spec=sirRegistryRuntimeSpec(f.signatures,key)
             if len(spec)>0:
                 return sirRuntimeCall(ast,f,bindings,edges,edgeCount,cursor,depth,key,obj,spec)
-        let method = sirMethodSignature(f.signatures, sirExprType(f,obj), ast.texts[callee])
+        var methodName=ast.texts[callee]
+        if isSuperReceiver(ast,receiverNode) && sirMethodSignature(f.signatures,sirExprType(f,obj),"__tj_local_direct_"+methodName).symbol!="":
+            methodName="__tj_local_direct_"+methodName
+        let method = sirMethodSignature(f.signatures, sirExprType(f,obj), methodName)
         if ast.texts[callee] == "init" || method.symbol == "" || sirVectorLen(method.signature.paramIDs) + 1 != edgeCount:
             return sirUnsupported()
         let start=sirReserveOperands(f,edgeCount)
@@ -820,7 +823,7 @@ fn sirExpr(ast: ASTStore, f: SIRFunction, bindings: SIRBindings, e: int, cursor:
                 return sirUnsupported()
             sirWriteOperand(f,start,ai,sirExprID(value))
             ai += 1
-        let id = sirEmitRange(f,cursor.block,sirSignatureResult(method.signature),sirOpMethodCall(),ast.texts[callee],start,edgeCount)
+        let id = sirEmitRange(f,cursor.block,sirSignatureResult(method.signature),sirOpMethodCall(),methodName,start,edgeCount)
         if sirManagedType(sirSignatureResult(method.signature)):
             sirEmit1(f, cursor.block, "void", sirOpRoot(), "", id)
         return sirExprResult(f,id,sirSignatureResult(method.signature))
@@ -1139,7 +1142,7 @@ fn sirStatements(ast: ASTStore, f: SIRFunction, bindings: SIRBindings, body: int
                     if updated<0:
                         return sirBadStatement(ast,f,s)
                     value=sirExprResult(f,updated,sirExprType(f,value))
-                if getEnv("TJ_COMPILER_SCALAR_FIELD_IR")=="1" && sirScalarType(typ):
+                if getEnv("TJ_COMPILER_SCALAR_FIELD_IR")!="0" && sirScalarType(typ):
                     sirEmit2(f,cursor.block,"void",sirOpScalarFieldWrite(),ast.texts[target],sirExprID(obj),sirExprID(value))
                 else:
                     let boxed = sirStorage(f, cursor.block, value)

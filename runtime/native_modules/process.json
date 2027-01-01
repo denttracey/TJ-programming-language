@@ -1,0 +1,91 @@
+[
+  {
+    "name": "runProcess",
+    "symbol": "tj_run_process",
+    "returns": "int",
+    "params": [
+      "string",
+      "[]string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "childNativeStart",
+    "symbol": "tj_child_start",
+    "returns": "int",
+    "params": [
+      "string",
+      "[]string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "childNativeRead",
+    "symbol": "tj_child_read",
+    "returns": "bytes",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "childNativeStatus",
+    "symbol": "tj_child_status",
+    "returns": "int",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "childNativeSignal",
+    "symbol": "tj_child_signal",
+    "returns": "bool",
+    "params": [
+      "int",
+      "bool"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "childNativeClose",
+    "symbol": "tj_child_close",
+    "returns": "bool",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "runProcessEnv",
+    "symbol": "tj_run_process_env",
+    "returns": "int",
+    "params": [
+      "string",
+      "[]string",
+      "[]string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  }
+]

@@ -1,0 +1,218 @@
+[
+  {
+    "name": "fileExists",
+    "symbol": "tj_file_exists",
+    "returns": "bool",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "canonicalPath",
+    "symbol": "tj_canonical_path",
+    "returns": "string",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "executablePath",
+    "symbol": "tj_executable_path",
+    "returns": "string",
+    "params": [],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "readFile",
+    "symbol": "tj_read_file",
+    "returns": "string",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "writeFile",
+    "symbol": "tj_write_file",
+    "returns": "bool",
+    "params": [
+      "string",
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "readFileBytesAt",
+    "symbol": "tj_read_file_bytes_at",
+    "returns": "bytes",
+    "params": [
+      "string",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "writeFileBytesAt",
+    "symbol": "tj_write_file_bytes_at",
+    "returns": "bool",
+    "params": [
+      "string",
+      "int",
+      "bytes|bytearray",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "readBytes",
+    "symbol": "tj_read_bytes",
+    "returns": "bytes",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "writeBytes",
+    "symbol": "tj_write_bytes",
+    "returns": "void",
+    "params": [
+      "string",
+      "bytes"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "readFileHex",
+    "symbol": "tj_read_file_hex",
+    "returns": "string",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "makeDirs",
+    "symbol": "tj_make_dirs",
+    "returns": "bool",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "makePrivateDirectory",
+    "symbol": "tj_make_private_directory",
+    "returns": "bool",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "writeFileHex",
+    "symbol": "tj_write_file_hex",
+    "returns": "bool",
+    "params": [
+      "string",
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "readFileHexAt",
+    "symbol": "tj_read_file_hex_at",
+    "returns": "string",
+    "params": [
+      "string",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "writeFileHexAt",
+    "symbol": "tj_write_file_hex_at",
+    "returns": "bool",
+    "params": [
+      "string",
+      "int",
+      "string",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "privateFileRead",
+    "symbol": "tj_private_file_read",
+    "returns": "bytes",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "privateFileReplace",
+    "symbol": "tj_private_file_replace",
+    "returns": "void",
+    "params": [
+      "string",
+      "bytes"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  }
+]

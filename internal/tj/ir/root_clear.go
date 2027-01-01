@@ -14,24 +14,7 @@ import (
 func (f *Function) rootCanClear(v ValueID, block, after int) bool {
 	seen := make([]bool, len(f.Blocks))
 	queue := append([]int(nil), f.Blocks[block].End.Targets...)
-	check := func(b int, start int) bool {
-		bb := f.Blocks[b]
-		if bb.End.Kind != "br" && bb.End.Value == v {
-			return false
-		}
-		for _, in := range bb.Instructions[start:] {
-			if in.Op == RootClear {
-				continue
-			}
-			for _, a := range in.Args {
-				if a == v {
-					return false
-				}
-			}
-		}
-		return true
-	}
-	if !check(block, after+1) {
+	if !f.rootUnusedInBlock(v, block, after+1) {
 		return false
 	}
 	for len(queue) > 0 {
@@ -47,7 +30,7 @@ func (f *Function) rootCanClear(v ValueID, block, after int) bool {
 			continue
 		}
 		seen[b] = true
-		if !check(b, 0) {
+		if !f.rootUnusedInBlock(v, b, 0) {
 			// Dominance independently prevents use before a fresh definition.
 			// A different block can recreate the object on the next iteration.
 			if f.localRootDefinition(v, b, len(f.Blocks[b].Instructions)-1) {
@@ -56,6 +39,24 @@ func (f *Function) rootCanClear(v ValueID, block, after int) bool {
 			return false
 		}
 		queue = append(queue, f.Blocks[b].End.Targets...)
+	}
+	return true
+}
+
+func (f *Function) rootUnusedInBlock(v ValueID, b, start int) bool {
+	bb := f.Blocks[b]
+	if bb.End.Kind != "br" && bb.End.Value == v {
+		return false
+	}
+	for _, in := range bb.Instructions[start:] {
+		if in.Op == RootClear {
+			continue
+		}
+		for _, a := range in.Args {
+			if a == v {
+				return false
+			}
+		}
 	}
 	return true
 }
@@ -83,6 +84,7 @@ type rootUseIndex struct {
 	offsets              []int
 	uses                 []ValueID
 	defBlock, defRootPos []int
+	fresh                []bool
 }
 
 func (f *Function) buildRootUseIndex() *rootUseIndex {
@@ -90,6 +92,7 @@ func (f *Function) buildRootUseIndex() *rootUseIndex {
 		offsets:    make([]int, len(f.Blocks)+1),
 		defBlock:   make([]int, f.Next),
 		defRootPos: make([]int, f.Next),
+		fresh:      make([]bool, f.Next),
 	}
 	for b, block := range f.Blocks {
 		x.offsets[b] = len(x.uses)
@@ -99,6 +102,7 @@ func (f *Function) buildRootUseIndex() *rootUseIndex {
 				if root.Op == Root && len(root.Args) == 1 && root.Args[0] == in.ID {
 					x.defBlock[in.ID] = b + 1
 					x.defRootPos[in.ID] = i + 1
+					x.fresh[in.ID] = freshLoopRoot(in.Op)
 				}
 			}
 			if in.Op != RootClear {
@@ -247,7 +251,7 @@ func (f *Function) ShortenRoots() *Function {
 	types := make([]Type, f.Next)
 	alreadyCleared := make([]bool, f.Next)
 	loopLocal := knob.CompilerLoopRootLifetime.Get()
-	crossBlock := knob.CompilerCrossBlockLifetime.Get() == "1"
+	crossBlock := knob.CompilerCrossBlockLifetime.Get()
 	paramRoots := 0
 	for i, t := range f.Params() {
 		types[ValueID(i)] = t
@@ -274,9 +278,39 @@ func (f *Function) ShortenRoots() *Function {
 	seenBlocks := make([]bool, len(f.Blocks))
 	queue := make([]int, 0, len(f.Blocks))
 	var index *rootUseIndex
+	// A single-predecessor successor can clear a fresh root defined in its
+	// branching predecessor when only the other arm uses that root.
+	pred := make([]int, len(f.Blocks))
+	if crossBlock != "0" {
+		for b, block := range f.Blocks {
+			for _, t := range block.End.Targets {
+				if pred[t] == 0 {
+					pred[t] = b + 1
+				} else {
+					pred[t] = -1
+				}
+			}
+		}
+	}
 	for bi, b := range f.Blocks {
 		out.Blocks[bi].End = b.End
 		pending := map[int][]ValueID{}
+		if p := pred[bi] - 1; p >= 0 && f.Blocks[p].End.Kind == "cond" &&
+			(len(b.Instructions) == 0 || b.Instructions[0].Op != Phi) {
+			other := f.Blocks[p].End.Targets[0]
+			if other == bi {
+				other = f.Blocks[p].End.Targets[1]
+			}
+			for i, in := range f.Blocks[p].Instructions {
+				if !freshLoopRoot(in.Op) || !ManagedType(in.Type()) || alreadyCleared[in.ID] ||
+					i+1 >= len(f.Blocks[p].Instructions) || f.Blocks[p].Instructions[i+1].Op != Root || f.Blocks[p].Instructions[i+1].Args[0] != in.ID {
+					continue
+				}
+				if !f.rootUnusedInBlock(in.ID, other, 0) && f.rootCanClear(in.ID, bi, -1) {
+					pending[-1] = append(pending[-1], in.ID)
+				}
+			}
+		}
 		clear(last)
 		for ii, in := range b.Instructions {
 			if in.Op != RootClear {
@@ -315,7 +349,7 @@ func (f *Function) ShortenRoots() *Function {
 					acyclic = f.rootFutureUsesIndexed(index, bi, future, seenBlocks, queue)
 					proofReady = true
 				}
-				if (acyclic && !future[a]) || (!acyclic && loopLocal != "0" && index.defBlock[a] == bi+1 && index.defRootPos[a] <= at && (loopLocal == "1" || freshLoopRoot(b.Instructions[index.defRootPos[a]-1].Op)) && f.rootCanClear(a, bi, at)) || (crossBlock && a >= ValueID(f.ParamCount()) && f.rootCanClear(a, bi, at)) {
+				if (acyclic && !future[a]) || (!acyclic && loopLocal != "0" && index.defBlock[a] == bi+1 && index.defRootPos[a] <= at && (loopLocal == "1" || freshLoopRoot(b.Instructions[index.defRootPos[a]-1].Op)) && f.rootCanClear(a, bi, at)) || ((crossBlock == "1" && a >= ValueID(f.ParamCount()) || crossBlock != "0" && loopLocal != "0" && index.fresh[a] && index.defBlock[a] != bi+1) && f.rootCanClear(a, bi, at)) {
 					pending[at] = append(pending[at], a)
 				}
 			}
@@ -323,6 +357,10 @@ func (f *Function) ShortenRoots() *Function {
 		if len(pending) == 0 {
 			out.Blocks[bi] = b
 			continue
+		}
+		for _, v := range pending[-1] {
+			out.Emit(bi, Void, RootClear, "", v)
+			changed = true
 		}
 		for ii, in := range b.Instructions {
 			out.Blocks[bi].Instructions = append(out.Blocks[bi].Instructions, in)

@@ -310,3 +310,117 @@ retains conservative GC polls, including additional emitted sites for
 fallible stack bounds checks (six before versus twelve after in Stage 2).
 No collector or safepoint policy change, poll-free claim for that helper,
 or new cryptographic security qualification is made.
+
+## R56.1 Phase 4A/4B aggregate-temporary preview (Linux observation)
+
+Measured 2026-12-31 on the shared Linux x86-64 workspace with Clang 19.1.7.
+The Phase 3 Stage 2 executable SHA-256
+`26425c1cc64a7777958b6e6dfecc139a3637ef9eba4add43fb3d05839c331290`
+is compared to Phase 4A/4B (identical Stage 2 and rebuild)
+`36965c41eafcd8a6995844b28796dd21ca24600f755fc457a47295d9528b466c`.
+Both runtime copies have SHA-256
+`ecd5162503e3997574b097b695bcc5f4c7e14f9a087afa8ef491d001f50e66cd`.
+The unchanged `bench/scoreboard/churn.tj` workload constructs 200,000
+records, retains 256, and produced checksum 80001000000 in every run.
+`native_churn_revision.py` crossed both compiler binaries with both
+byte-identical runtime copies at strict `-O2`; the installed GNU Time
+binary in the toolchain was used in place of the absent `/usr/bin/time`.
+The current-runtime cells below use seven trials for timing and RSS and a
+separate profiling run for counters.
+
+| Collector | Before median (ms) | After median (ms) | Managed requests before / after | Requested bytes before / after | GC collections before / after |
+|---|---:|---:|---:|---:|---:|
+| Full | 267.448 | 91.295 | 600,012 / 200,012 | 41,804,376 / 25,804,376 | 5 / 3 |
+| Generational | 199.727 | 77.648 | 600,012 / 200,012 | 41,804,376 / 25,804,376 | 1 / 0 |
+
+The old two scalar field boxes per construction are removed. Reference
+array replacement still allocates each new managed record; Phase 4C is
+required to attempt further safe elimination. These shared/contended
+host timings are not isolated release measurements or a C comparison.
+
+A separate strict `-O3` fixture creates two immutable scalar records
+and a private read-only array for each helper invocation, and separately
+constructs and mutates one private scalar record per loop iteration.
+All outputs match, and both collectors report the same requested
+allocation counts. The Phase 3 typed-only column enables its existing
+scalar constructor/field switches, isolating the 4B proof from the 4A
+default change:
+
+| Iterations per loop | Phase 3 default requests | Phase 3 typed-only requests | With Phase 4A/4B |
+|---|---:|---:|---:|
+| 100 | 1,411 | 409 | 9 |
+| 10,100 | 141,411 | 40,409 | 9 |
+
+The new eligible workload requests 457 total managed payload bytes at
+both sizes; no managed allocations are added per steady-state iteration.
+This is not zero allocation for arbitrary structs or the original
+replacement churn benchmark. Bounds checks, error edges and conservative
+polls remain; no safepoint-policy or general lock-elision claim is made.
+
+
+## R56.1 Phase 4C private replacement preview (Linux observation)
+
+The existing `bench/scoreboard/churn.tj` workload (unchanged, `-O2`)
+now permits growable private-record reuse. The 256-element initial ring
+is still managed and rooted, but when 200,000 records are processed no
+new managed record is needed for each replacement. In a Stage 0
+counter-only run with either collector, 256 and 200,000 iterations both
+requested exactly 268 managed allocations and 37,400 payload bytes.
+Checksums were 132352 and 80001000000 respectively. Both bounds checking
+and original reference semantics remain (see the escape fallbacks in
+[compiler](COMPILER.md)). This does not imply zero startup allocations
+or general inline storage for escaping reference arrays.
+
+At `-O3`, the private fixed plus growable mixed-field fixture in
+`tests/native_private_replacement.py` requested 10 allocations and 862
+bytes total for either 100 or 10,100 iterations; the growable-only
+`-O2` fixture requested nine allocations and 806 bytes at either size.
+No isolated release or full platform timing claims are made.
+
+The same workload was measured by the rebuilt-compiler benchmark harness
+on Linux x86-64 (kernel 6.18.64, glibc 2.41) using the Phase 4A/4B Stage 2
+(`36965c41eafc`) and Phase 4C Stage 2 (`8942a2d61d87`), seven trials per
+compiler/runtime/collector cell. Both runtime copies have SHA-256
+`ecd5162503e3997574b097b695bcc5f4c7e14f9a087afa8ef491d001f50e66cd`.
+All four binaries returned checksum 80001000000. Counts are measured in
+separate profiled runs. For the current-runtime cells:
+
+| Collector | 4A/4B median ms | 4C median ms | 4A/4B requests | 4C requests | 4A/4B payload bytes | 4C payload bytes | 4A/4B collections | 4C collections |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Full | 72.668 | 61.517 | 200,012 | 268 | 25,804,376 | 37,400 | 3 | 0 |
+| Generational | 177.030 | 92.711 | 200,012 | 268 | 25,804,376 | 37,400 | 0 | 0 |
+
+Peak RSS medians for those cells were 15,335,424 to 1,179,648 bytes (full)
+and 42,729,472 to 1,179,648 bytes (generational). Other tests/builds were
+running on the shared host. Even the two identical-runtime cells differed
+in timing, so these noisy medians illustrate the same-run development
+comparison, not the isolated seven-trial release gate. They must not be
+compared as isolated measurements against the historical R56/R56.1 rows.
+
+
+## R56.1 Phase 4D temporary lifetimes preview (Linux observation)
+
+These are counter-only comparisons on the shared Linux development host,
+using the Phase 4C Stage 0 compiler from the previous source checkpoint
+(SHA-256 of that ZIP:
+`3399acda6ec070aa01dfc697792846b7664f69996bf64194fc6ac177614e0d7b`)
+and Phase 4D Stage 0. Both use strict -O3 and the unchanged runtime
+(SHA-256 `ecd5162503e3997574b097b695bcc5f4c7e14f9a087afa8ef491d001f50e66cd`).
+The new fixture in `tests/native_temporary_lifetimes.py` constructs a
+private mixed record per loop iteration, with an unobserved managed
+field and a native integer field. Both collectors were exercised with
+`TJ_GC_STRESS_EVERY=1`; outputs match.
+
+| Iterations | 4C managed requests | 4D managed requests | 4C requested payload (B) | 4D requested payload (B) |
+|---:|---:|---:|---:|---:|
+| 100 | 108 | 8 | 13,904 | 404 |
+| 10,100 | 10,108 | 8 | 1,363,904 | 404 |
+
+The Phase 4D workload allocates nothing in its eligible steady-state
+loop. The separate dead-branch fixture, with cross-block proof disabled
+versus default, measures peak managed payload of 4,194,607 versus
+3,145,840 bytes under forced full GC (approximately 25% lower),
+and 4,194,775 versus 4,194,640 under forced generational GC. Allocation
+counts and requested bytes are identical between the two lifetime modes.
+Neither comparison establishes a general execution-time improvement,
+host-isolated performance, C parity, or new release benchmark baselines.

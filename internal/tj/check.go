@@ -250,15 +250,6 @@ func (c *checker) assignmentCompatible(op, want, got string) bool {
 	return false
 }
 
-// Internal compiler capabilities are opt-in at source checking time.
-func compilerInternalName(name string) bool {
-	switch name {
-	case "compilerPublishArtifact", "compilerTrustedAsset", "compilerPackedRootGraph", "compilerPackedGraphScan", "compilerPackedGraphRoots", "compilerBuildTempDir", "compilerSelectStrictBackend", "compilerModuleGlobalInit", "compilerModuleGlobalRead", "compilerModuleGlobalWrite", "compilerStringByteLen", "compilerStringByteAt", "compilerPackedGet", "compilerPackedLen", "compilerPackedPush", "compilerPackedFill", "compilerPackedAppendRow", "compilerPackedCopy", "compilerPackedRowField", "compilerPackedOperand", "compilerPackedSet", "compilerPackedTake", "compilerPackedValidateRows", "compilerPackedSpanGet", "compilerPackedRemap", "compilerPackedIndexBlock", "compilerPackedDefAt", "compilerPackedCFG", "compilerPackedSeal", "compilerPackedRetire", "compilerSealGraph", "compilerSealRecord", "compilerArrayTruncate", "compilerArrayExtend", "compilerFormatSpan", "compilerIRFormat", "compilerArenaPhase", "compilerFunctionProfile", "compilerStartWorkers", "compilerGCProfile", "compilerEpoch", "compilerIRStream":
-		return true
-	}
-	return false
-}
-
 func Check(p *Program) error {
 	p.checkedTypes = nil
 	var enums enumLower
@@ -1273,7 +1264,7 @@ func (c *checker) expr(e Expr) (string, error) {
 			}
 			return "[]" + m[4:end], nil
 		}
-		if fname == "mapHas" || fname == "mapGet" {
+		if fname == "mapHas" || fname == "mapGet" || fname == "mapDelete" {
 			n := 2
 			if fname == "mapGet" {
 				n = 3
@@ -1297,7 +1288,7 @@ func (c *checker) expr(e Expr) (string, error) {
 				return "", diag(x.At(), "map key type mismatch")
 			}
 			x.Args[1] = widenMapKey(x.Args[1], m[4:end], k)
-			if fname == "mapHas" {
+			if fname != "mapGet" {
 				return "bool", nil
 			}
 			d, er := c.expr(x.Args[2])
@@ -1349,6 +1340,32 @@ func (c *checker) expr(e Expr) (string, error) {
 				return "", diag(x.At(), "sequence required")
 			}
 			return "int", nil
+		}
+		if fname == "pop" || fname == "removeAt" {
+			n := 1
+			if fname == "removeAt" {
+				n = 2
+			}
+			if len(x.Args) != n {
+				return "", diag(x.At(), "%s expects %d arguments", fname, n)
+			}
+			t, err := c.expr(x.Args[0])
+			if err != nil {
+				return "", err
+			}
+			if !strings.HasPrefix(t, "[]") {
+				return "", diag(x.At(), "%s requires an array", fname)
+			}
+			if n == 2 {
+				index, err := c.expr(x.Args[1])
+				if err != nil {
+					return "", err
+				}
+				if c.types.intern(index) != c.types.intern("int") {
+					return "", diag(x.At(), "array index must be int")
+				}
+			}
+			return t[2:], nil
 		}
 		if spec, ok := fixedBuiltins[fname]; ok {
 			if len(x.Args) != len(spec.params) {

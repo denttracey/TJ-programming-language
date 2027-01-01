@@ -51,7 +51,7 @@ def main():
         for ci,c in enumerate(a.compilers):
             c=pathlib.Path(c).resolve();executables=[];profiles=[]
             for raw in ('0','1'):
-                ll=work/f'{ci}-{raw}.ll';exe=work/f'{ci}-{raw}';settings=dict(env,TJ_COMPILER_DIRECT_FIELDS=raw)
+                ll=work/f'{ci}-{raw}.ll';exe=work/f'{ci}-{raw}';settings=dict(env,TJ_COMPILER_DIRECT_FIELDS=raw,TJ_COMPILER_SCALAR_CONSTRUCTOR_IR="0",TJ_COMPILER_SCALAR_FIELD_IR="0")
                 run([c,'emit-ir',src,'-O3','-o',ll],settings)
                 ir=ll.read_text()
                 for target in ('tj_struct_direct','tj_field_set_int_raw','tj_field_set_float_raw','tj_field_set_bool_raw'):
@@ -70,7 +70,7 @@ def main():
             # Test both legacy constructors and direct constructors with scalar setters.
             for raw in ('0','1'):
                 ll=work/f'{ci}-scalar-{raw}.ll';exe=work/f'{ci}-scalar-{raw}'
-                run([c,'emit-ir',src,'-O3','-o',ll],dict(env,TJ_COMPILER_DIRECT_FIELDS=raw,TJ_COMPILER_SCALAR_FIELD_IR='1'))
+                run([c,'emit-ir',src,'-O3','-o',ll],dict(env,TJ_COMPILER_DIRECT_FIELDS=raw,TJ_COMPILER_SCALAR_FIELD_IR='1',TJ_COMPILER_SCALAR_CONSTRUCTOR_IR="0"))
                 ir=ll.read_text();mutate=ir.split('@tj_fn_mutate(',1)[1].split('\n}',1)[0]
                 for target in ('tj_field_set_int_raw','tj_field_set_float_raw','tj_field_set_bool_raw'):
                     assert re.search(r'call void @'+target+r'\(',mutate),(c,target)
@@ -85,7 +85,7 @@ def main():
                 churn=[];n=200000;expected=str(2*n*(n-1)+7*n)
                 for raw in ('0','1'):
                     ll=work/f'churn-{ci}-{raw}.ll';exe=work/f'churn-{ci}-{raw}'
-                    run([c,'emit-ir',ROOT/'bench/scoreboard/churn.tj','-O2','-o',ll],dict(env,TJ_COMPILER_DIRECT_FIELDS=raw));run(['sh','dist/scripts/link-native.sh','runtime/tj_runtime.c',ll,exe,'-O2'],env);churn.append(exe)
+                    run([c,'emit-ir',ROOT/'bench/scoreboard/churn.tj','-O2','-o',ll],dict(env,TJ_COMPILER_DIRECT_FIELDS=raw,TJ_COMPILER_SCALAR_CONSTRUCTOR_IR="0",TJ_COMPILER_SCALAR_FIELD_IR="0"));run(['sh','dist/scripts/link-native.sh','runtime/tj_runtime.c',ll,exe,'-O2'],env);churn.append(exe)
                 assert b'call ptr @tj_struct_direct(' in (work/f'churn-{ci}-1.ll').read_bytes()
                 record['churn']={}
                 for gc in ('full','generational'):

@@ -1,0 +1,75 @@
+[
+  {
+    "name": "httpSeedPiece",
+    "symbol": "tj_http_seed_piece",
+    "returns": "bool",
+    "params": [
+      "string",
+      "string",
+      "int",
+      "int",
+      "int",
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "httpSeedBatchStart",
+    "symbol": "tj_http_seed_batch_start",
+    "returns": "int",
+    "params": [
+      "string",
+      "string",
+      "int",
+      "int",
+      "int",
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "httpSeedBatchPoll",
+    "symbol": "tj_http_seed_batch_poll",
+    "returns": "int",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "httpSeedBatchCancel",
+    "symbol": "tj_http_seed_batch_cancel",
+    "returns": "int",
+    "params": [],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "httpSeedBatch",
+    "symbol": "tj_http_seed_batch",
+    "returns": "int",
+    "params": [
+      "string",
+      "string",
+      "int",
+      "int",
+      "int",
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  }
+]

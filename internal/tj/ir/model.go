@@ -1683,6 +1683,7 @@ func (f *Function) lowerTarget(executable, retained bool) (*TargetBody, error) {
 	if roots > 0 && !executable {
 		return nil, fmt.Errorf("managed IR requires executable root lowering")
 	}
+	scalarPackWords := 0
 	if executable {
 		out.Emit(canonicalComment, "; TJ structured body")
 		if leaf {
@@ -1717,7 +1718,11 @@ func (f *Function) lowerTarget(executable, retained bool) (*TargetBody, error) {
 						if directObject(in) {
 							width = 4
 						}
-						out.Emit(canonicalAlloca, targetPack(in.ID), targetArray(width*len(in.Args), "ptr"))
+						if in.Op == ScalarObjectNew {
+							scalarPackWords = max(scalarPackWords, width*len(in.Args))
+						} else {
+							out.Emit(canonicalAlloca, targetPack(in.ID), targetArray(width*len(in.Args), "ptr"))
+						}
 					}
 				case StringNew:
 					cstring(fmt.Sprintf("%%sir.text.%d", in.ID), in.Literal)
@@ -1737,6 +1742,11 @@ func (f *Function) lowerTarget(executable, retained bool) (*TargetBody, error) {
 					}
 				}
 			}
+		}
+		if scalarPackWords > 0 {
+			// tj_struct_direct copies every entry synchronously; the scratch
+			// address is never published and each site overwrites its payload.
+			out.Emit(canonicalAlloca, "%sir.scalar.pack", targetArray(scalarPackWords, "ptr"))
 		}
 	}
 	rootIndex := 0
@@ -2027,6 +2037,10 @@ func (f *Function) lowerTarget(executable, retained bool) (*TargetBody, error) {
 			case ObjectNew, ScalarObjectNew, ClassNew:
 				if directObject(in) {
 					pack := targetPack(in.ID)
+					words := 4 * len(in.Args)
+					if in.Op == ScalarObjectNew {
+						pack, words = "%sir.scalar.pack", scalarPackWords
+					}
 					for i, a := range in.Args {
 						src, raw := direct[a]
 						if in.Op == ScalarObjectNew && ScalarType(types[a]) {
@@ -2052,8 +2066,8 @@ func (f *Function) lowerTarget(executable, retained bool) (*TargetBody, error) {
 						fieldValues := []string{fmt.Sprintf("%%sir.field.%d.%d", in.ID, i), ref, scalar, tag}
 						for j, value := range fieldValues {
 							idx := 4*i + j
-							slot := pack + "." + strconv.Itoa(idx)
-							out.Emit(canonicalGEP, slot, "inbounds ", targetArray(4*len(in.Args), "ptr"), pack, "i32", "0", "i32", strconv.Itoa(idx))
+							slot := targetPack(in.ID) + "." + strconv.Itoa(idx)
+							out.Emit(canonicalGEP, slot, "inbounds ", targetArray(words, "ptr"), pack, "i32", "0", "i32", strconv.Itoa(idx))
 							out.Emit(canonicalStore, fieldTypes[j], value, slot)
 						}
 					}

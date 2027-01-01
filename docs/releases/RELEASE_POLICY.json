@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "strict_corpus_count": 311,
+  "strict_corpus_count": 312,
   "min_trials": 7,
   "max_relative_regression": 0.05,
   "darwin_targets": {

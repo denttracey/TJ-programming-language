@@ -1191,10 +1191,29 @@ fn irRegisterStructuredMethods(ast: ASTStore, g: IRGen, registry: SIRRegistry, c
                             push(params, typ)
                             pi += 1
                         if valid:
-                            push(schema.methods, sirMakeMethod(registry,ast.texts[m],symbol,params,result))
+                            let virtual=irVirtualMethodSymbol(ast,g,current,ast.texts[m])
+                            if virtual!="":
+                                push(schema.methods,sirMakeMethod(registry,"__tj_local_direct_"+ast.texts[m],symbol,params,result))
+                                push(schema.methods,sirMakeMethod(registry,ast.texts[m],virtual,params,result))
+                            else:
+                                push(schema.methods, sirMakeMethod(registry,ast.texts[m],symbol,params,result))
             mi += 1
         current = toString(astValue(ast, cl))
         depth += 1
+
+# Closed-world dispatch is only introduced for genuinely overridden methods.
+fn irVirtualMethodSymbol(ast:ASTStore,g:IRGen,owner:string,name:string)->string:
+    if name=="init":
+        return ""
+    for cl in g.classes:
+        let child=ast.texts[cl]
+        if child!=owner && featureSubclass(ast,g.classes,child,owner):
+            let methods=compilerPackedGet(ast.children,cl)
+            for i in 0..astEdgeLen(ast,methods):
+                let m=astEdgeGet(ast,methods,i)
+                if ast.texts[m]==name && compilerPackedGet(ast.mutables,m)==0:
+                    return "__tj_local_virtual_"+owner+"_"+name
+    return ""
 
 fn irHasFunction(g: IRGen, name: string) -> bool:
     return irUseCount(g.funcIndex, name) > 0
@@ -1250,6 +1269,9 @@ fn irParallelGuardName(name: string) -> string:
     if name == "tj_array_index_ref_raw" || name == "tj_array_set_ref_raw":
         return ""
     if name == "tj_parse_int_checked":
+        return ""
+    # Collection mutators already hold the appropriate object guard.
+    if name == "tj_map_delete" || name == "tj_pop" || name == "tj_remove_at":
         return ""
     if name == "tj_array_int_fixed" || name == "tj_array_float_fixed" || name == "tj_array_bool_fixed" || name == "tj_array_index_int_raw" || name == "tj_array_index_float_raw" || name == "tj_array_index_bool_raw" || name == "tj_array_set_int_raw" || name == "tj_array_set_float_raw" || name == "tj_array_set_bool_raw" || name == "tj_array_push_int_raw" || name == "tj_array_push_float_raw" || name == "tj_array_push_bool_raw" || name == "tj_check_array_bounds" || name == "tj_map_get" || name == "tj_map_has" || name == "tj_map_keys" || name == "tj_iteration_sequence" || name == "tj_sequence_len" || name == "tj_map_int" || name == "tj_map_int_i64" || name == "tj_compiler_epoch" || name == "tj_compiler_start_workers" || name == "tj_sync_atomic_create" || name == "tj_sync_atomic_load" || name == "tj_sync_atomic_add" || name == "tj_sync_atomic_store" || name == "tj_sync_atomic_destroy" || name == "tj_set_args" || name == "tj_int" || name == "tj_float" || name == "tj_bool" || name == "tj_null" || name == "tj_string" || name == "tj_array_fixed" || name == "tj_struct_fixed" || name == "tj_unbox_int" || name == "tj_unbox_float" || name == "tj_has_error" || name == "tj_drop" || name == "tj_map_fixed" || name == "tj_map_fixed_fresh" || name == "tj_object_is" || name == "tj_int_string" || name == "tj_monotonic_millis" || name == "tj_unix_seconds" || name == "tj_to_int" || name == "tj_throw" || name == "tj_take_error" || name == "tj_substr" || name == "tj_ord" || name == "tj_is_digit" || name == "tj_is_letter" || name == "tj_is_space" || name == "tj_bytes_fromhex" || name == "tj_bytes_encode" || name == "tj_bytes_decode" || name == "tj_bytes_slice" || name == "tj_bytes_concat" || name == "tj_bytes_find" || name == "tj_bytes_startswith" || name == "tj_bytes_endswith" || name == "tj_bytes_count" || name == "tj_hex_to_text" || name == "tj_sha1_hex":
         return ""
@@ -1340,11 +1362,13 @@ fn irRenderFailure(message: string) -> IRRenderResult:
 
 fn irOptimizeRender(context: IRRenderContext, f: SIRFunction, scratch: SIRRootScratch, last: bytearray) -> SIRFunction:
     var optimized = f
+    if context.options.privateReplacement && sirHasManagedRoots(optimized):
+        optimized=sirPromotePrivateReplacements(optimized)
     if sirExtendedGraph(f):
         if context.options.aggregate && context.options.privateObjects && sirHasManagedRoots(f) && getEnv("TJ_COMPILER_NATIVE_AGGREGATE_ABI")=="1" && getEnv("TJ_COMPILER_NATIVE_AGGREGATE_REFS")=="1":
             optimized=sirReplacePrivateObjects(f,context.privateAccessors)
         if context.options.aggregate && context.options.privateObjects && sirHasManagedRoots(optimized):
-            optimized=sirPromoteExtendedArrays(optimized)
+            optimized=sirPromotePrivateFields(sirPromoteExtendedArrays(optimized))
         if context.options.liveness && sirHasManagedRoots(optimized):
             return sirShortenRootsScratch(optimized,scratch,last)
         return optimized
@@ -2342,6 +2366,8 @@ fn irPrepareConfiguredLLVM(ast: ASTStore, program: int, requested: CompilerOptio
                 return irDraftError("ERROR: typed lowering required: interface dispatch "+ast.texts[classNode],options)
             ci+=1
             continue
+        if !irRetainedInterface(ast,g,classNode,structuredRegistry):
+            return irDraftError("ERROR: typed lowering required: virtual dispatch "+ast.texts[classNode],options)
         var mi = 0
         while mi < astEdgeLen(ast,compilerPackedGet(ast.children,classNode)) && g.error == "":
             let method = astEdgeGet(ast,compilerPackedGet(ast.children,classNode), mi)
@@ -3272,10 +3298,14 @@ fn irRegisterStructuredInterfaces(ast:ASTStore,g:IRGen,registry:SIRRegistry):
 fn irRetainedInterface(ast:ASTStore,g:IRGen,contract:int,registry:SIRRegistry)->bool:
     let name=ast.texts[contract]
     let typ="object."+name
+    let iface=compilerPackedGet(ast.kinds,contract)==kindInterface()
     let edges=compilerPackedGet(ast.children,contract)
     var mi=0
     while mi<astEdgeLen(ast,edges):
         let m=astEdgeGet(ast,edges,mi)
+        if !iface && (compilerPackedGet(ast.mutables,m)!=0 || irVirtualMethodSymbol(ast,g,name,ast.texts[m])==""):
+            mi+=1
+            continue
         let sig=sirMethodSignature(registry,typ,ast.texts[m])
         if sig.symbol=="" || !sirValueType(sirSignatureResult(sig.signature)):
             return false
@@ -3297,7 +3327,7 @@ fn irRetainedInterface(ast:ASTStore,g:IRGen,contract:int,registry:SIRRegistry)->
         var b=0
         for concrete in g.classes:
             let cname=ast.texts[concrete]
-            if !featureImplements(ast,g.classes,cname,name):
+            if (iface && !featureImplements(ast,g.classes,cname,name)) || (!iface && !featureSubclass(ast,g.classes,cname,name)):
                 continue
             let ct="object."+cname
             let target=sirMethodSignature(registry,ct,ast.texts[m])
@@ -3315,10 +3345,16 @@ fn irRetainedInterface(ast:ASTStore,g:IRGen,contract:int,registry:SIRRegistry)->
             while pi<len(params):
                 push(args,pi)
                 pi+=1
-            let v=sirRead(f,yes,sirSignatureResult(sig.signature),sirOpMethodCall(),ast.texts[m],args)
+            var methodName=ast.texts[m]
+            if sirMethodSignature(registry,ct,"__tj_local_direct_"+methodName).symbol!="":
+                methodName="__tj_local_direct_"+methodName
+            let v=sirRead(f,yes,sirSignatureResult(sig.signature),sirOpMethodCall(),methodName,args)
             f.blocks[yes].end=SIRTerminator{kind:"ret",value:v,targets:[]int{}}
             b=no
-        let msg=sirRead(f,b,"string",sirOpStringNew(),"invalid receiver for interface "+name+"."+ast.texts[m],[]int{})
+        var kind="class"
+        if iface:
+            kind="interface"
+        let msg=sirRead(f,b,"string",sirOpStringNew(),"invalid receiver for "+kind+" "+name+"."+ast.texts[m],[]int{})
         let err=sirRead(f,b,"unit",sirOpErrorRaise(),"",[msg])
         f.blocks[b].end=SIRTerminator{kind:"raise",value:err,targets:[]int{}}
         if !sirSplitExceptionEdges(f) || !sirVerifyFast(f).ok:

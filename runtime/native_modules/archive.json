@@ -1,0 +1,196 @@
+[
+  {
+    "name": "archiveMemberName",
+    "symbol": "tj_archive_member_name",
+    "returns": "string",
+    "params": [
+      "string",
+      "bool"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "archivePathKey",
+    "symbol": "tj_archive_path_key",
+    "returns": "string",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "archiveCRC32",
+    "symbol": "tj_archive_crc32",
+    "returns": "int",
+    "params": [
+      "bytes",
+      "int",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "archiveInputStamp",
+    "symbol": "tj_archive_input_stamp",
+    "returns": "string",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "archiveOpenInput",
+    "symbol": "tj_archive_open_input",
+    "returns": "int",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "archiveCRC64",
+    "symbol": "tj_archive_crc64",
+    "returns": "bytes",
+    "params": [
+      "bytes",
+      "bytes"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "archiveRemoveDirectory",
+    "symbol": "tj_archive_remove_directory",
+    "returns": "bool",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "archivePublish",
+    "symbol": "tj_archive_publish",
+    "returns": "void",
+    "params": [
+      "int",
+      "string",
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "archivePathKind",
+    "symbol": "tj_archive_path_kind",
+    "returns": "int",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "archiveDirectoryNames",
+    "symbol": "tj_archive_directory_names",
+    "returns": "[]string",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "archiveSourceMetadata",
+    "symbol": "tj_archive_source_metadata",
+    "returns": "string",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "archiveByteSum",
+    "symbol": "tj_archive_byte_sum",
+    "returns": "int",
+    "params": [
+      "bytes",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "archiveMatchLength",
+    "symbol": "tj_archive_match_length",
+    "returns": "int",
+    "params": [
+      "bytes",
+      "int",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "archiveCopyMatch",
+    "symbol": "tj_archive_copy_match",
+    "returns": "bool",
+    "params": [
+      "bytearray",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "archiveBzipCRC",
+    "symbol": "tj_archive_bzip_crc",
+    "returns": "int",
+    "params": [
+      "bytes"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "archiveMoveToFront",
+    "symbol": "tj_archive_move_to_front",
+    "returns": "int",
+    "params": [
+      "bytearray",
+      "int",
+      "bool"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  }
+]

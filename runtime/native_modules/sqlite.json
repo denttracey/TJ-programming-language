@@ -1,0 +1,507 @@
+[
+  {
+    "name": "dbFileOpen",
+    "symbol": "tj_db_file_open",
+    "returns": "int",
+    "params": [
+      "string",
+      "bool",
+      "bool",
+      "bool"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "dbFileOpenRead",
+    "symbol": "tj_db_file_open_read",
+    "returns": "int",
+    "params": [
+      "string",
+      "bool"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "dbFileRead",
+    "symbol": "tj_db_file_read",
+    "returns": "bytes",
+    "params": [
+      "int",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "dbFileWrite",
+    "symbol": "tj_db_file_write",
+    "returns": "void",
+    "params": [
+      "int",
+      "int",
+      "bytes"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "dbFileSync",
+    "symbol": "tj_db_file_sync",
+    "returns": "void",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "dbFileTruncate",
+    "symbol": "tj_db_file_truncate",
+    "returns": "void",
+    "params": [
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "dbFileClose",
+    "symbol": "tj_db_file_close",
+    "returns": "void",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "dbFileUnlink",
+    "symbol": "tj_db_file_unlink",
+    "returns": "void",
+    "params": [
+      "int",
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "dbSyncParent",
+    "symbol": "tj_db_sync_parent",
+    "returns": "void",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "dbFileSize",
+    "symbol": "tj_db_file_size",
+    "returns": "int",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "dbFileLockShared",
+    "symbol": "tj_db_file_lock_shared",
+    "returns": "bool",
+    "params": [
+      "int",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "dbWalLock",
+    "symbol": "tj_db_wal_lock",
+    "returns": "bool",
+    "params": [
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "dbWalPublish",
+    "symbol": "tj_db_wal_publish",
+    "returns": "void",
+    "params": [
+      "int",
+      "int",
+      "int",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "dbWalBackfill",
+    "symbol": "tj_db_wal_backfill",
+    "returns": "void",
+    "params": [
+      "int",
+      "int",
+      "bool"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "dbWalEnter",
+    "symbol": "tj_db_wal_enter",
+    "returns": "bool",
+    "params": [],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": false
+  },
+  {
+    "name": "dbWalLeave",
+    "symbol": "tj_db_wal_leave",
+    "returns": "void",
+    "params": [],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": false
+  },
+  {
+    "name": "dbWalReadMark",
+    "symbol": "tj_db_wal_read_mark",
+    "returns": "void",
+    "params": [
+      "int",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "dbWalNativeLittle",
+    "symbol": "tj_db_wal_native_little",
+    "returns": "bool",
+    "params": [],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "dbWalReset",
+    "symbol": "tj_db_wal_reset",
+    "returns": "void",
+    "params": [
+      "int",
+      "int",
+      "bytes"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "dbWalChecksum",
+    "symbol": "tj_db_wal_checksum",
+    "returns": "[]int",
+    "params": [
+      "bytes",
+      "int",
+      "int",
+      "bool"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "dbWalFindFrame",
+    "symbol": "tj_db_wal_find_frame",
+    "returns": "int",
+    "params": [
+      "int",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "sqliteRealParse",
+    "symbol": "tj_sqlite_real_parse",
+    "returns": "bytes",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "sqliteRealInteger",
+    "symbol": "tj_sqlite_real_integer",
+    "returns": "[]int",
+    "params": [
+      "bytes"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "sqliteNumericCompare",
+    "symbol": "tj_sqlite_numeric_compare",
+    "returns": "int",
+    "params": [
+      "bytes",
+      "int",
+      "bytes",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "sqliteRealFloat",
+    "symbol": "tj_sqlite_real_float",
+    "returns": "float64",
+    "params": [
+      "bytes",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "sqliteFloatReal",
+    "symbol": "tj_sqlite_float_real",
+    "returns": "bytes",
+    "params": [
+      "float64"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "sqliteFloatInt",
+    "symbol": "tj_sqlite_float_int",
+    "returns": "int",
+    "params": [
+      "float64"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "sqliteCheckedInteger",
+    "symbol": "tj_sqlite_checked_integer",
+    "returns": "[]int",
+    "params": [
+      "int",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "sqliteHostFunction",
+    "symbol": "tj_sqlite_host_function",
+    "returns": "bool",
+    "params": [
+      "string",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": false
+  },
+  {
+    "name": "sqliteHostCall",
+    "symbol": "tj_sqlite_host_call",
+    "returns": "bytes",
+    "params": [
+      "string",
+      "bytes"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "sqliteHostCollation",
+    "symbol": "tj_sqlite_host_collation",
+    "returns": "bool",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": false
+  },
+  {
+    "name": "sqliteHostCompare",
+    "symbol": "tj_sqlite_host_compare",
+    "returns": "int",
+    "params": [
+      "string",
+      "bytes",
+      "bytes"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "sqliteHostEvent",
+    "symbol": "tj_sqlite_host_event",
+    "returns": "bool",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": false
+  },
+  {
+    "name": "sqliteHostModuleSchema",
+    "symbol": "tj_sqlite_host_module_schema",
+    "returns": "string",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "sqliteHostModuleRows",
+    "symbol": "tj_sqlite_host_module_rows",
+    "returns": "bytes",
+    "params": [
+      "string",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "sqliteRtreeFloat",
+    "symbol": "tj_sqlite_rtree_float",
+    "returns": "int",
+    "params": [
+      "float64",
+      "bool"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "sqliteHostAggregate",
+    "symbol": "tj_sqlite_host_aggregate",
+    "returns": "bool",
+    "params": [
+      "string",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": false
+  },
+  {
+    "name": "sqliteHostWindow",
+    "symbol": "tj_sqlite_host_window",
+    "returns": "bool",
+    "params": [
+      "string",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": false
+  },
+  {
+    "name": "sqliteFtsFold",
+    "symbol": "tj_sqlite_fts_fold",
+    "returns": "int",
+    "params": [
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": false
+  }
+]

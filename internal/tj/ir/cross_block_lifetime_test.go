@@ -35,24 +35,26 @@ func TestCrossBlockLifetime(t *testing.T) {
 			if f.rootCanClear(v, use, at) != (kind == "fresh") {
 				t.Fatal("incorrect proof")
 			}
-			t.Setenv("TJ_COMPILER_CROSS_BLOCK_LIFETIME", "1")
-			out := f.ShortenRoots()
-			if _, e := out.Verify(); e != nil {
-				t.Fatal(e)
-			}
-			found := false
-			for _, in := range out.Blocks[use].Instructions {
-				if in.Op == RootClear && in.Args[0] == v {
-					found = true
+			for _, mode := range []string{"0", "", "1"} {
+				t.Setenv("TJ_COMPILER_CROSS_BLOCK_LIFETIME", mode)
+				out := f.ShortenRoots()
+				if _, e := out.Verify(); e != nil {
+					t.Fatal(e)
 				}
-			}
-			if found != (kind == "fresh") {
-				t.Fatal("incorrect clear insertion")
-			}
-			if kind == "fresh" {
-				ll, e := out.LowerExecutableBody()
-				if e != nil || !strings.Contains(ll, "store ptr null, ptr %sir.root.") {
-					t.Fatal(e, ll)
+				found := false
+				for _, in := range out.Blocks[use].Instructions {
+					if in.Op == RootClear && in.Args[0] == v {
+						found = true
+					}
+				}
+				if found != (kind == "fresh" && mode != "0") {
+					t.Fatalf("incorrect clear insertion in mode %q", mode)
+				}
+				if found {
+					ll, e := out.LowerExecutableBody()
+					if e != nil || !strings.Contains(ll, "store ptr null, ptr %sir.root.") {
+						t.Fatal(e, ll)
+					}
 				}
 			}
 		})

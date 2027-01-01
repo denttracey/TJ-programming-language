@@ -12,9 +12,10 @@ struct CompilerOptions:
     callSpecialize: bool
     callInline: bool
     privateObjects: bool
+    privateReplacement: bool
 
 fn compilerOptions(level: string) -> CompilerOptions:
     if level == "":
-        return CompilerOptions{optimize: getEnv("TJ_DISABLE_NATIVE_OPT") != "1", roots: getEnv("TJ_PRECISE_ROOTS") == "1" || getEnv("TJ_ROOT_LIVENESS") == "1", liveness: getEnv("TJ_ROOT_LIVENESS") == "1", stack: getEnv("TJ_STACK_BOXES") == "1", aggregate: getEnv("TJ_SCALAR_REPLACE") == "1", escape: getEnv("TJ_INTERPROCEDURAL_ESCAPE") == "1", structured: getEnv("TJ_STRUCTURED_IR") == "1", unified: getEnv("TJ_UNIFIED_RUNTIME") == "1", callConstants: getEnv("TJ_CALL_CONSTANTS") == "1", callSpecialize: getEnv("TJ_CALL_SPECIALIZE") == "1", callInline: getEnv("TJ_CALL_INLINE") == "1", privateObjects: getEnv("TJ_PRIVATE_OBJECTS") == "1"}
+        return CompilerOptions{optimize: getEnv("TJ_DISABLE_NATIVE_OPT") != "1", roots: getEnv("TJ_PRECISE_ROOTS") == "1" || getEnv("TJ_ROOT_LIVENESS") == "1", liveness: getEnv("TJ_ROOT_LIVENESS") == "1", stack: getEnv("TJ_STACK_BOXES") == "1", aggregate: getEnv("TJ_SCALAR_REPLACE") == "1", escape: getEnv("TJ_INTERPROCEDURAL_ESCAPE") == "1", structured: getEnv("TJ_STRUCTURED_IR") == "1", unified: getEnv("TJ_UNIFIED_RUNTIME") == "1", callConstants: getEnv("TJ_CALL_CONSTANTS") == "1", callSpecialize: getEnv("TJ_CALL_SPECIALIZE") == "1", callInline: getEnv("TJ_CALL_INLINE") == "1", privateObjects: getEnv("TJ_PRIVATE_OBJECTS") == "1", privateReplacement: false}
     let advanced = level == "-O2" || level == "-O3" || level == "-Os"
-    return CompilerOptions{optimize: level != "-O0", roots: advanced, liveness: advanced, stack: advanced, aggregate: advanced, escape: level == "-O3", structured: advanced, unified: false, callConstants: level == "-O3", callSpecialize: level == "-O3", callInline: level == "-O3", privateObjects: level == "-O3"}
+    return CompilerOptions{optimize: level != "-O0", roots: advanced, liveness: advanced, stack: advanced, aggregate: advanced, escape: level == "-O3", structured: advanced, unified: false, callConstants: level == "-O3", callSpecialize: level == "-O3", callInline: level == "-O3", privateObjects: level == "-O3", privateReplacement: level == "-O2"}

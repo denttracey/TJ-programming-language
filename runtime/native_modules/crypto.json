@@ -1,0 +1,51 @@
+[
+  {
+    "name": "sha1Bytes",
+    "symbol": "tj_sha1_bytes",
+    "returns": "string",
+    "params": [
+      "bytes|bytearray"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "sha1Hex",
+    "symbol": "tj_sha1_hex",
+    "returns": "string",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "secureRandom",
+    "symbol": "tj_secure_random",
+    "returns": "bytes",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "secureEquals",
+    "symbol": "tj_secure_equals",
+    "returns": "bool",
+    "params": [
+      "string",
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  }
+]

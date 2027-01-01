@@ -51,7 +51,7 @@ for gc in full generational; do
     run "r25-graph-$gc" env ASAN_OPTIONS=detect_leaks=0 TJ_GC_MODE="$gc" TJ_GC_STRESS_EVERY=1 TJ_COMPILER_WORKERS=4 "$OUT/r25-graph"
 done
 # Keep the expected count explicit; a corpus change must be reviewed.
-STRICT_CORPUS_COUNT=311
+STRICT_CORPUS_COUNT=312
 if [ "$MODE" = nightly ]; then
     run strict-corpus-preflight python3 tests/native_strict_coverage.py --corpus-only --expected-count "$STRICT_CORPUS_COUNT"
 fi
@@ -212,6 +212,9 @@ run source-allocations python3 tests/native_allocation_sources.py "$C0" "$C2"
 run direct-fields python3 tests/native_direct_fields.py "$C0" "$C2" --benchmark --report-json "$OUT/direct-fields.json"
 run scalar-constructors python3 tests/native_scalar_constructors.py "$C0" "$C2" --report-json "$OUT/scalar-constructors.json"
 run typed-cfg-lifetimes python3 tests/native_typed_cfg_lifetimes.py "$C0" "$C2" --report-json "$OUT/typed-cfg-lifetimes.json"
+run temporary-lifetimes python3 tests/native_temporary_lifetimes.py "$C0" "$C2" --report-json "$OUT/temporary-lifetimes.json"
+run virtual-dispatch python3 tests/native_virtual_dispatch.py "$C0" "$C2"
+run collection-mutation python3 tests/native_collection_mutation.py "$C0" "$C2"
 run private-aggregate-calls python3 tests/native_private_aggregate_calls.py "$C0" "$C2" --report-json "$OUT/private-aggregate-calls.json"
 run private-aggregate-abi python3 tests/native_private_aggregate_abi.py "$C0" "$C2" --report-json "$OUT/private-aggregate-abi.json"
 run reference-mutable-abi python3 tests/native_reference_mutable_abi.py "$C0" "$C2" --report-json "$OUT/reference-mutable-abi.json"

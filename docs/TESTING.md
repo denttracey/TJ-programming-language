@@ -27,8 +27,8 @@ The standalone legacy VM suite is `sh scripts/test/test.sh`. `tests/` contains e
 ## Current language and strict compiler qualification
 
 ```sh
-python3 tests/native_strict_coverage.py --corpus-only --expected-count 311
-python3 tests/native_strict_coverage.py ./tjc ./tjc-stage2-rebuilt --expected-count 311 --report-json /tmp/tj-strict.json
+python3 tests/native_strict_coverage.py --corpus-only --expected-count 312
+python3 tests/native_strict_coverage.py ./tjc ./tjc-stage2-rebuilt --expected-count 312 --report-json /tmp/tj-strict.json
 python3 tests/native_typed_results.py ./tjc ./tjc-stage2-rebuilt
 python3 tests/native_generic_results.py ./tjc ./tjc-stage2-rebuilt
 python3 tests/native_multiline_literals.py ./tjc ./tjc-stage2-rebuilt
@@ -38,9 +38,18 @@ python3 tests/native_unsigned.py ./tjc ./tjc-stage2-rebuilt
 python3 tests/native_signed.py ./tjc ./tjc-stage2-rebuilt
 python3 tests/native_crypto_words.py ./tjc ./tjc-stage2-rebuilt
 python3 tests/native_temporary_allocations.py ./tjc ./tjc-stage2-rebuilt
+python3 tests/native_virtual_dispatch.py ./tjc ./tjc-stage2-rebuilt
+python3 tests/native_collection_mutation.py ./tjc ./tjc-stage2-rebuilt
 ```
 
-Strict emission requires retained-path trace evidence (`text_imports=0 legacy_escape=0`), not merely a successful process exit. The standalone corpus is 311 entries per compiler; temporary negative/semantic test fixtures do not change the count. Report native graph/constructor lifetime modes separately when explicitly requested. Use clean `TJ_CACHE_DIR` and explicit optimization profiles; the multi-platform runner retains the exact required profile and evidence gates, including `--native-graph` and `--constructor-lifetimes`. Historical revision-specific runners deliberately retain their older corpus sizes and are not the current source audit.
+The pre-Phase-5 checks cover dispatch through base and interface references,
+direct super calls, mismatched overrides, ordered deletion, reference
+identity, typed scalar arrays, sorting, and errors in GC-stressed execution.
+The map-hash C unit verifies SipHash reference vectors and retained map
+capacity/cleared slots; it is part of the parallel sanitizer unit gate.
+The new standard sort library increases the strict corpus by one entry.
+
+Strict emission requires retained-path trace evidence (`text_imports=0 legacy_escape=0`), not merely a successful process exit. The standalone corpus is 312 entries per compiler; temporary negative/semantic test fixtures do not change the count. Report native graph/constructor lifetime modes separately when explicitly requested. Use clean `TJ_CACHE_DIR` and explicit optimization profiles; the multi-platform runner retains the exact required profile and evidence gates, including `--native-graph` and `--constructor-lifetimes`. Historical revision-specific runners deliberately retain their older corpus sizes and are not the current source audit.
 
 Go Stage 0 has its own lexer. Selfhost modes exercise:
 
@@ -81,6 +90,65 @@ managed fallbacks. Phase 3 passes 311/311 strict emissions in each default
 compiler, deterministic Stage 2 bootstrap, and the targeted ASan/UBSan
 matrix (LeakSanitizer disabled); graph and constructor switches have focused
 coverage, not full variant qualification.
+
+The Phase 4A/4B suite checks default direct scalar constructors and setters,
+read-only bounded native aggregate-array projection, and fresh scalar-only
+structs in extended loop graphs. It verifies constant allocation counts at
+100 and 10,100 iterations, direct packed lexer evidence, all five profiles,
+both collectors and scheduler/field-storage modes, forced GC, negative and
+extreme bounds, catch/finally and loop exits, immutable aliases, replacement
+and mutation fallbacks, retained calls, mutable rebindings, globals,
+closures and task publication. Across Stage 0 and all three selfhost lexer
+paths, 104 semantic configurations passed. The two default 311-entry strict
+corpora and byte-identical Stage 2 LLVM IR/binary bootstrap passed; targeted
+ASan/UBSan runs (16 executions, LeakSanitizer disabled) and focused graph
+and constructor-mode executions passed. No full consolidated nightly,
+cross-platform qualification or isolated release timing is asserted.
+The historical generated private-object stress script's `array33` typed
+lowering failure was reproduced with the unchanged Phase 3 Stage 0
+compiler. The private-object ablation benchmark also has a pre-existing
+boxed-array IR expectation despite typed scalar-array lowering; the source
+was left unchanged. The CFG ablation instead checks the exact current
+typed-array and direct-struct constructors and passes.
+
+Phase 4C adds `tests/native_private_replacement.py` (registered in the
+architecture gate). It checks exact native stack-field stores and the
+managed growable proof at `-O2`/`-O3`, unchanged old element snapshots,
+cross-write alias fallback in loops and branches, repeated constructor
+owners, field mutation, return/retained-array/retained-element/global/
+closure/task publication and mixed-reference records, local catch/finally,
+RHS evaluation and extreme bounds. The semantic matrix runs all five
+profiles, both collector modes, forced collection, scheduler and
+field-storage modes on Stage 0 and the reference, ASCII and direct packed
+Stage 2 lexer paths. Allocation counters compare 100 and 10,100 iterations.
+The growable proof requires a stable identity-free record graph; the
+original churn workload independently checks the 256-element ring across
+200,000 iterations. The four compiler/lexer configurations pass 176 semantic executions
+(44 each) and the paired allocation-counter checks. Both default strict
+corpora pass 311/311; Stage 2 LLVM IR and binary rebuilds match byte for
+byte. The focused ASan/UBSan matrix passes 32 executions (LeakSanitizer
+disabled), and the graph/constructor-mode fixtures pass 16 executions.
+This is not full nightly or isolated release qualification. Historical
+parked failures above are not part of this change.
+
+Phase 4D adds `tests/native_temporary_lifetimes.py` to the architecture
+and consolidated qualification gates. It verifies fresh cross-block and
+dead-arm clears, exact shared typed constructor scratch, unobserved
+mixed-field removal, observed-reference and identity fallbacks, and
+argument evaluation through catch/finally. Both -O2 and -O3, both collector
+modes, field-storage ablations, forced GC, and all three selfhost lexer
+paths are covered. Stage 0 and the three Stage 2 lexer configurations
+pass 128 runtime executions and 16 paired-size churn runs; targeted
+ASan/UBSan passes 32 executions (LeakSanitizer disabled). Go IR tests
+also cover live successors, multi-predecessor joins, borrowed roots and
+managed field read/write/escape rejection. The unchanged runtime and
+original Phase 4C steady-state allocation contract are retained.
+See [the scoped allocation evidence](BENCHMARKS.md#r561-phase-4d-temporary-lifetimes-preview-linux-observation).
+This is focused Linux preview qualification, not a full nightly, X11,
+Darwin or isolated performance result.
+An optional historical `native_root_liveness.py` assertion for the
+legacy `%tj.gc.dead` IR spelling fails identically with the unchanged
+Phase 4C Stage 0 and Phase 4D Stage 0; it was recorded, not weakened.
 
 The allocation-qualification V3 checkpoint resolves the historical
 `native_typed_cfg_lifetimes.py` allocation-count failure through compact
@@ -161,7 +229,7 @@ python3 tests/native_r24_release_policy.py
 
 The seven Markdown manuals are authoritative; the source manifest covers exact shipped paths/hashes (excluding itself). The doc gate checks R56.1 revision consistency, seven manuals and local links; the knob test checks the exact settings table. Runtime fragments and generated C/Go copies must agree. Full formatting/warning gates remain independent.
 
-Release policy is [machine-readable](releases/RELEASE_POLICY.json): strict count 311, at least seven performance trials and existing regression/platform thresholds. The release verifier requires complete Linux and Darwin nightly evidence, correct graph/constructor-mode reports, checksums, sanitizer gates and qualified compiler/source identities. The consolidated runner archives status, per-gate logs, manifest hash, platform and evidence; a failed or interrupted run cannot record a successful final completion marker. Evidence from another source revision or a fast tier is not a release certificate.
+Release policy is [machine-readable](releases/RELEASE_POLICY.json): strict count 312, at least seven performance trials and existing regression/platform thresholds. The release verifier requires complete Linux and Darwin nightly evidence, correct graph/constructor-mode reports, checksums, sanitizer gates and qualified compiler/source identities. The consolidated runner archives status, per-gate logs, manifest hash, platform and evidence; a failed or interrupted run cannot record a successful final completion marker. Evidence from another source revision or a fast tier is not a release certificate.
 
 ```sh
 python3 scripts/release/package-source.py --preview /tmp/tj-source-preview.zip

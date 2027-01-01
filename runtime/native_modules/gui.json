@@ -1,0 +1,111 @@
+[
+  {
+    "name": "guiNativeOpen",
+    "symbol": "tj_gui_open",
+    "returns": "bool",
+    "params": [
+      "string",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "guiNativeAdd",
+    "symbol": "tj_gui_add",
+    "returns": "int",
+    "params": [
+      "int",
+      "string",
+      "int",
+      "int",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "guiNativeSet",
+    "symbol": "tj_gui_set",
+    "returns": "bool",
+    "params": [
+      "int",
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "guiNativeGet",
+    "symbol": "tj_gui_get",
+    "returns": "string",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "guiNativePoll",
+    "symbol": "tj_gui_poll",
+    "returns": "int",
+    "params": [],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "guiNativeClose",
+    "symbol": "tj_gui_close",
+    "returns": "bool",
+    "params": [],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "guiNativeCommand",
+    "symbol": "tj_gui_command",
+    "returns": "int",
+    "params": [
+      "int",
+      "int",
+      "string",
+      "int",
+      "int",
+      "int",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "guiNativeQuery",
+    "symbol": "tj_gui_query",
+    "returns": "string",
+    "params": [
+      "int",
+      "int",
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  }
+]

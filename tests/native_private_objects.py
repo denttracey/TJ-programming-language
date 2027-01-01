@@ -16,7 +16,7 @@ def check(ir,enabled):
         scalar_leaves=('localPair','localNested','localCalls','localClass','localMap')
         for name in scalar_leaves:
             fn=body(ir,name)
-            for token in ('@tj_struct_fixed(','@tj_array_fixed(','@tj_map_fixed','@tj_int(','@tj_bool(','@tj_float(','@tj_setindex(','@tj_setfield(','store ptr ','%sir.root.'):
+            for token in ('@tj_struct_fixed(','@tj_struct_direct(','@tj_array_fixed(','@tj_map_fixed','@tj_int(','@tj_bool(','@tj_float(','@tj_setindex(','@tj_setfield(','store ptr ','%sir.root.'):
                 assert token not in fn,(name,token,fn)
             assert '@tj_scalar_enter()' in fn and '@tj_scalar_leave()' in fn and '@tj_gc_poll()' not in fn and '@tj_gc_enter(' not in fn,(name,'expected parallel scalar region')
         assert '@tj_fn_privateRead(' not in body(ir,'localCalls') and '@tj_fn_privateWrite(' not in body(ir,'localCalls')
@@ -33,7 +33,7 @@ def check(ir,enabled):
         ]
         for name,layout,checks in typed_arrays:
             fn=body(ir,name)
-            for token in ('@tj_struct_fixed(','@tj_array_fixed(','@tj_map_fixed','@tj_int(','@tj_bool(','@tj_float(','@tj_setindex(','@tj_setfield(','store ptr null, ptr %sir.root.'):
+            for token in ('@tj_struct_fixed(','@tj_struct_direct(','@tj_array_fixed(','@tj_map_fixed','@tj_int(','@tj_bool(','@tj_float(','@tj_setindex(','@tj_setfield(','store ptr null, ptr %sir.root.'):
                 assert token not in fn,(name,token,fn)
             assert not re.search(r'call [^\n]*@tj_array_(?:\w+_fixed|(?:index|set)_\w+_raw)\(',fn),(name,fn)
             assert 'alloca '+layout in fn and fn.count('call void @tj_check_array_bounds(')==checks,(name,fn)
@@ -43,9 +43,9 @@ def check(ir,enabled):
         assert '@tj_gc_poll()' in fn and 'store ptr null, ptr %sir.root.' in fn,fn
     else:
         # Some older scalar replacement paths may remove constant-only arrays.
-        for name,token in [('localPair','@tj_struct_fixed('),('localClass','@tj_struct_fixed('),('dynamicArray','@tj_array_int_fixed('),('dynamicMutation','@tj_array_int_fixed('),('localMap','@tj_map_fixed')]:
+        for name,token in [('localPair','@tj_struct_direct('),('localClass','@tj_struct_fixed('),('dynamicArray','@tj_array_int_fixed('),('dynamicMutation','@tj_array_int_fixed('),('localMap','@tj_map_fixed')]:
             assert token in body(ir,name),(name,'expected heap fallback')
-    for name,token in [('escapedPair','@tj_struct_fixed('),('retainedPair','@tj_struct_fixed('),('escapeThroughCall','@tj_struct_fixed('),('opaqueClass','@tj_struct_fixed('),('dynamicMap','@tj_map_fixed')]:
+    for name,token in [('escapedPair','@tj_struct_direct('),('retainedPair','@tj_struct_direct('),('escapeThroughCall','@tj_struct_direct('),('opaqueClass','@tj_struct_fixed('),('dynamicMap','@tj_map_fixed')]:
         assert token in body(ir,name),(name,'unsafe heap removal')
 count=0
 with tempfile.TemporaryDirectory(prefix='tj-private-') as tmp:

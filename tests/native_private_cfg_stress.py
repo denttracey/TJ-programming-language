@@ -60,7 +60,7 @@ with tempfile.TemporaryDirectory(prefix='tj-traced-stress-') as tmp:
             run([compiler,'emit-ir',src,opt,'-o',ll]);first=ll.read_bytes()
             run([compiler,'emit-ir',src,opt,'-o',ll]);assert ll.read_bytes()==first,(compiler,opt,'nondeterministic IR')
             fn=re.search(rb'^define [^\n]*@tj_fn_changingChild\([^\n]*\) \{\n(.*?)^\}',first,re.M|re.S)[1]
-            assert fn.count(b'@tj_struct_fixed(')==(1 if opt=='-O3' else 2),(compiler,opt,fn)
+            assert fn.count(b'@tj_struct_direct(')==(1 if opt=='-O3' else 2) and b'@tj_struct_fixed(' not in fn,(compiler,opt,fn)
             if opt=='-O3':assert b'load ptr' in fn and b'%sir.gc.roots' in fn
             run(['sh','dist/scripts/link-native.sh','runtime/tj_runtime.c',ll,exe,'-O3'])
             for stress in ('1','10'):

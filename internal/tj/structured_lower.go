@@ -134,6 +134,13 @@ func rawArraysEnabled() bool {
 	mode := knob.CompilerUnboxedArrays.Get()
 	return mode == "1" || (strictCLI && mode != "0")
 }
+
+// Strict typed constructors/writes avoid scalar boxes by default. The
+// explicit zero setting remains an independent diagnostic ablation.
+func scalarFieldEnabled(key knob.Key) bool {
+	mode := key.Get()
+	return mode == "1" || (strictCLI && mode != "0")
+}
 func rawIndexArray(elem ir.Type) bool {
 	mode := knob.CompilerRawRefIndex.Get()
 	return rawArraysEnabled() && (ir.ScalarType(elem) || (ir.ManagedType(elem) && mode != "0"))
@@ -582,7 +589,7 @@ func (g *structuredBuilder) expr(e Expr, bindings map[string]scalarBinding, bloc
 		}
 		args := []ir.ValueID{}
 		op := ir.ObjectNew
-		if knob.CompilerScalarConstructorIR.Get() == "1" {
+		if scalarFieldEnabled(knob.CompilerScalarConstructorIR) {
 			for _, field := range schema.Fields {
 				if ir.ScalarType(field.Type) {
 					op = ir.ScalarObjectNew
@@ -829,7 +836,13 @@ func (g *structuredBuilder) expr(e Expr, bindings map[string]scalarBinding, bloc
 					return v, rt, true
 				}
 			}
-			method, ok := f.Objects[t].Methods[field.N]
+			methodName := field.N
+			if super {
+				if _, exists := f.Objects[t].Methods[directMethodPrefix+methodName]; exists {
+					methodName = directMethodPrefix + methodName
+				}
+			}
+			method, ok := f.Objects[t].Methods[methodName]
 			if !ok || len(x.Args) != method.ParamCount() {
 				return bad()
 			}
@@ -841,7 +854,7 @@ func (g *structuredBuilder) expr(e Expr, bindings map[string]scalarBinding, bloc
 				}
 				args = append(args, v)
 			}
-			v := f.Emit(*block, method.Result(), ir.MethodCall, field.N, args...)
+			v := f.Emit(*block, method.Result(), ir.MethodCall, methodName, args...)
 			if ir.ManagedType(method.Result()) {
 				f.Emit(*block, ir.Void, ir.Root, "", v)
 			}
@@ -1028,7 +1041,7 @@ func (g *structuredBuilder) statements(body []Stmt, bindings map[string]scalarBi
 							return 0, false
 						}
 					}
-					if knob.CompilerScalarFieldIR.Get() == "1" && ir.ScalarType(ft) {
+					if scalarFieldEnabled(knob.CompilerScalarFieldIR) && ir.ScalarType(ft) {
 						f.Emit(b, ir.Void, ir.ScalarFieldWrite, target.N, obj, v)
 					} else {
 						box := g.storage(b, v, vt)
@@ -1592,7 +1605,7 @@ func structuredInterface(gen *llvmGen, cl ClassDecl, m ClassMethod, sigs map[str
 	}
 	names := []string{}
 	for name := range gen.classes {
-		if implementsInterface(gen.classes, name, cl.Name) {
+		if concreteDispatchTarget(gen.classes, name, cl.Name, cl.Flavor == "interface") {
 			names = append(names, name)
 		}
 	}
@@ -1614,11 +1627,15 @@ func structuredInterface(gen *llvmGen, cl ClassDecl, m ClassMethod, sigs map[str
 		for i := 1; i < len(params); i++ {
 			args = append(args, ir.ValueID(i))
 		}
-		v := g.read(yes, sig.Result(), ir.MethodCall, m.Fn.Name, args...)
+		target := m.Fn.Name
+		if _, exists := objects[ct].Methods[directMethodPrefix+target]; exists {
+			target = directMethodPrefix + target
+		}
+		v := g.read(yes, sig.Result(), ir.MethodCall, target, args...)
 		f.Blocks[yes].End = ir.Terminator{Kind: "ret", Value: v}
 		b = no
 	}
-	msg := g.read(b, ir.String, ir.StringNew, "invalid receiver for interface "+cl.Name+"."+m.Fn.Name)
+	msg := g.read(b, ir.String, ir.StringNew, "invalid receiver for "+cl.Flavor+" "+cl.Name+"."+m.Fn.Name)
 	err := g.read(b, ir.Unit, ir.RaiseError, "", msg)
 	f.Blocks[b].End = ir.Terminator{Kind: "raise", Value: err}
 	if !g.splitExceptionEdges() {

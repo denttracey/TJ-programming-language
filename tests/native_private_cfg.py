@@ -14,7 +14,8 @@ def body(ir,name):
 def check(ir,on):
     for name in ('cfgPair','cfgLoop'):
         fn=body(ir,name)
-        assert ('@tj_struct_fixed(' in fn)==(not on),(name,fn)
+        assert '@tj_struct_fixed(' not in fn,(name,fn)
+        assert ('@tj_struct_direct(' in fn)==(not on),(name,fn)
         if on:
             assert 'alloca i64' in fn and 'store i64' in fn and 'load i64' in fn,(name,fn)
             assert '@tj_scalar_enter()' in fn and '@tj_scalar_leave()' in fn and '@tj_gc_poll()' not in fn and '@tj_gc_enter(' not in fn,(name,fn)
@@ -28,13 +29,15 @@ def check(ir,on):
         assert '@tj_gc_poll()' in a and '%sir.root.' not in a,a
         for name in ('cfgChild','escapedChild'):
             fn=body(ir,name)
-            assert fn.count('@tj_struct_fixed(')==1,(name,fn)
+            assert '@tj_struct_fixed(' not in fn,(name,fn)
+            assert fn.count('@tj_struct_direct(')==1,(name,fn)
             assert 'load ptr' in fn and 'store ptr null, ptr %sir.root.' in fn and 'getelementptr ptr, ptr %sir.gc.roots' in fn,(name,fn)
         for name in ('conditionalEscape','cfgEscape'):
             fn=body(ir,name)
-            assert fn.count('@tj_struct_fixed(')==1 and '@tj_struct_fixed(' not in fn.split('sir.b1:')[0],(name,fn)
+            assert '@tj_struct_fixed(' not in fn,(name,fn)
+            assert fn.count('@tj_struct_direct(')==1 and '@tj_struct_direct(' not in fn.split('sir.b1:')[0],(name,fn)
         fn=body(ir,'conditionalHolder')
-        assert 'load ptr' in fn and fn.count('@tj_struct_fixed(')==3,fn
+        assert 'load ptr' in fn and fn.count('@tj_struct_direct(')==3 and '@tj_struct_fixed(' not in fn,fn
         fn=body(ir,'rootAfterCall')
         # Managed result must be rooted before the original input root is cleared.
         call=fn.index('@tj_fn_passRef('); clear=fn.index('store ptr null, ptr %sir.root.',call)
@@ -42,11 +45,11 @@ def check(ir,on):
     else:
         assert '@tj_array_int_fixed(' in a and '@tj_array_set_int_raw(' in a and '@tj_array_index_int_raw(' in a,a
         for name in ('cfgChild','escapedChild'):
-            assert body(ir,name).count('@tj_struct_fixed(')>=2,(name,body(ir,name))
+            assert body(ir,name).count('@tj_struct_direct(')>=2,(name,body(ir,name))
     # Separate terminal escape blocks materialize independently.
     fn=body(ir,'twoEscapes')
-    assert fn.count('@tj_struct_fixed(')==(2 if on else 1),fn
-    if on: assert '@tj_struct_fixed(' not in fn.split('sir.b1:')[0],fn
+    assert fn.count('@tj_struct_direct(')==(2 if on else 1) and '@tj_struct_fixed(' not in fn,fn
+    if on: assert '@tj_struct_direct(' not in fn.split('sir.b1:')[0],fn
 count=0
 with tempfile.TemporaryDirectory(prefix='tj-private-cfg-') as tmp:
     d=pathlib.Path(tmp)

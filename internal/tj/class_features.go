@@ -97,6 +97,24 @@ func (c *checker) validateContracts() error {
 		if cl.Flavor == "interface" {
 			continue
 		}
+		for _, m := range cl.Methods {
+			if m.Fn.Name == "init" {
+				continue
+			}
+			_, parent, found := c.classMethod(cl.Parent, m.Fn.Name)
+			if !found || (m.Static && parent.Static) {
+				continue
+			}
+			if m.Static != parent.Static || m.Visibility != "public" || parent.Visibility != "public" ||
+				len(m.Fn.Params) != len(parent.Fn.Params) || c.types.intern(m.Fn.Ret) != c.types.intern(parent.Fn.Ret) {
+				return diag(m.Fn.At(), "invalid override %s.%s: expected matching public instance method signature", name, m.Fn.Name)
+			}
+			for i := 1; i < len(m.Fn.Params); i++ {
+				if c.types.intern(m.Fn.Params[i].Type) != c.types.intern(parent.Fn.Params[i].Type) {
+					return diag(m.Fn.At(), "invalid override %s.%s: parameter type mismatch", name, m.Fn.Name)
+				}
+			}
+		}
 		seen := map[string]bool{}
 		for _, iface := range cl.Interfaces {
 			if seen[iface] {
@@ -126,3 +144,42 @@ func (c *checker) validateContracts() error {
 	}
 	return nil
 }
+
+// Virtual dispatch is needed only for an implementation with a distinct
+// overriding descendant. Inherited methods use the owning implementation's
+// dispatcher. Constructors and static members remain direct.
+func virtualMethodSymbol(classes map[string]ClassDecl, owner, method string) string {
+	if method == "init" {
+		return ""
+	}
+	for name, cl := range classes {
+		if name == owner || cl.Flavor != "class" {
+			continue
+		}
+		for parent := cl.Parent; parent != ""; parent = classes[parent].Parent {
+			if parent != owner {
+				continue
+			}
+			for _, m := range cl.Methods {
+				if m.Fn.Name == method && !m.Static {
+					return "__tj_local_virtual_" + owner + "_" + method
+				}
+			}
+			break
+		}
+	}
+	return ""
+}
+func concreteDispatchTarget(classes map[string]ClassDecl, child, base string, iface bool) bool {
+	if iface {
+		return implementsInterface(classes, child, base)
+	}
+	for current := child; current != ""; current = classes[current].Parent {
+		if current == base {
+			return classes[child].Flavor == "class"
+		}
+	}
+	return false
+}
+
+const directMethodPrefix = "__tj_local_direct_"

@@ -1,0 +1,135 @@
+[
+  {
+    "name": "tlsNativeAvailable",
+    "symbol": "tj_tls_available",
+    "returns": "bool",
+    "params": [],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "tlsNativeOpen",
+    "symbol": "tj_tls_open",
+    "returns": "int",
+    "params": [
+      "int",
+      "bool",
+      "string",
+      "string",
+      "string",
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "tlsNativeHandshake",
+    "symbol": "tj_tls_handshake",
+    "returns": "int",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "tlsNativeWrite",
+    "symbol": "tj_tls_write",
+    "returns": "int",
+    "params": [
+      "int",
+      "bytes",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "tlsNativeRead",
+    "symbol": "tj_tls_read",
+    "returns": "int",
+    "params": [
+      "int",
+      "bytearray",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "tlsNativeClose",
+    "symbol": "tj_tls_close",
+    "returns": "void",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "tlsNativeContextCreate",
+    "symbol": "tj_tls_context_create",
+    "returns": "int",
+    "params": [
+      "bool",
+      "bool",
+      "string",
+      "string",
+      "string",
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "tlsNativeContextOpen",
+    "symbol": "tj_tls_context_open",
+    "returns": "int",
+    "params": [
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "tlsNativeContextClose",
+    "symbol": "tj_tls_context_close",
+    "returns": "void",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "tlsNativeResumed",
+    "symbol": "tj_tls_resumed",
+    "returns": "bool",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  }
+]

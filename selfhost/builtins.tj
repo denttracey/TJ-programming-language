@@ -1,4 +1,4 @@
-# Generated from runtime/builtins.json. Do not edit.
+# Generated from runtime/native_modules/. Do not edit.
 # Return [native symbol, result type, parameter types...].
 fn fixedBuiltinSpec(name: string) -> []string:
     let size=len(name)
@@ -43,8 +43,6 @@ fn fixedBuiltinSpec(name: string) -> []string:
         if name == "asBool":
             return []string{"tj_as_bool", "bool", "!any"}
     if size == 7:
-        if name == "sha1Hex":
-            return []string{"tj_sha1_hex", "string", "!string"}
         if name == "isDigit":
             return []string{"tj_is_digit", "bool", "!string"}
         if name == "isSpace":
@@ -61,15 +59,11 @@ fn fixedBuiltinSpec(name: string) -> []string:
             return []string{"tj_as_float", "float64", "!any"}
         if name == "isBytes":
             return []string{"tj_is_bytes", "bool", "!any"}
+        if name == "sha1Hex":
+            return []string{"tj_sha1_hex", "string", "!string"}
     if size == 8:
-        if name == "readFile":
-            return []string{"tj_read_file", "string", "!string"}
-        if name == "tcpClose":
-            return []string{"tj_tcp_close", "bool", "!int"}
         if name == "bytesHex":
             return []string{"tj_bytes_hex", "string", "!bytes"}
-        if name == "makeDirs":
-            return []string{"tj_make_dirs", "bool", "!string"}
         if name == "isLetter":
             return []string{"tj_is_letter", "bool", "!string"}
         if name == "toString":
@@ -80,6 +74,12 @@ fn fixedBuiltinSpec(name: string) -> []string:
             return []string{"tj_as_string", "string", "!any"}
         if name == "parseInt":
             return []string{"tj_parse_int_checked", "int", "!string"}
+        if name == "readFile":
+            return []string{"tj_read_file", "string", "!string"}
+        if name == "makeDirs":
+            return []string{"tj_make_dirs", "bool", "!string"}
+        if name == "tcpClose":
+            return []string{"tj_tcp_close", "bool", "!int"}
     if size == 9:
         if name == "mutexLock":
             return []string{"tj_sync_mutex_lock", "bool", "int"}
@@ -89,18 +89,18 @@ fn fixedBuiltinSpec(name: string) -> []string:
             return []string{"tj_sync_atomic_add", "int", "int", "int"}
         if name == "taskYield":
             return []string{"tj_task_yield", "bool"}
-        if name == "writeFile":
-            return []string{"tj_write_file", "bool", "!string", "!string"}
-        if name == "sha1Bytes":
-            return []string{"tj_sha1_bytes", "string", "!bytes|bytearray"}
-        if name == "readBytes":
-            return []string{"tj_read_bytes", "bytes", "!string"}
         if name == "hexByteAt":
             return []string{"tj_hex_byte", "int", "!string", "!int"}
         if name == "hexToText":
             return []string{"tj_hex_to_text", "string", "!string"}
         if name == "errorCode":
             return []string{"tj_error_code", "string", "!Error"}
+        if name == "sha1Bytes":
+            return []string{"tj_sha1_bytes", "string", "!bytes|bytearray"}
+        if name == "writeFile":
+            return []string{"tj_write_file", "bool", "!string", "!string"}
+        if name == "readBytes":
+            return []string{"tj_read_bytes", "bytes", "!string"}
         if name == "dbWalLock":
             return []string{"tj_db_wal_lock", "bool", "!int", "!int"}
     if size == 10:
@@ -108,26 +108,28 @@ fn fixedBuiltinSpec(name: string) -> []string:
             return []string{"tj_sync_task_cancel", "bool", "Task"}
         if name == "atomicLoad":
             return []string{"tj_sync_atomic_load", "int", "int"}
-        if name == "tcpConnect":
-            return []string{"tj_tcp_connect", "int", "string", "int"}
-        if name == "fileExists":
-            return []string{"tj_file_exists", "bool", "!string"}
         if name == "printToken":
             return []string{"tj_print_token", "void", "!string", "!string", "!int", "!int"}
+        if name == "bytesSlice":
+            return []string{"tj_bytes_slice", "bytes", "!bytes", "!int", "!int"}
+        if name == "raiseError":
+            return []string{"tj_raise_library_error", "void", "!string", "!string"}
+        if name == "unixMillis":
+            return []string{"tj_unix_millis", "int"}
+        if name == "fileExists":
+            return []string{"tj_file_exists", "bool", "!string"}
+        if name == "writeBytes":
+            return []string{"tj_write_bytes", "void", "!string", "!bytes"}
+        if name == "tcpConnect":
+            return []string{"tj_tcp_connect", "int", "string", "int"}
         if name == "tcpSendHex":
             return []string{"tj_tcp_send_hex", "bool", "!int", "!string"}
         if name == "tcpRecvHex":
             return []string{"tj_tcp_recv_hex", "string", "!int", "!int"}
-        if name == "bytesSlice":
-            return []string{"tj_bytes_slice", "bytes", "!bytes", "!int", "!int"}
-        if name == "writeBytes":
-            return []string{"tj_write_bytes", "void", "!string", "!bytes"}
         if name == "netJobPoll":
             return []string{"tj_net_job_poll", "string", "!int"}
         if name == "runProcess":
             return []string{"tj_run_process", "int", "!string", "![]string"}
-        if name == "raiseError":
-            return []string{"tj_raise_library_error", "void", "!string", "!string"}
         if name == "dbFileOpen":
             return []string{"tj_db_file_open", "int", "!string", "!bool", "!bool", "!bool"}
         if name == "dbFileRead":
@@ -136,8 +138,6 @@ fn fixedBuiltinSpec(name: string) -> []string:
             return []string{"tj_db_file_sync", "void", "!int"}
         if name == "dbFileSize":
             return []string{"tj_db_file_size", "int", "!int"}
-        if name == "unixMillis":
-            return []string{"tj_unix_millis", "int"}
         if name == "dbWalEnter":
             return []string{"tj_db_wal_enter", "bool"}
         if name == "dbWalLeave":
@@ -153,76 +153,82 @@ fn fixedBuiltinSpec(name: string) -> []string:
             return []string{"tj_sync_atomic_store", "bool", "int", "int"}
         if name == "channelSend":
             return []string{"tj_sync_channel_send", "bool", "int", "any"}
-        if name == "tcpPollMany":
-            return []string{"tj_tcp_poll_many", "[]int", "[]int", "[]int", "int"}
         if name == "unixSeconds":
             return []string{"tj_unix_seconds", "int"}
         if name == "joinStrings":
             return []string{"tj_join_strings", "string", "![]string", "!string"}
-        if name == "httpsGetHex":
-            return []string{"tj_https_get_hex", "string", "!string"}
-        if name == "httpsGetRaw":
-            return []string{"tj_https_get_raw", "[]any", "!string", "!string"}
-        if name == "tcpRecvInto":
-            return []string{"tj_tcp_recv_into", "int", "!int", "!bytearray", "!int"}
         if name == "bytesEncode":
             return []string{"tj_bytes_encode", "bytes", "!string"}
         if name == "bytesDecode":
             return []string{"tj_bytes_decode", "string", "!bytes"}
-        if name == "readFileHex":
-            return []string{"tj_read_file_hex", "string", "!string"}
-        if name == "netJobStart":
-            return []string{"tj_net_job_start", "int", "!int", "!string", "!int", "!string", "!int"}
         if name == "intToString":
             return []string{"tj_int_string", "string", "!int"}
         if name == "asBytearray":
             return []string{"tj_as_bytearray", "bytearray", "!any|bytearray"}
         if name == "isBytearray":
             return []string{"tj_is_bytearray", "bool", "!any"}
+        if name == "readFileHex":
+            return []string{"tj_read_file_hex", "string", "!string"}
+        if name == "tcpPollMany":
+            return []string{"tj_tcp_poll_many", "[]int", "[]int", "[]int", "int"}
+        if name == "httpsGetHex":
+            return []string{"tj_https_get_hex", "string", "!string"}
+        if name == "httpsGetRaw":
+            return []string{"tj_https_get_raw", "[]any", "!string", "!string"}
+        if name == "tcpRecvInto":
+            return []string{"tj_tcp_recv_into", "int", "!int", "!bytearray", "!int"}
+        if name == "netJobStart":
+            return []string{"tj_net_job_start", "int", "!int", "!string", "!int", "!string", "!int"}
         if name == "dbFileWrite":
             return []string{"tj_db_file_write", "void", "!int", "!int", "!bytes"}
         if name == "dbFileClose":
             return []string{"tj_db_file_close", "void", "!int"}
     if size == 12:
+        if name == "archiveCRC32":
+            return []string{"tj_archive_crc32", "int", "bytes", "int", "int", "int"}
+        if name == "archiveCRC64":
+            return []string{"tj_archive_crc64", "bytes", "bytes", "bytes"}
         if name == "mutexDestroy":
             return []string{"tj_sync_mutex_destroy", "bool", "int"}
         if name == "channelClose":
             return []string{"tj_sync_channel_close", "bool", "int"}
-        if name == "tcpSendBytes":
-            return []string{"tj_tcp_send_bytes", "bool", "!int", "!bytes|bytearray"}
-        if name == "tcpRecvBytes":
-            return []string{"tj_tcp_recv_bytes", "bytes", "!int", "!int"}
         if name == "bytesFromHex":
             return []string{"tj_bytes_fromhex", "bytes", "!string"}
-        if name == "writeFileHex":
-            return []string{"tj_write_file_hex", "bool", "!string", "!string"}
-        if name == "netJobCancel":
-            return []string{"tj_net_job_cancel", "bool", "!int"}
         if name == "errorMessage":
             return []string{"tj_error_message", "string", "!Error"}
-        if name == "tcpLocalPort":
-            return []string{"tj_tcp_local_port", "int", "!int"}
         if name == "secureRandom":
             return []string{"tj_secure_random", "bytes", "!int"}
+        if name == "secureEquals":
+            return []string{"tj_secure_equals", "bool", "!string", "!string"}
+        if name == "writeFileHex":
+            return []string{"tj_write_file_hex", "bool", "!string", "!string"}
         if name == "guiNativeAdd":
             return []string{"tj_gui_add", "int", "!int", "!string", "!int", "!int", "!int", "!int"}
         if name == "guiNativeSet":
             return []string{"tj_gui_set", "bool", "!int", "!string"}
         if name == "guiNativeGet":
             return []string{"tj_gui_get", "string", "!int"}
-        if name == "secureEquals":
-            return []string{"tj_secure_equals", "bool", "!string", "!string"}
+        if name == "tcpSendBytes":
+            return []string{"tj_tcp_send_bytes", "bool", "!int", "!bytes|bytearray"}
+        if name == "tcpRecvBytes":
+            return []string{"tj_tcp_recv_bytes", "bytes", "!int", "!int"}
+        if name == "netJobCancel":
+            return []string{"tj_net_job_cancel", "bool", "!int"}
+        if name == "tcpLocalPort":
+            return []string{"tj_tcp_local_port", "int", "!int"}
         if name == "dbFileUnlink":
             return []string{"tj_db_file_unlink", "void", "!int", "!string"}
         if name == "dbSyncParent":
             return []string{"tj_db_sync_parent", "void", "!string"}
         if name == "dbWalPublish":
             return []string{"tj_db_wal_publish", "void", "!int", "!int", "!int", "!int", "!int"}
-        if name == "archiveCRC32":
-            return []string{"tj_archive_crc32", "int", "bytes", "int", "int", "int"}
-        if name == "archiveCRC64":
-            return []string{"tj_archive_crc64", "bytes", "bytes", "bytes"}
     if size == 13:
+        if name == "httpSeedPiece":
+            return []string{"tj_http_seed_piece", "bool", "!string", "!string", "!int", "!int", "!int", "!string"}
+        if name == "httpSeedBatch":
+            return []string{"tj_http_seed_batch", "int", "!string", "!string", "!int", "!int", "!int", "!string"}
+        if name == "compilerEpoch":
+            return []string{"tj_compiler_epoch", "bool"}
         if name == "taskCancelled":
             return []string{"tj_sync_task_cancelled", "bool"}
         if name == "atomicDestroy":
@@ -231,24 +237,14 @@ fn fixedBuiltinSpec(name: string) -> []string:
             return []string{"tj_sync_channel_create", "int", "int"}
         if name == "canonicalPath":
             return []string{"tj_canonical_path", "string", "!string"}
-        if name == "compilerEpoch":
-            return []string{"tj_compiler_epoch", "bool"}
-        if name == "httpSeedPiece":
-            return []string{"tj_http_seed_piece", "bool", "!string", "!string", "!int", "!int", "!int", "!string"}
-        if name == "httpSeedBatch":
-            return []string{"tj_http_seed_batch", "int", "!string", "!string", "!int", "!int", "!int", "!string"}
         if name == "readFileHexAt":
             return []string{"tj_read_file_hex_at", "string", "!string", "!int", "!int"}
-        if name == "mathNativeFma":
-            return []string{"tj_math_fma", "float64", "!float64", "!float64", "!float64"}
-        if name == "tlsNativeOpen":
-            return []string{"tj_tls_open", "int", "!int", "!bool", "!string", "!string", "!string", "!string"}
-        if name == "tlsNativeRead":
-            return []string{"tj_tls_read", "int", "!int", "!bytearray", "!int"}
         if name == "guiNativeOpen":
             return []string{"tj_gui_open", "bool", "!string", "!int", "!int"}
         if name == "guiNativePoll":
             return []string{"tj_gui_poll", "int"}
+        if name == "mathNativeFma":
+            return []string{"tj_math_fma", "float64", "!float64", "!float64", "!float64"}
         if name == "runProcessEnv":
             return []string{"tj_run_process_env", "int", "!string", "![]string", "![]string"}
         if name == "dbWalBackfill":
@@ -259,31 +255,39 @@ fn fixedBuiltinSpec(name: string) -> []string:
             return []string{"tj_db_wal_checksum", "[]int", "!bytes", "!int", "!int", "!bool"}
         if name == "sqliteFtsFold":
             return []string{"tj_sqlite_fts_fold", "int", "!int", "!int"}
+        if name == "tlsNativeOpen":
+            return []string{"tj_tls_open", "int", "!int", "!bool", "!string", "!string", "!string", "!string"}
+        if name == "tlsNativeRead":
+            return []string{"tj_tls_read", "int", "!int", "!bytearray", "!int"}
     if size == 14:
+        if name == "archivePathKey":
+            return []string{"tj_archive_path_key", "string", "string"}
+        if name == "archivePublish":
+            return []string{"tj_archive_publish", "void", "int", "string", "string"}
+        if name == "archiveByteSum":
+            return []string{"tj_archive_byte_sum", "int", "bytes", "int", "int"}
+        if name == "archiveBzipCRC":
+            return []string{"tj_archive_bzip_crc", "int", "bytes"}
         if name == "channelReceive":
             return []string{"tj_sync_channel_receive", "any", "int"}
         if name == "channelDestroy":
             return []string{"tj_sync_channel_destroy", "bool", "int"}
-        if name == "udpExchangeHex":
-            return []string{"tj_udp_exchange_hex", "string", "string", "int", "string", "int"}
         if name == "executablePath":
             return []string{"tj_executable_path", "string"}
         if name == "writeFileHexAt":
             return []string{"tj_write_file_hex_at", "bool", "!string", "!int", "!string", "!int"}
-        if name == "mathNativeFsum":
-            return []string{"tj_math_fsum", "float64", "![]float64"}
-        if name == "tcpListenLocal":
-            return []string{"tj_tcp_listen_local", "int", "!int", "!int"}
-        if name == "tcpAcceptReady":
-            return []string{"tj_tcp_accept_ready", "int", "!int"}
-        if name == "tlsNativeWrite":
-            return []string{"tj_tls_write", "int", "!int", "!bytes", "!int"}
-        if name == "tlsNativeClose":
-            return []string{"tj_tls_close", "void", "!int"}
         if name == "guiNativeClose":
             return []string{"tj_gui_close", "bool"}
         if name == "guiNativeQuery":
             return []string{"tj_gui_query", "string", "!int", "!int", "!string"}
+        if name == "mathNativeFsum":
+            return []string{"tj_math_fsum", "float64", "![]float64"}
+        if name == "udpExchangeHex":
+            return []string{"tj_udp_exchange_hex", "string", "string", "int", "string", "int"}
+        if name == "tcpListenLocal":
+            return []string{"tj_tcp_listen_local", "int", "!int", "!int"}
+        if name == "tcpAcceptReady":
+            return []string{"tj_tcp_accept_ready", "int", "!int"}
         if name == "dbFileOpenRead":
             return []string{"tj_db_file_open_read", "int", "!string", "!bool"}
         if name == "dbFileTruncate":
@@ -294,31 +298,29 @@ fn fixedBuiltinSpec(name: string) -> []string:
             return []string{"tj_sqlite_float_int", "int", "!float64"}
         if name == "sqliteHostCall":
             return []string{"tj_sqlite_host_call", "bytes", "!string", "!bytes"}
-        if name == "archivePathKey":
-            return []string{"tj_archive_path_key", "string", "string"}
-        if name == "archivePublish":
-            return []string{"tj_archive_publish", "void", "int", "string", "string"}
-        if name == "archiveByteSum":
-            return []string{"tj_archive_byte_sum", "int", "bytes", "int", "int"}
-        if name == "archiveBzipCRC":
-            return []string{"tj_archive_bzip_crc", "int", "bytes"}
+        if name == "tlsNativeWrite":
+            return []string{"tj_tls_write", "int", "!int", "!bytes", "!int"}
+        if name == "tlsNativeClose":
+            return []string{"tj_tls_close", "void", "!int"}
     if size == 15:
-        if name == "tcpConnectStart":
-            return []string{"tj_tcp_connect_start", "int", "string", "int"}
+        if name == "archivePathKind":
+            return []string{"tj_archive_path_kind", "int", "!string"}
         if name == "monotonicMillis":
             return []string{"tj_monotonic_millis", "int"}
         if name == "readFileBytesAt":
             return []string{"tj_read_file_bytes_at", "bytes", "!string", "!int", "!int"}
-        if name == "tcpPollReadable":
-            return []string{"tj_tcp_poll_readable", "int", "!int", "!int"}
+        if name == "privateFileRead":
+            return []string{"tj_private_file_read", "bytes", "!string"}
         if name == "mathNativeUnary":
             return []string{"tj_math_unary", "float64", "!int", "!float64"}
         if name == "mathNativeRound":
             return []string{"tj_math_round", "int", "!int", "!float64"}
         if name == "mathNativeLdexp":
             return []string{"tj_math_ldexp", "float64", "!float64", "!int"}
-        if name == "privateFileRead":
-            return []string{"tj_private_file_read", "bytes", "!string"}
+        if name == "tcpConnectStart":
+            return []string{"tj_tcp_connect_start", "int", "string", "int"}
+        if name == "tcpPollReadable":
+            return []string{"tj_tcp_poll_readable", "int", "!int", "!int"}
         if name == "childNativeRead":
             return []string{"tj_child_read", "bytes", "!int"}
         if name == "sqliteRealParse":
@@ -329,44 +331,48 @@ fn fixedBuiltinSpec(name: string) -> []string:
             return []string{"tj_sqlite_float_real", "bytes", "!float64"}
         if name == "sqliteHostEvent":
             return []string{"tj_sqlite_host_event", "bool", "!int"}
-        if name == "archivePathKind":
-            return []string{"tj_archive_path_kind", "int", "!string"}
     if size == 16:
+        if name == "archiveOpenInput":
+            return []string{"tj_archive_open_input", "int", "string"}
+        if name == "archiveCopyMatch":
+            return []string{"tj_archive_copy_match", "bool", "bytearray", "int", "int"}
         if name == "compilerIRFormat":
             return []string{"tj_compiler_ir_format", "bool", "![]string", "!int", "!int", "!string", "!string"}
+        if name == "compilerIRStream":
+            return []string{"tj_compiler_ir_stream", "bool", "!string", "![]string", "!int"}
+        if name == "gzipNativeEncode":
+            return []string{"tj_gzip_encode", "bytes", "!bytes"}
+        if name == "htmlEscapeAppend":
+            return []string{"tj_html_escape_append", "bool", "!bytearray", "!string", "!int"}
+        if name == "writeFileBytesAt":
+            return []string{"tj_write_file_bytes_at", "bool", "!string", "!int", "!bytes|bytearray", "!int"}
+        if name == "guiNativeCommand":
+            return []string{"tj_gui_command", "int", "!int", "!int", "!string", "!int", "!int", "!int", "!int", "!int"}
+        if name == "mathNativeBinary":
+            return []string{"tj_math_binary", "float64", "!int", "!float64", "!float64"}
         if name == "tcpConnectStatus":
             return []string{"tj_tcp_connect_status", "int", "int"}
         if name == "tcpSendSomeBytes":
             return []string{"tj_tcp_send_some_bytes", "int", "!int", "!bytes|bytearray", "!int"}
-        if name == "writeFileBytesAt":
-            return []string{"tj_write_file_bytes_at", "bool", "!string", "!int", "!bytes|bytearray", "!int"}
-        if name == "htmlEscapeAppend":
-            return []string{"tj_html_escape_append", "bool", "!bytearray", "!string", "!int"}
-        if name == "mathNativeBinary":
-            return []string{"tj_math_binary", "float64", "!int", "!float64", "!float64"}
-        if name == "tlsNativeResumed":
-            return []string{"tj_tls_resumed", "bool", "!int"}
-        if name == "gzipNativeEncode":
-            return []string{"tj_gzip_encode", "bytes", "!bytes"}
-        if name == "guiNativeCommand":
-            return []string{"tj_gui_command", "int", "!int", "!int", "!string", "!int", "!int", "!int", "!int", "!int"}
         if name == "childNativeStart":
             return []string{"tj_child_start", "int", "!string", "![]string"}
         if name == "childNativeClose":
             return []string{"tj_child_close", "bool", "!int"}
-        if name == "compilerIRStream":
-            return []string{"tj_compiler_ir_stream", "bool", "!string", "![]string", "!int"}
         if name == "dbFileLockShared":
             return []string{"tj_db_file_lock_shared", "bool", "!int", "!int", "!int"}
         if name == "sqliteRtreeFloat":
             return []string{"tj_sqlite_rtree_float", "int", "!float64", "!bool"}
         if name == "sqliteHostWindow":
             return []string{"tj_sqlite_host_window", "bool", "!string", "!int"}
-        if name == "archiveOpenInput":
-            return []string{"tj_archive_open_input", "int", "string"}
-        if name == "archiveCopyMatch":
-            return []string{"tj_archive_copy_match", "bool", "bytearray", "int", "int"}
+        if name == "tlsNativeResumed":
+            return []string{"tj_tls_resumed", "bool", "!int"}
     if size == 17:
+        if name == "archiveMemberName":
+            return []string{"tj_archive_member_name", "string", "string", "bool"}
+        if name == "archiveInputStamp":
+            return []string{"tj_archive_input_stamp", "string", "int"}
+        if name == "httpSeedBatchPoll":
+            return []string{"tj_http_seed_batch_poll", "int", "!int"}
         if name == "compilerPackedGet":
             return []string{"tj_compiler_packed_get", "int", "any", "int"}
         if name == "compilerPackedLen":
@@ -377,16 +383,14 @@ fn fixedBuiltinSpec(name: string) -> []string:
             return []string{"tj_compiler_packed_cfg", "int", "any", "any", "any", "any", "any"}
         if name == "compilerSealGraph":
             return []string{"tj_compiler_seal_graph", "bool", "any"}
-        if name == "channelReceiveInt":
-            return []string{"tj_sync_channel_receive_int", "int", "int"}
-        if name == "tcpConnectTimeout":
-            return []string{"tj_tcp_connect_timeout", "int", "string", "int", "int"}
         if name == "compilerGCProfile":
             return []string{"tj_compiler_gc_profile", "bool"}
-        if name == "httpSeedBatchPoll":
-            return []string{"tj_http_seed_batch_poll", "int", "!int"}
+        if name == "channelReceiveInt":
+            return []string{"tj_sync_channel_receive_int", "int", "int"}
         if name == "mathNativeInteger":
             return []string{"tj_math_integer", "int", "!int", "!int", "!int"}
+        if name == "tcpConnectTimeout":
+            return []string{"tj_tcp_connect_timeout", "int", "string", "int", "int"}
         if name == "childNativeStatus":
             return []string{"tj_child_status", "int", "!int"}
         if name == "childNativeSignal":
@@ -397,11 +401,13 @@ fn fixedBuiltinSpec(name: string) -> []string:
             return []string{"tj_sqlite_real_integer", "[]int", "!bytes"}
         if name == "sqliteHostCompare":
             return []string{"tj_sqlite_host_compare", "int", "!string", "!bytes", "!bytes"}
-        if name == "archiveMemberName":
-            return []string{"tj_archive_member_name", "string", "string", "bool"}
-        if name == "archiveInputStamp":
-            return []string{"tj_archive_input_stamp", "string", "int"}
     if size == 18:
+        if name == "archiveMatchLength":
+            return []string{"tj_archive_match_length", "int", "bytes", "int", "int", "int"}
+        if name == "archiveMoveToFront":
+            return []string{"tj_archive_move_to_front", "int", "bytearray", "int", "bool"}
+        if name == "httpSeedBatchStart":
+            return []string{"tj_http_seed_batch_start", "int", "!string", "!string", "!int", "!int", "!int", "!string"}
         if name == "compilerPackedPush":
             return []string{"tj_compiler_packed_push", "bool", "any", "int"}
         if name == "compilerPackedFill":
@@ -416,35 +422,29 @@ fn fixedBuiltinSpec(name: string) -> []string:
             return []string{"tj_compiler_format_span", "string", "![]string", "!int", "!int", "!string", "!string"}
         if name == "compilerArenaPhase":
             return []string{"tj_compiler_arena_phase", "bool", "int"}
-        if name == "httpSeedBatchStart":
-            return []string{"tj_http_seed_batch_start", "int", "!string", "!string", "!int", "!int", "!int", "!string"}
+        if name == "compilerPackedCopy":
+            return []string{"tj_compiler_packed_copy", "int", "any", "any", "int", "int"}
+        if name == "privateFileReplace":
+            return []string{"tj_private_file_replace", "void", "!string", "!bytes"}
+        if name == "sqliteHostFunction":
+            return []string{"tj_sqlite_host_function", "bool", "!string", "!int"}
         if name == "tlsNativeAvailable":
             return []string{"tj_tls_available", "bool"}
         if name == "tlsNativeHandshake":
             return []string{"tj_tls_handshake", "int", "!int"}
-        if name == "privateFileReplace":
-            return []string{"tj_private_file_replace", "void", "!string", "!bytes"}
-        if name == "compilerPackedCopy":
-            return []string{"tj_compiler_packed_copy", "int", "any", "any", "int", "int"}
-        if name == "sqliteHostFunction":
-            return []string{"tj_sqlite_host_function", "bool", "!string", "!int"}
-        if name == "archiveMatchLength":
-            return []string{"tj_archive_match_length", "int", "bytes", "int", "int", "int"}
-        if name == "archiveMoveToFront":
-            return []string{"tj_archive_move_to_front", "int", "bytearray", "int", "bool"}
     if size == 19:
+        if name == "httpSeedBatchCancel":
+            return []string{"tj_http_seed_batch_cancel", "int"}
         if name == "compilerPackedRemap":
             return []string{"tj_compiler_packed_remap", "int", "any", "any", "any", "int", "int"}
         if name == "compilerPackedDefAt":
             return []string{"tj_compiler_packed_def_at", "int", "any", "any", "any", "int", "int", "int"}
         if name == "compilerArrayExtend":
             return []string{"tj_compiler_array_extend", "bool", "any", "any"}
-        if name == "httpSeedBatchCancel":
-            return []string{"tj_http_seed_batch_cancel", "int"}
-        if name == "mathNativePredicate":
-            return []string{"tj_math_predicate", "bool", "!int", "!float64"}
         if name == "gzipNativeAvailable":
             return []string{"tj_gzip_available", "bool"}
+        if name == "mathNativePredicate":
+            return []string{"tj_math_predicate", "bool", "!int", "!float64"}
         if name == "sqliteHostCollation":
             return []string{"tj_sqlite_host_collation", "bool", "!string"}
         if name == "sqliteHostAggregate":
@@ -454,50 +454,50 @@ fn fixedBuiltinSpec(name: string) -> []string:
             return []string{"tj_compiler_string_byte_at", "int", "string", "int"}
         if name == "compilerPackedRetire":
             return []string{"tj_compiler_packed_retire", "bool", "any", "int"}
-        if name == "channelReceiveString":
-            return []string{"tj_sync_channel_receive_string", "string", "int"}
         if name == "compilerStartWorkers":
             return []string{"tj_compiler_start_workers", "int", "!int"}
         if name == "compilerBuildTempDir":
             return []string{"tj_compiler_build_temp_dir", "string"}
-        if name == "httpsGetHexWithAgent":
-            return []string{"tj_https_get_hex_with_agent", "string", "!string", "!string"}
-        if name == "makePrivateDirectory":
-            return []string{"tj_make_private_directory", "bool", "!string"}
-        if name == "tlsNativeContextOpen":
-            return []string{"tj_tls_context_open", "int", "!int", "!int"}
         if name == "compilerTrustedAsset":
             return []string{"tj_compiler_trusted_asset", "bool", "!string", "!string"}
+        if name == "channelReceiveString":
+            return []string{"tj_sync_channel_receive_string", "string", "int"}
+        if name == "makePrivateDirectory":
+            return []string{"tj_make_private_directory", "bool", "!string"}
+        if name == "httpsGetHexWithAgent":
+            return []string{"tj_https_get_hex_with_agent", "string", "!string", "!string"}
         if name == "sqliteNumericCompare":
             return []string{"tj_sqlite_numeric_compare", "int", "!bytes", "!int", "!bytes", "!int"}
         if name == "sqliteCheckedInteger":
             return []string{"tj_sqlite_checked_integer", "[]int", "!int", "!int", "!int"}
         if name == "sqliteHostModuleRows":
             return []string{"tj_sqlite_host_module_rows", "bytes", "!string", "!int"}
+        if name == "tlsNativeContextOpen":
+            return []string{"tj_tls_context_open", "int", "!int", "!int"}
     if size == 21:
+        if name == "archiveDirectoryNames":
+            return []string{"tj_archive_directory_names", "[]string", "!string"}
+        if name == "archiveSourceMetadata":
+            return []string{"tj_archive_source_metadata", "string", "string"}
         if name == "compilerStringByteLen":
             return []string{"tj_compiler_string_byte_len", "int", "string"}
         if name == "compilerPackedSpanGet":
             return []string{"tj_compiler_packed_span_get", "int", "any", "int", "int", "int"}
         if name == "compilerArrayTruncate":
             return []string{"tj_compiler_array_truncate", "bool", "any", "int"}
-        if name == "tlsNativeContextClose":
-            return []string{"tj_tls_context_close", "void", "!int"}
         if name == "compilerPackedOperand":
             return []string{"tj_compiler_packed_operand", "int", "any", "any", "int", "int", "int"}
-        if name == "archiveDirectoryNames":
-            return []string{"tj_archive_directory_names", "[]string", "!string"}
-        if name == "archiveSourceMetadata":
-            return []string{"tj_archive_source_metadata", "string", "string"}
+        if name == "tlsNativeContextClose":
+            return []string{"tj_tls_context_close", "void", "!int"}
     if size == 22:
-        if name == "tlsNativeContextCreate":
-            return []string{"tj_tls_context_create", "int", "!bool", "!bool", "!string", "!string", "!string", "!string"}
+        if name == "archiveRemoveDirectory":
+            return []string{"tj_archive_remove_directory", "bool", "string"}
         if name == "compilerPackedRowField":
             return []string{"tj_compiler_packed_row_field", "int", "any", "int", "int"}
         if name == "sqliteHostModuleSchema":
             return []string{"tj_sqlite_host_module_schema", "string", "!string"}
-        if name == "archiveRemoveDirectory":
-            return []string{"tj_archive_remove_directory", "bool", "string"}
+        if name == "tlsNativeContextCreate":
+            return []string{"tj_tls_context_create", "int", "!bool", "!bool", "!string", "!string", "!string", "!string"}
     if size == 23:
         if name == "compilerFunctionProfile":
             return []string{"tj_compiler_function_profile", "bool", "string", "string", "bool"}
@@ -704,3 +704,94 @@ fn builtinCallFallibility(symbol: string) -> int:
     if symbol == "tj_unix_seconds":
         return 0
     return 1
+
+fn compilerInternalName(name:string)->bool:
+    if name == "compilerArenaPhase":
+        return true
+    if name == "compilerArrayExtend":
+        return true
+    if name == "compilerArrayTruncate":
+        return true
+    if name == "compilerBuildTempDir":
+        return true
+    if name == "compilerEpoch":
+        return true
+    if name == "compilerFormatSpan":
+        return true
+    if name == "compilerFunctionProfile":
+        return true
+    if name == "compilerGCProfile":
+        return true
+    if name == "compilerIRFormat":
+        return true
+    if name == "compilerIRStream":
+        return true
+    if name == "compilerModuleGlobalInit":
+        return true
+    if name == "compilerModuleGlobalRead":
+        return true
+    if name == "compilerModuleGlobalWrite":
+        return true
+    if name == "compilerPackedAppendRow":
+        return true
+    if name == "compilerPackedCFG":
+        return true
+    if name == "compilerPackedCopy":
+        return true
+    if name == "compilerPackedDefAt":
+        return true
+    if name == "compilerPackedFill":
+        return true
+    if name == "compilerPackedGet":
+        return true
+    if name == "compilerPackedGraphMatches":
+        return true
+    if name == "compilerPackedGraphRoots":
+        return true
+    if name == "compilerPackedGraphScan":
+        return true
+    if name == "compilerPackedGraphSnapshot":
+        return true
+    if name == "compilerPackedIndexBlock":
+        return true
+    if name == "compilerPackedLen":
+        return true
+    if name == "compilerPackedOperand":
+        return true
+    if name == "compilerPackedPush":
+        return true
+    if name == "compilerPackedRemap":
+        return true
+    if name == "compilerPackedRetire":
+        return true
+    if name == "compilerPackedRootGraph":
+        return true
+    if name == "compilerPackedRowField":
+        return true
+    if name == "compilerPackedSeal":
+        return true
+    if name == "compilerPackedSet":
+        return true
+    if name == "compilerPackedSpanGet":
+        return true
+    if name == "compilerPackedTake":
+        return true
+    if name == "compilerPackedValidateRows":
+        return true
+    if name == "compilerPublishArtifact":
+        return true
+    if name == "compilerSealGraph":
+        return true
+    if name == "compilerSealRecord":
+        return true
+    if name == "compilerSelectStrictBackend":
+        return true
+    if name == "compilerStartWorkers":
+        return true
+    if name == "compilerStringByteAt":
+        return true
+    if name == "compilerStringByteLen":
+        return true
+    if name == "compilerTrustedAsset":
+        return true
+    return false

@@ -1309,6 +1309,8 @@ fn sirRuntimeSpec(name:string)->[]string:
             return ["tj_len", "int", "any"]
         if name=="ord":
             return ["tj_ord", "int", "string"]
+        if name=="pop":
+            return ["tj_pop", "any", "any"]
     if size==4:
         if name=="join":
             return ["tj_task_join", "int", "Task"]
@@ -1353,8 +1355,6 @@ fn sirRuntimeSpec(name:string)->[]string:
         if name=="isType":
             return ["tj_is_type", "bool", "any", "concrete-type-literal"]
     if size==7:
-        if name=="sha1Hex":
-            return ["tj_sha1_hex", "string", "string"]
         if name=="isDigit":
             return ["tj_is_digit", "bool", "string"]
         if name=="isSpace":
@@ -1371,19 +1371,15 @@ fn sirRuntimeSpec(name:string)->[]string:
             return ["tj_as_float", "float64", "any"]
         if name=="isBytes":
             return ["tj_is_bytes", "bool", "any"]
+        if name=="sha1Hex":
+            return ["tj_sha1_hex", "string", "string"]
         if name=="mapKeys":
             return ["tj_map_keys", "any", "any"]
         if name=="println":
             return ["tj_print_fixed", "void", "any..."]
     if size==8:
-        if name=="readFile":
-            return ["tj_read_file", "string", "string"]
-        if name=="tcpClose":
-            return ["tj_tcp_close", "bool", "int"]
         if name=="bytesHex":
             return ["tj_bytes_hex", "string", "bytes"]
-        if name=="makeDirs":
-            return ["tj_make_dirs", "bool", "string"]
         if name=="isLetter":
             return ["tj_is_letter", "bool", "string"]
         if name=="toString":
@@ -1394,6 +1390,14 @@ fn sirRuntimeSpec(name:string)->[]string:
             return ["tj_as_string", "string", "any"]
         if name=="parseInt":
             return ["tj_parse_int_checked", "int", "string"]
+        if name=="readFile":
+            return ["tj_read_file", "string", "string"]
+        if name=="makeDirs":
+            return ["tj_make_dirs", "bool", "string"]
+        if name=="tcpClose":
+            return ["tj_tcp_close", "bool", "int"]
+        if name=="removeAt":
+            return ["tj_remove_at", "any", "any", "int"]
     if size==9:
         if name=="mutexLock":
             return ["tj_sync_mutex_lock", "bool", "int"]
@@ -1403,12 +1407,6 @@ fn sirRuntimeSpec(name:string)->[]string:
             return ["tj_sync_atomic_add", "int", "int", "int"]
         if name=="taskYield":
             return ["tj_task_yield", "bool"]
-        if name=="writeFile":
-            return ["tj_write_file", "bool", "string", "string"]
-        if name=="sha1Bytes":
-            return ["tj_sha1_bytes", "string", "bytes|bytearray"]
-        if name=="readBytes":
-            return ["tj_read_bytes", "bytes", "string"]
         if name=="hexByteAt":
             return ["tj_hex_byte", "int", "string", "int"]
         if name=="hexToText":
@@ -1417,37 +1415,47 @@ fn sirRuntimeSpec(name:string)->[]string:
             return ["tj_bytes_hex", "string", "bytes"]
         if name=="errorCode":
             return ["tj_error_code", "string", "Error"]
+        if name=="sha1Bytes":
+            return ["tj_sha1_bytes", "string", "bytes|bytearray"]
+        if name=="writeFile":
+            return ["tj_write_file", "bool", "string", "string"]
+        if name=="readBytes":
+            return ["tj_read_bytes", "bytes", "string"]
         if name=="dbWalLock":
             return ["tj_db_wal_lock", "bool", "int", "int"]
         if name=="bytearray":
             return ["tj_bytearray", "bytearray", "int?"]
+        if name=="mapDelete":
+            return ["tj_map_delete", "bool", "any", "any"]
     if size==10:
         if name=="taskCancel":
             return ["tj_sync_task_cancel", "bool", "Task"]
         if name=="atomicLoad":
             return ["tj_sync_atomic_load", "int", "int"]
-        if name=="tcpConnect":
-            return ["tj_tcp_connect", "int", "string", "int"]
-        if name=="fileExists":
-            return ["tj_file_exists", "bool", "string"]
         if name=="printToken":
             return ["tj_print_token", "void", "string", "string", "int", "int"]
-        if name=="tcpSendHex":
-            return ["tj_tcp_send_hex", "bool", "int", "string"]
-        if name=="tcpRecvHex":
-            return ["tj_tcp_recv_hex", "string", "int", "int"]
         if name=="bytesSlice":
             return ["tj_bytes_slice", "bytes", "bytes", "int", "int"]
-        if name=="writeBytes":
-            return ["tj_write_bytes", "void", "string", "bytes"]
-        if name=="netJobPoll":
-            return ["tj_net_job_poll", "string", "int"]
-        if name=="runProcess":
-            return ["tj_run_process", "int", "string", "[]string"]
         if name=="bytes.find":
             return ["tj_bytes_find", "int", "bytes", "bytes"]
         if name=="raiseError":
             return ["tj_raise_library_error", "void", "string", "string"]
+        if name=="unixMillis":
+            return ["tj_unix_millis", "int"]
+        if name=="fileExists":
+            return ["tj_file_exists", "bool", "string"]
+        if name=="writeBytes":
+            return ["tj_write_bytes", "void", "string", "bytes"]
+        if name=="tcpConnect":
+            return ["tj_tcp_connect", "int", "string", "int"]
+        if name=="tcpSendHex":
+            return ["tj_tcp_send_hex", "bool", "int", "string"]
+        if name=="tcpRecvHex":
+            return ["tj_tcp_recv_hex", "string", "int", "int"]
+        if name=="netJobPoll":
+            return ["tj_net_job_poll", "string", "int"]
+        if name=="runProcess":
+            return ["tj_run_process", "int", "string", "[]string"]
         if name=="dbFileOpen":
             return ["tj_db_file_open", "int", "string", "bool", "bool", "bool"]
         if name=="dbFileRead":
@@ -1456,8 +1464,6 @@ fn sirRuntimeSpec(name:string)->[]string:
             return ["tj_db_file_sync", "void", "int"]
         if name=="dbFileSize":
             return ["tj_db_file_size", "int", "int"]
-        if name=="unixMillis":
-            return ["tj_unix_millis", "int"]
         if name=="dbWalEnter":
             return ["tj_db_wal_enter", "bool"]
         if name=="dbWalLeave":
@@ -1475,26 +1481,14 @@ fn sirRuntimeSpec(name:string)->[]string:
             return ["tj_sync_atomic_store", "bool", "int", "int"]
         if name=="channelSend":
             return ["tj_sync_channel_send", "bool", "int", "any"]
-        if name=="tcpPollMany":
-            return ["tj_tcp_poll_many", "[]int", "[]int", "[]int", "int"]
         if name=="unixSeconds":
             return ["tj_unix_seconds", "int"]
         if name=="joinStrings":
             return ["tj_join_strings", "string", "[]string", "string"]
-        if name=="httpsGetHex":
-            return ["tj_https_get_hex", "string", "string"]
-        if name=="httpsGetRaw":
-            return ["tj_https_get_raw", "[]any", "string", "string"]
-        if name=="tcpRecvInto":
-            return ["tj_tcp_recv_into", "int", "int", "bytearray", "int"]
         if name=="bytesEncode":
             return ["tj_bytes_encode", "bytes", "string"]
         if name=="bytesDecode":
             return ["tj_bytes_decode", "string", "bytes"]
-        if name=="readFileHex":
-            return ["tj_read_file_hex", "string", "string"]
-        if name=="netJobStart":
-            return ["tj_net_job_start", "int", "int", "string", "int", "string", "int"]
         if name=="intToString":
             return ["tj_int_string", "string", "int"]
         if name=="asBytearray":
@@ -1507,6 +1501,18 @@ fn sirRuntimeSpec(name:string)->[]string:
             return ["tj_bytes_count", "int", "bytes", "bytes"]
         if name=="string.find":
             return ["tj_str_find", "int", "string", "string"]
+        if name=="readFileHex":
+            return ["tj_read_file_hex", "string", "string"]
+        if name=="tcpPollMany":
+            return ["tj_tcp_poll_many", "[]int", "[]int", "[]int", "int"]
+        if name=="httpsGetHex":
+            return ["tj_https_get_hex", "string", "string"]
+        if name=="httpsGetRaw":
+            return ["tj_https_get_raw", "[]any", "string", "string"]
+        if name=="tcpRecvInto":
+            return ["tj_tcp_recv_into", "int", "int", "bytearray", "int"]
+        if name=="netJobStart":
+            return ["tj_net_job_start", "int", "int", "string", "int", "string", "int"]
         if name=="dbFileWrite":
             return ["tj_db_file_write", "void", "int", "int", "bytes"]
         if name=="dbFileClose":
@@ -1514,20 +1520,16 @@ fn sirRuntimeSpec(name:string)->[]string:
         if name=="sequenceLen":
             return ["tj_sequence_len", "int", "sequence"]
     if size==12:
+        if name=="archiveCRC32":
+            return ["tj_archive_crc32", "int", "bytes", "int", "int", "int"]
+        if name=="archiveCRC64":
+            return ["tj_archive_crc64", "bytes", "bytes", "bytes"]
         if name=="mutexDestroy":
             return ["tj_sync_mutex_destroy", "bool", "int"]
         if name=="channelClose":
             return ["tj_sync_channel_close", "bool", "int"]
-        if name=="tcpSendBytes":
-            return ["tj_tcp_send_bytes", "bool", "int", "bytes|bytearray"]
-        if name=="tcpRecvBytes":
-            return ["tj_tcp_recv_bytes", "bytes", "int", "int"]
         if name=="bytesFromHex":
             return ["tj_bytes_fromhex", "bytes", "string"]
-        if name=="writeFileHex":
-            return ["tj_write_file_hex", "bool", "string", "string"]
-        if name=="netJobCancel":
-            return ["tj_net_job_cancel", "bool", "int"]
         if name=="bytes.decode":
             return ["tj_bytes_decode", "string", "bytes"]
         if name=="bytes.concat":
@@ -1544,45 +1546,45 @@ fn sirRuntimeSpec(name:string)->[]string:
             return ["tj_str_count", "int", "string", "string"]
         if name=="errorMessage":
             return ["tj_error_message", "string", "Error"]
-        if name=="tcpLocalPort":
-            return ["tj_tcp_local_port", "int", "int"]
         if name=="secureRandom":
             return ["tj_secure_random", "bytes", "int"]
+        if name=="secureEquals":
+            return ["tj_secure_equals", "bool", "string", "string"]
+        if name=="writeFileHex":
+            return ["tj_write_file_hex", "bool", "string", "string"]
         if name=="guiNativeAdd":
             return ["tj_gui_add", "int", "int", "string", "int", "int", "int", "int"]
         if name=="guiNativeSet":
             return ["tj_gui_set", "bool", "int", "string"]
         if name=="guiNativeGet":
             return ["tj_gui_get", "string", "int"]
-        if name=="secureEquals":
-            return ["tj_secure_equals", "bool", "string", "string"]
+        if name=="tcpSendBytes":
+            return ["tj_tcp_send_bytes", "bool", "int", "bytes|bytearray"]
+        if name=="tcpRecvBytes":
+            return ["tj_tcp_recv_bytes", "bytes", "int", "int"]
+        if name=="netJobCancel":
+            return ["tj_net_job_cancel", "bool", "int"]
+        if name=="tcpLocalPort":
+            return ["tj_tcp_local_port", "int", "int"]
         if name=="dbFileUnlink":
             return ["tj_db_file_unlink", "void", "int", "string"]
         if name=="dbSyncParent":
             return ["tj_db_sync_parent", "void", "string"]
         if name=="dbWalPublish":
             return ["tj_db_wal_publish", "void", "int", "int", "int", "int", "int"]
-        if name=="archiveCRC32":
-            return ["tj_archive_crc32", "int", "bytes", "int", "int", "int"]
-        if name=="archiveCRC64":
-            return ["tj_archive_crc64", "bytes", "bytes", "bytes"]
     if size==13:
+        if name=="httpSeedPiece":
+            return ["tj_http_seed_piece", "bool", "string", "string", "int", "int", "int", "string"]
+        if name=="httpSeedBatch":
+            return ["tj_http_seed_batch", "int", "string", "string", "int", "int", "int", "string"]
+        if name=="compilerEpoch":
+            return ["tj_compiler_epoch", "bool"]
         if name=="taskCancelled":
             return ["tj_sync_task_cancelled", "bool"]
         if name=="atomicDestroy":
             return ["tj_sync_atomic_destroy", "bool", "int"]
         if name=="channelCreate":
             return ["tj_sync_channel_create", "int", "int"]
-        if name=="canonicalPath":
-            return ["tj_canonical_path", "string", "string"]
-        if name=="compilerEpoch":
-            return ["tj_compiler_epoch", "bool"]
-        if name=="httpSeedPiece":
-            return ["tj_http_seed_piece", "bool", "string", "string", "int", "int", "int", "string"]
-        if name=="httpSeedBatch":
-            return ["tj_http_seed_batch", "int", "string", "string", "int", "int", "int", "string"]
-        if name=="readFileHexAt":
-            return ["tj_read_file_hex_at", "string", "string", "int", "int"]
         if name=="bytearray.hex":
             return ["tj_bytes_hex", "string", "bytearray"]
         if name=="string.encode":
@@ -1591,16 +1593,16 @@ fn sirRuntimeSpec(name:string)->[]string:
             return ["tj_str_lstrip", "string", "string"]
         if name=="string.rstrip":
             return ["tj_str_rstrip", "string", "string"]
-        if name=="mathNativeFma":
-            return ["tj_math_fma", "float64", "float64", "float64", "float64"]
-        if name=="tlsNativeOpen":
-            return ["tj_tls_open", "int", "int", "bool", "string", "string", "string", "string"]
-        if name=="tlsNativeRead":
-            return ["tj_tls_read", "int", "int", "bytearray", "int"]
+        if name=="canonicalPath":
+            return ["tj_canonical_path", "string", "string"]
+        if name=="readFileHexAt":
+            return ["tj_read_file_hex_at", "string", "string", "int", "int"]
         if name=="guiNativeOpen":
             return ["tj_gui_open", "bool", "string", "int", "int"]
         if name=="guiNativePoll":
             return ["tj_gui_poll", "int"]
+        if name=="mathNativeFma":
+            return ["tj_math_fma", "float64", "float64", "float64", "float64"]
         if name=="runProcessEnv":
             return ["tj_run_process_env", "int", "string", "[]string", "[]string"]
         if name=="dbWalBackfill":
@@ -1611,17 +1613,23 @@ fn sirRuntimeSpec(name:string)->[]string:
             return ["tj_db_wal_checksum", "[]int", "bytes", "int", "int", "bool"]
         if name=="sqliteFtsFold":
             return ["tj_sqlite_fts_fold", "int", "int", "int"]
+        if name=="tlsNativeOpen":
+            return ["tj_tls_open", "int", "int", "bool", "string", "string", "string", "string"]
+        if name=="tlsNativeRead":
+            return ["tj_tls_read", "int", "int", "bytearray", "int"]
     if size==14:
+        if name=="archivePathKey":
+            return ["tj_archive_path_key", "string", "string"]
+        if name=="archivePublish":
+            return ["tj_archive_publish", "void", "int", "string", "string"]
+        if name=="archiveByteSum":
+            return ["tj_archive_byte_sum", "int", "bytes", "int", "int"]
+        if name=="archiveBzipCRC":
+            return ["tj_archive_bzip_crc", "int", "bytes"]
         if name=="channelReceive":
             return ["tj_sync_channel_receive", "any", "int"]
         if name=="channelDestroy":
             return ["tj_sync_channel_destroy", "bool", "int"]
-        if name=="udpExchangeHex":
-            return ["tj_udp_exchange_hex", "string", "string", "int", "string", "int"]
-        if name=="executablePath":
-            return ["tj_executable_path", "string"]
-        if name=="writeFileHexAt":
-            return ["tj_write_file_hex_at", "bool", "string", "int", "string", "int"]
         if name=="bytes.endswith":
             return ["tj_bytes_endswith", "bool", "bytes", "bytes"]
         if name=="string.isdigit":
@@ -1632,20 +1640,22 @@ fn sirRuntimeSpec(name:string)->[]string:
             return ["tj_str_isalnum", "bool", "string"]
         if name=="string.isspace":
             return ["tj_str_isspace", "bool", "string"]
-        if name=="mathNativeFsum":
-            return ["tj_math_fsum", "float64", "[]float64"]
-        if name=="tcpListenLocal":
-            return ["tj_tcp_listen_local", "int", "int", "int"]
-        if name=="tcpAcceptReady":
-            return ["tj_tcp_accept_ready", "int", "int"]
-        if name=="tlsNativeWrite":
-            return ["tj_tls_write", "int", "int", "bytes", "int"]
-        if name=="tlsNativeClose":
-            return ["tj_tls_close", "void", "int"]
+        if name=="executablePath":
+            return ["tj_executable_path", "string"]
+        if name=="writeFileHexAt":
+            return ["tj_write_file_hex_at", "bool", "string", "int", "string", "int"]
         if name=="guiNativeClose":
             return ["tj_gui_close", "bool"]
         if name=="guiNativeQuery":
             return ["tj_gui_query", "string", "int", "int", "string"]
+        if name=="mathNativeFsum":
+            return ["tj_math_fsum", "float64", "[]float64"]
+        if name=="udpExchangeHex":
+            return ["tj_udp_exchange_hex", "string", "string", "int", "string", "int"]
+        if name=="tcpListenLocal":
+            return ["tj_tcp_listen_local", "int", "int", "int"]
+        if name=="tcpAcceptReady":
+            return ["tj_tcp_accept_ready", "int", "int"]
         if name=="dbFileOpenRead":
             return ["tj_db_file_open_read", "int", "string", "bool"]
         if name=="dbFileTruncate":
@@ -1656,37 +1666,35 @@ fn sirRuntimeSpec(name:string)->[]string:
             return ["tj_sqlite_float_int", "int", "float64"]
         if name=="sqliteHostCall":
             return ["tj_sqlite_host_call", "bytes", "string", "bytes"]
-        if name=="archivePathKey":
-            return ["tj_archive_path_key", "string", "string"]
-        if name=="archivePublish":
-            return ["tj_archive_publish", "void", "int", "string", "string"]
-        if name=="archiveByteSum":
-            return ["tj_archive_byte_sum", "int", "bytes", "int", "int"]
-        if name=="archiveBzipCRC":
-            return ["tj_archive_bzip_crc", "int", "bytes"]
+        if name=="tlsNativeWrite":
+            return ["tj_tls_write", "int", "int", "bytes", "int"]
+        if name=="tlsNativeClose":
+            return ["tj_tls_close", "void", "int"]
     if size==15:
-        if name=="tcpConnectStart":
-            return ["tj_tcp_connect_start", "int", "string", "int"]
+        if name=="archivePathKind":
+            return ["tj_archive_path_kind", "int", "string"]
         if name=="monotonicMillis":
             return ["tj_monotonic_millis", "int"]
-        if name=="readFileBytesAt":
-            return ["tj_read_file_bytes_at", "bytes", "string", "int", "int"]
-        if name=="tcpPollReadable":
-            return ["tj_tcp_poll_readable", "int", "int", "int"]
         if name=="bytearray.clear":
             return ["tj_buffer_clear", "bool", "bytearray"]
         if name=="string.casefold":
             return ["tj_str_casefold", "string", "string"]
         if name=="string.endswith":
             return ["tj_str_endswith", "bool", "string", "string"]
+        if name=="readFileBytesAt":
+            return ["tj_read_file_bytes_at", "bytes", "string", "int", "int"]
+        if name=="privateFileRead":
+            return ["tj_private_file_read", "bytes", "string"]
         if name=="mathNativeUnary":
             return ["tj_math_unary", "float64", "int", "float64"]
         if name=="mathNativeRound":
             return ["tj_math_round", "int", "int", "float64"]
         if name=="mathNativeLdexp":
             return ["tj_math_ldexp", "float64", "float64", "int"]
-        if name=="privateFileRead":
-            return ["tj_private_file_read", "bytes", "string"]
+        if name=="tcpConnectStart":
+            return ["tj_tcp_connect_start", "int", "string", "int"]
+        if name=="tcpPollReadable":
+            return ["tj_tcp_poll_readable", "int", "int", "int"]
         if name=="childNativeRead":
             return ["tj_child_read", "bytes", "int"]
         if name=="sqliteRealParse":
@@ -1697,17 +1705,17 @@ fn sirRuntimeSpec(name:string)->[]string:
             return ["tj_sqlite_float_real", "bytes", "float64"]
         if name=="sqliteHostEvent":
             return ["tj_sqlite_host_event", "bool", "int"]
-        if name=="archivePathKind":
-            return ["tj_archive_path_kind", "int", "string"]
     if size==16:
+        if name=="archiveOpenInput":
+            return ["tj_archive_open_input", "int", "string"]
+        if name=="archiveCopyMatch":
+            return ["tj_archive_copy_match", "bool", "bytearray", "int", "int"]
         if name=="compilerIRFormat":
             return ["tj_compiler_ir_format", "bool", "[]string", "int", "int", "string", "string"]
-        if name=="tcpConnectStatus":
-            return ["tj_tcp_connect_status", "int", "int"]
-        if name=="tcpSendSomeBytes":
-            return ["tj_tcp_send_some_bytes", "int", "int", "bytes|bytearray", "int"]
-        if name=="writeFileBytesAt":
-            return ["tj_write_file_bytes_at", "bool", "string", "int", "bytes|bytearray", "int"]
+        if name=="compilerIRStream":
+            return ["tj_compiler_ir_stream", "bool", "string", "[]string", "int"]
+        if name=="gzipNativeEncode":
+            return ["tj_gzip_encode", "bytes", "bytes"]
         if name=="htmlEscapeAppend":
             return ["tj_html_escape_append", "bool", "bytearray", "string", "int"]
         if name=="bytearray.append":
@@ -1722,31 +1730,35 @@ fn sirRuntimeSpec(name:string)->[]string:
             return ["tj_buffer_freeze", "bytes", "bytearray"]
         if name=="bytes.startswith":
             return ["tj_bytes_startswith", "bool", "bytes", "bytes"]
-        if name=="mathNativeBinary":
-            return ["tj_math_binary", "float64", "int", "float64", "float64"]
-        if name=="tlsNativeResumed":
-            return ["tj_tls_resumed", "bool", "int"]
-        if name=="gzipNativeEncode":
-            return ["tj_gzip_encode", "bytes", "bytes"]
+        if name=="writeFileBytesAt":
+            return ["tj_write_file_bytes_at", "bool", "string", "int", "bytes|bytearray", "int"]
         if name=="guiNativeCommand":
             return ["tj_gui_command", "int", "int", "int", "string", "int", "int", "int", "int", "int"]
+        if name=="mathNativeBinary":
+            return ["tj_math_binary", "float64", "int", "float64", "float64"]
+        if name=="tcpConnectStatus":
+            return ["tj_tcp_connect_status", "int", "int"]
+        if name=="tcpSendSomeBytes":
+            return ["tj_tcp_send_some_bytes", "int", "int", "bytes|bytearray", "int"]
         if name=="childNativeStart":
             return ["tj_child_start", "int", "string", "[]string"]
         if name=="childNativeClose":
             return ["tj_child_close", "bool", "int"]
-        if name=="compilerIRStream":
-            return ["tj_compiler_ir_stream", "bool", "string", "[]string", "int"]
         if name=="dbFileLockShared":
             return ["tj_db_file_lock_shared", "bool", "int", "int", "int"]
         if name=="sqliteRtreeFloat":
             return ["tj_sqlite_rtree_float", "int", "float64", "bool"]
         if name=="sqliteHostWindow":
             return ["tj_sqlite_host_window", "bool", "string", "int"]
-        if name=="archiveOpenInput":
-            return ["tj_archive_open_input", "int", "string"]
-        if name=="archiveCopyMatch":
-            return ["tj_archive_copy_match", "bool", "bytearray", "int", "int"]
+        if name=="tlsNativeResumed":
+            return ["tj_tls_resumed", "bool", "int"]
     if size==17:
+        if name=="archiveMemberName":
+            return ["tj_archive_member_name", "string", "string", "bool"]
+        if name=="archiveInputStamp":
+            return ["tj_archive_input_stamp", "string", "int"]
+        if name=="httpSeedBatchPoll":
+            return ["tj_http_seed_batch_poll", "int", "int"]
         if name=="compilerPackedGet":
             return ["tj_compiler_packed_get", "int", "any", "int"]
         if name=="compilerPackedLen":
@@ -1757,14 +1769,10 @@ fn sirRuntimeSpec(name:string)->[]string:
             return ["tj_compiler_packed_cfg", "int", "any", "any", "any", "any", "any"]
         if name=="compilerSealGraph":
             return ["tj_compiler_seal_graph", "bool", "any"]
-        if name=="channelReceiveInt":
-            return ["tj_sync_channel_receive_int", "int", "int"]
-        if name=="tcpConnectTimeout":
-            return ["tj_tcp_connect_timeout", "int", "string", "int", "int"]
         if name=="compilerGCProfile":
             return ["tj_compiler_gc_profile", "bool"]
-        if name=="httpSeedBatchPoll":
-            return ["tj_http_seed_batch_poll", "int", "int"]
+        if name=="channelReceiveInt":
+            return ["tj_sync_channel_receive_int", "int", "int"]
         if name=="bytearray.writeAt":
             return ["tj_buffer_writeAt", "bool", "bytearray", "int", "binary"]
         if name=="bytearray.consume":
@@ -1777,6 +1785,8 @@ fn sirRuntimeSpec(name:string)->[]string:
             return ["tj_str_startswith", "bool", "string", "string"]
         if name=="mathNativeInteger":
             return ["tj_math_integer", "int", "int", "int", "int"]
+        if name=="tcpConnectTimeout":
+            return ["tj_tcp_connect_timeout", "int", "string", "int", "int"]
         if name=="childNativeStatus":
             return ["tj_child_status", "int", "int"]
         if name=="childNativeSignal":
@@ -1787,13 +1797,15 @@ fn sirRuntimeSpec(name:string)->[]string:
             return ["tj_sqlite_real_integer", "[]int", "bytes"]
         if name=="sqliteHostCompare":
             return ["tj_sqlite_host_compare", "int", "string", "bytes", "bytes"]
-        if name=="archiveMemberName":
-            return ["tj_archive_member_name", "string", "string", "bool"]
-        if name=="archiveInputStamp":
-            return ["tj_archive_input_stamp", "string", "int"]
         if name=="iterationSequence":
             return ["tj_iteration_sequence", "any", "any"]
     if size==18:
+        if name=="archiveMatchLength":
+            return ["tj_archive_match_length", "int", "bytes", "int", "int", "int"]
+        if name=="archiveMoveToFront":
+            return ["tj_archive_move_to_front", "int", "bytearray", "int", "bool"]
+        if name=="httpSeedBatchStart":
+            return ["tj_http_seed_batch_start", "int", "string", "string", "int", "int", "int", "string"]
         if name=="compilerPackedPush":
             return ["tj_compiler_packed_push", "bool", "any", "int"]
         if name=="compilerPackedFill":
@@ -1808,35 +1820,29 @@ fn sirRuntimeSpec(name:string)->[]string:
             return ["tj_compiler_format_span", "string", "[]string", "int", "int", "string", "string"]
         if name=="compilerArenaPhase":
             return ["tj_compiler_arena_phase", "bool", "int"]
-        if name=="httpSeedBatchStart":
-            return ["tj_http_seed_batch_start", "int", "string", "string", "int", "int", "int", "string"]
+        if name=="compilerPackedCopy":
+            return ["tj_compiler_packed_copy", "int", "any", "any", "int", "int"]
+        if name=="privateFileReplace":
+            return ["tj_private_file_replace", "void", "string", "bytes"]
+        if name=="sqliteHostFunction":
+            return ["tj_sqlite_host_function", "bool", "string", "int"]
         if name=="tlsNativeAvailable":
             return ["tj_tls_available", "bool"]
         if name=="tlsNativeHandshake":
             return ["tj_tls_handshake", "int", "int"]
-        if name=="privateFileReplace":
-            return ["tj_private_file_replace", "void", "string", "bytes"]
-        if name=="compilerPackedCopy":
-            return ["tj_compiler_packed_copy", "int", "any", "any", "int", "int"]
-        if name=="sqliteHostFunction":
-            return ["tj_sqlite_host_function", "bool", "string", "int"]
-        if name=="archiveMatchLength":
-            return ["tj_archive_match_length", "int", "bytes", "int", "int", "int"]
-        if name=="archiveMoveToFront":
-            return ["tj_archive_move_to_front", "int", "bytearray", "int", "bool"]
     if size==19:
+        if name=="httpSeedBatchCancel":
+            return ["tj_http_seed_batch_cancel", "int"]
         if name=="compilerPackedRemap":
             return ["tj_compiler_packed_remap", "int", "any", "any", "any", "int", "int"]
         if name=="compilerPackedDefAt":
             return ["tj_compiler_packed_def_at", "int", "any", "any", "any", "int", "int", "int"]
         if name=="compilerArrayExtend":
             return ["tj_compiler_array_extend", "bool", "any", "any"]
-        if name=="httpSeedBatchCancel":
-            return ["tj_http_seed_batch_cancel", "int"]
-        if name=="mathNativePredicate":
-            return ["tj_math_predicate", "bool", "int", "float64"]
         if name=="gzipNativeAvailable":
             return ["tj_gzip_available", "bool"]
+        if name=="mathNativePredicate":
+            return ["tj_math_predicate", "bool", "int", "float64"]
         if name=="sqliteHostCollation":
             return ["tj_sqlite_host_collation", "bool", "string"]
         if name=="sqliteHostAggregate":
@@ -1846,50 +1852,50 @@ fn sirRuntimeSpec(name:string)->[]string:
             return ["tj_compiler_string_byte_at", "int", "string", "int"]
         if name=="compilerPackedRetire":
             return ["tj_compiler_packed_retire", "bool", "any", "int"]
-        if name=="channelReceiveString":
-            return ["tj_sync_channel_receive_string", "string", "int"]
         if name=="compilerStartWorkers":
             return ["tj_compiler_start_workers", "int", "int"]
         if name=="compilerBuildTempDir":
             return ["tj_compiler_build_temp_dir", "string"]
-        if name=="httpsGetHexWithAgent":
-            return ["tj_https_get_hex_with_agent", "string", "string", "string"]
-        if name=="makePrivateDirectory":
-            return ["tj_make_private_directory", "bool", "string"]
-        if name=="tlsNativeContextOpen":
-            return ["tj_tls_context_open", "int", "int", "int"]
         if name=="compilerTrustedAsset":
             return ["tj_compiler_trusted_asset", "bool", "string", "string"]
+        if name=="channelReceiveString":
+            return ["tj_sync_channel_receive_string", "string", "int"]
+        if name=="makePrivateDirectory":
+            return ["tj_make_private_directory", "bool", "string"]
+        if name=="httpsGetHexWithAgent":
+            return ["tj_https_get_hex_with_agent", "string", "string", "string"]
         if name=="sqliteNumericCompare":
             return ["tj_sqlite_numeric_compare", "int", "bytes", "int", "bytes", "int"]
         if name=="sqliteCheckedInteger":
             return ["tj_sqlite_checked_integer", "[]int", "int", "int", "int"]
         if name=="sqliteHostModuleRows":
             return ["tj_sqlite_host_module_rows", "bytes", "string", "int"]
+        if name=="tlsNativeContextOpen":
+            return ["tj_tls_context_open", "int", "int", "int"]
     if size==21:
+        if name=="archiveDirectoryNames":
+            return ["tj_archive_directory_names", "[]string", "string"]
+        if name=="archiveSourceMetadata":
+            return ["tj_archive_source_metadata", "string", "string"]
         if name=="compilerStringByteLen":
             return ["tj_compiler_string_byte_len", "int", "string"]
         if name=="compilerPackedSpanGet":
             return ["tj_compiler_packed_span_get", "int", "any", "int", "int", "int"]
         if name=="compilerArrayTruncate":
             return ["tj_compiler_array_truncate", "bool", "any", "int"]
-        if name=="tlsNativeContextClose":
-            return ["tj_tls_context_close", "void", "int"]
         if name=="compilerPackedOperand":
             return ["tj_compiler_packed_operand", "int", "any", "any", "int", "int", "int"]
-        if name=="archiveDirectoryNames":
-            return ["tj_archive_directory_names", "[]string", "string"]
-        if name=="archiveSourceMetadata":
-            return ["tj_archive_source_metadata", "string", "string"]
+        if name=="tlsNativeContextClose":
+            return ["tj_tls_context_close", "void", "int"]
     if size==22:
-        if name=="tlsNativeContextCreate":
-            return ["tj_tls_context_create", "int", "bool", "bool", "string", "string", "string", "string"]
+        if name=="archiveRemoveDirectory":
+            return ["tj_archive_remove_directory", "bool", "string"]
         if name=="compilerPackedRowField":
             return ["tj_compiler_packed_row_field", "int", "any", "int", "int"]
         if name=="sqliteHostModuleSchema":
             return ["tj_sqlite_host_module_schema", "string", "string"]
-        if name=="archiveRemoveDirectory":
-            return ["tj_archive_remove_directory", "bool", "string"]
+        if name=="tlsNativeContextCreate":
+            return ["tj_tls_context_create", "int", "bool", "bool", "string", "string", "string", "string"]
     if size==23:
         if name=="compilerFunctionProfile":
             return ["tj_compiler_function_profile", "bool", "string", "string", "bool"]
@@ -1928,7 +1934,27 @@ fn sirRuntimeSpec(name:string)->[]string:
 # Build once before compiler workers start. The caller seals the graph.
 fn sirBuildRuntimeCatalog()->map[string][]string:
     let catalog:map[string][]string={}
-    catalog["mapInt"]=["tj_map_int", "int", "map[string]any", "string"]
+    catalog["archiveMemberName"]=["tj_archive_member_name", "string", "string", "bool"]
+    catalog["archivePathKey"]=["tj_archive_path_key", "string", "string"]
+    catalog["archiveCRC32"]=["tj_archive_crc32", "int", "bytes", "int", "int", "int"]
+    catalog["archiveInputStamp"]=["tj_archive_input_stamp", "string", "int"]
+    catalog["archiveOpenInput"]=["tj_archive_open_input", "int", "string"]
+    catalog["archiveCRC64"]=["tj_archive_crc64", "bytes", "bytes", "bytes"]
+    catalog["archiveRemoveDirectory"]=["tj_archive_remove_directory", "bool", "string"]
+    catalog["archivePublish"]=["tj_archive_publish", "void", "int", "string", "string"]
+    catalog["archivePathKind"]=["tj_archive_path_kind", "int", "string"]
+    catalog["archiveDirectoryNames"]=["tj_archive_directory_names", "[]string", "string"]
+    catalog["archiveSourceMetadata"]=["tj_archive_source_metadata", "string", "string"]
+    catalog["archiveByteSum"]=["tj_archive_byte_sum", "int", "bytes", "int", "int"]
+    catalog["archiveMatchLength"]=["tj_archive_match_length", "int", "bytes", "int", "int", "int"]
+    catalog["archiveCopyMatch"]=["tj_archive_copy_match", "bool", "bytearray", "int", "int"]
+    catalog["archiveBzipCRC"]=["tj_archive_bzip_crc", "int", "bytes"]
+    catalog["archiveMoveToFront"]=["tj_archive_move_to_front", "int", "bytearray", "int", "bool"]
+    catalog["httpSeedPiece"]=["tj_http_seed_piece", "bool", "string", "string", "int", "int", "int", "string"]
+    catalog["httpSeedBatchStart"]=["tj_http_seed_batch_start", "int", "string", "string", "int", "int", "int", "string"]
+    catalog["httpSeedBatchPoll"]=["tj_http_seed_batch_poll", "int", "int"]
+    catalog["httpSeedBatchCancel"]=["tj_http_seed_batch_cancel", "int"]
+    catalog["httpSeedBatch"]=["tj_http_seed_batch", "int", "string", "string", "int", "int", "int", "string"]
     catalog["compilerStringByteLen"]=["tj_compiler_string_byte_len", "int", "string"]
     catalog["compilerStringByteAt"]=["tj_compiler_string_byte_at", "int", "string", "int"]
     catalog["compilerPackedGet"]=["tj_compiler_packed_get", "int", "any", "int"]
@@ -1953,6 +1979,28 @@ fn sirBuildRuntimeCatalog()->map[string][]string:
     catalog["compilerArrayTruncate"]=["tj_compiler_array_truncate", "bool", "any", "int"]
     catalog["compilerArenaPhase"]=["tj_compiler_arena_phase", "bool", "int"]
     catalog["compilerFunctionProfile"]=["tj_compiler_function_profile", "bool", "string", "string", "bool"]
+    catalog["compilerStartWorkers"]=["tj_compiler_start_workers", "int", "int"]
+    catalog["compilerBuildTempDir"]=["tj_compiler_build_temp_dir", "string"]
+    catalog["compilerEpoch"]=["tj_compiler_epoch", "bool"]
+    catalog["compilerGCProfile"]=["tj_compiler_gc_profile", "bool"]
+    catalog["compilerModuleGlobalInit"]=["tj_module_global_init", "bool", "int", "any"]
+    catalog["compilerModuleGlobalRead"]=["tj_module_global_read", "any", "int"]
+    catalog["compilerModuleGlobalWrite"]=["tj_module_global_write", "bool", "int", "any"]
+    catalog["compilerSelectStrictBackend"]=["tj_compiler_select_strict_backend", "bool"]
+    catalog["compilerIRStream"]=["tj_compiler_ir_stream", "bool", "string", "[]string", "int"]
+    catalog["compilerPackedAppendRow"]=["tj_compiler_packed_append_row", "int", "any", "int", "int", "int", "int", "int", "int", "int"]
+    catalog["compilerPackedCopy"]=["tj_compiler_packed_copy", "int", "any", "any", "int", "int"]
+    catalog["compilerPackedRowField"]=["tj_compiler_packed_row_field", "int", "any", "int", "int"]
+    catalog["compilerPackedOperand"]=["tj_compiler_packed_operand", "int", "any", "any", "int", "int", "int"]
+    catalog["compilerPublishArtifact"]=["tj_compiler_publish_artifact", "bool", "string", "string", "bool"]
+    catalog["compilerPackedRootGraph"]=["tj_compiler_packed_root_graph", "int", "any", "any", "any", "any"]
+    catalog["compilerPackedGraphSnapshot"]=["tj_compiler_packed_graph_snapshot", "bytearray", "any", "any", "any"]
+    catalog["compilerPackedGraphMatches"]=["tj_compiler_packed_graph_matches", "int", "any", "any", "any", "any", "int", "any", "int"]
+    catalog["compilerPackedGraphScan"]=["tj_compiler_packed_graph_scan", "int", "any", "any", "any", "any", "any", "any", "any", "int", "any", "any"]
+    catalog["compilerPackedGraphRoots"]=["tj_compiler_packed_graph_roots", "int", "any", "any", "any", "any", "any", "any", "any"]
+    catalog["compilerTrustedAsset"]=["tj_compiler_trusted_asset", "bool", "string", "string"]
+    catalog["gzipNativeAvailable"]=["tj_gzip_available", "bool"]
+    catalog["gzipNativeEncode"]=["tj_gzip_encode", "bytes", "bytes"]
     catalog["taskCancel"]=["tj_sync_task_cancel", "bool", "Task"]
     catalog["taskCancelled"]=["tj_sync_task_cancelled", "bool"]
     catalog["mutexCreate"]=["tj_sync_mutex_create", "int"]
@@ -1971,73 +2019,27 @@ fn sirBuildRuntimeCatalog()->map[string][]string:
     catalog["channelReceiveString"]=["tj_sync_channel_receive_string", "string", "int"]
     catalog["channelClose"]=["tj_sync_channel_close", "bool", "int"]
     catalog["channelDestroy"]=["tj_sync_channel_destroy", "bool", "int"]
-    catalog["tcpConnectTimeout"]=["tj_tcp_connect_timeout", "int", "string", "int", "int"]
-    catalog["tcpConnect"]=["tj_tcp_connect", "int", "string", "int"]
-    catalog["tcpPollMany"]=["tj_tcp_poll_many", "[]int", "[]int", "[]int", "int"]
-    catalog["tcpConnectStart"]=["tj_tcp_connect_start", "int", "string", "int"]
-    catalog["tcpConnectStatus"]=["tj_tcp_connect_status", "int", "int"]
-    catalog["udpExchangeHex"]=["tj_udp_exchange_hex", "string", "string", "int", "string", "int"]
     catalog["join"]=["tj_task_join", "int", "Task"]
     catalog["taskYield"]=["tj_task_yield", "bool"]
-    catalog["fileExists"]=["tj_file_exists", "bool", "string"]
+    catalog["mapInt"]=["tj_map_int", "int", "map[string]any", "string"]
     catalog["getEnv"]=["tj_get_env", "string", "string"]
-    catalog["canonicalPath"]=["tj_canonical_path", "string", "string"]
-    catalog["executablePath"]=["tj_executable_path", "string"]
     catalog["printToken"]=["tj_print_token", "void", "string", "string", "int", "int"]
     catalog["input"]=["tj_input", "string", "string"]
-    catalog["readFile"]=["tj_read_file", "string", "string"]
-    catalog["writeFile"]=["tj_write_file", "bool", "string", "string"]
     catalog["monotonicMillis"]=["tj_monotonic_millis", "int"]
-    catalog["compilerStartWorkers"]=["tj_compiler_start_workers", "int", "int"]
-    catalog["compilerBuildTempDir"]=["tj_compiler_build_temp_dir", "string"]
-    catalog["compilerEpoch"]=["tj_compiler_epoch", "bool"]
-    catalog["compilerGCProfile"]=["tj_compiler_gc_profile", "bool"]
     catalog["unixSeconds"]=["tj_unix_seconds", "int"]
     catalog["args"]=["tj_args", "[]string"]
     catalog["arg"]=["tj_arg", "string", "int"]
     catalog["joinStrings"]=["tj_join_strings", "string", "[]string", "string"]
     catalog["exit"]=["tj_exit", "void", "int"]
     catalog["toInt"]=["tj_parse_int_checked", "int", "string"]
-    catalog["httpSeedPiece"]=["tj_http_seed_piece", "bool", "string", "string", "int", "int", "int", "string"]
-    catalog["httpSeedBatchStart"]=["tj_http_seed_batch_start", "int", "string", "string", "int", "int", "int", "string"]
-    catalog["httpSeedBatchPoll"]=["tj_http_seed_batch_poll", "int", "int"]
-    catalog["httpSeedBatchCancel"]=["tj_http_seed_batch_cancel", "int"]
-    catalog["httpSeedBatch"]=["tj_http_seed_batch", "int", "string", "string", "int", "int", "int", "string"]
-    catalog["httpsGetHex"]=["tj_https_get_hex", "string", "string"]
-    catalog["httpsGetHexWithAgent"]=["tj_https_get_hex_with_agent", "string", "string", "string"]
-    catalog["httpsGetRaw"]=["tj_https_get_raw", "[]any", "string", "string"]
-    catalog["tcpSendSomeBytes"]=["tj_tcp_send_some_bytes", "int", "int", "bytes|bytearray", "int"]
-    catalog["tcpRecvInto"]=["tj_tcp_recv_into", "int", "int", "bytearray", "int"]
-    catalog["tcpSendBytes"]=["tj_tcp_send_bytes", "bool", "int", "bytes|bytearray"]
-    catalog["tcpRecvBytes"]=["tj_tcp_recv_bytes", "bytes", "int", "int"]
-    catalog["sha1Bytes"]=["tj_sha1_bytes", "string", "bytes|bytearray"]
-    catalog["readFileBytesAt"]=["tj_read_file_bytes_at", "bytes", "string", "int", "int"]
-    catalog["writeFileBytesAt"]=["tj_write_file_bytes_at", "bool", "string", "int", "bytes|bytearray", "int"]
-    catalog["tcpSendHex"]=["tj_tcp_send_hex", "bool", "int", "string"]
-    catalog["tcpRecvHex"]=["tj_tcp_recv_hex", "string", "int", "int"]
-    catalog["tcpPollReadable"]=["tj_tcp_poll_readable", "int", "int", "int"]
-    catalog["tcpClose"]=["tj_tcp_close", "bool", "int"]
     catalog["bytesFromHex"]=["tj_bytes_fromhex", "bytes", "string"]
     catalog["bytesHex"]=["tj_bytes_hex", "string", "bytes"]
     catalog["bytesEncode"]=["tj_bytes_encode", "bytes", "string"]
     catalog["bytesDecode"]=["tj_bytes_decode", "string", "bytes"]
     catalog["htmlEscapeAppend"]=["tj_html_escape_append", "bool", "bytearray", "string", "int"]
     catalog["bytesSlice"]=["tj_bytes_slice", "bytes", "bytes", "int", "int"]
-    catalog["readBytes"]=["tj_read_bytes", "bytes", "string"]
-    catalog["writeBytes"]=["tj_write_bytes", "void", "string", "bytes"]
     catalog["hexByteAt"]=["tj_hex_byte", "int", "string", "int"]
     catalog["hexToText"]=["tj_hex_to_text", "string", "string"]
-    catalog["readFileHex"]=["tj_read_file_hex", "string", "string"]
-    catalog["makeDirs"]=["tj_make_dirs", "bool", "string"]
-    catalog["makePrivateDirectory"]=["tj_make_private_directory", "bool", "string"]
-    catalog["writeFileHex"]=["tj_write_file_hex", "bool", "string", "string"]
-    catalog["readFileHexAt"]=["tj_read_file_hex_at", "string", "string", "int", "int"]
-    catalog["writeFileHexAt"]=["tj_write_file_hex_at", "bool", "string", "int", "string", "int"]
-    catalog["netJobStart"]=["tj_net_job_start", "int", "int", "string", "int", "string", "int"]
-    catalog["netJobPoll"]=["tj_net_job_poll", "string", "int"]
-    catalog["netJobCancel"]=["tj_net_job_cancel", "bool", "int"]
-    catalog["sha1Hex"]=["tj_sha1_hex", "string", "string"]
-    catalog["runProcess"]=["tj_run_process", "int", "string", "[]string"]
     catalog["len"]=["tj_len", "int", "any"]
     catalog["charAt"]=["tj_char_at", "string", "string", "int"]
     catalog["ord"]=["tj_ord", "int", "string"]
@@ -2102,32 +2104,28 @@ fn sirBuildRuntimeCatalog()->map[string][]string:
     catalog["errorCode"]=["tj_error_code", "string", "Error"]
     catalog["errorMessage"]=["tj_error_message", "string", "Error"]
     catalog["parseInt"]=["tj_parse_int_checked", "int", "string"]
-    catalog["mathNativeUnary"]=["tj_math_unary", "float64", "int", "float64"]
-    catalog["mathNativeBinary"]=["tj_math_binary", "float64", "int", "float64", "float64"]
-    catalog["mathNativeFma"]=["tj_math_fma", "float64", "float64", "float64", "float64"]
-    catalog["mathNativePredicate"]=["tj_math_predicate", "bool", "int", "float64"]
-    catalog["mathNativeRound"]=["tj_math_round", "int", "int", "float64"]
-    catalog["mathNativeLdexp"]=["tj_math_ldexp", "float64", "float64", "int"]
-    catalog["mathNativeInteger"]=["tj_math_integer", "int", "int", "int", "int"]
-    catalog["mathNativeFsum"]=["tj_math_fsum", "float64", "[]float64"]
-    catalog["tcpListenLocal"]=["tj_tcp_listen_local", "int", "int", "int"]
-    catalog["tcpAcceptReady"]=["tj_tcp_accept_ready", "int", "int"]
-    catalog["tcpLocalPort"]=["tj_tcp_local_port", "int", "int"]
-    catalog["tlsNativeAvailable"]=["tj_tls_available", "bool"]
-    catalog["tlsNativeOpen"]=["tj_tls_open", "int", "int", "bool", "string", "string", "string", "string"]
-    catalog["tlsNativeHandshake"]=["tj_tls_handshake", "int", "int"]
-    catalog["tlsNativeWrite"]=["tj_tls_write", "int", "int", "bytes", "int"]
-    catalog["tlsNativeRead"]=["tj_tls_read", "int", "int", "bytearray", "int"]
-    catalog["tlsNativeClose"]=["tj_tls_close", "void", "int"]
+    catalog["unixMillis"]=["tj_unix_millis", "int"]
+    catalog["sha1Bytes"]=["tj_sha1_bytes", "string", "bytes|bytearray"]
+    catalog["sha1Hex"]=["tj_sha1_hex", "string", "string"]
     catalog["secureRandom"]=["tj_secure_random", "bytes", "int"]
-    catalog["tlsNativeContextCreate"]=["tj_tls_context_create", "int", "bool", "bool", "string", "string", "string", "string"]
-    catalog["tlsNativeContextOpen"]=["tj_tls_context_open", "int", "int", "int"]
-    catalog["tlsNativeContextClose"]=["tj_tls_context_close", "void", "int"]
-    catalog["tlsNativeResumed"]=["tj_tls_resumed", "bool", "int"]
+    catalog["secureEquals"]=["tj_secure_equals", "bool", "string", "string"]
+    catalog["fileExists"]=["tj_file_exists", "bool", "string"]
+    catalog["canonicalPath"]=["tj_canonical_path", "string", "string"]
+    catalog["executablePath"]=["tj_executable_path", "string"]
+    catalog["readFile"]=["tj_read_file", "string", "string"]
+    catalog["writeFile"]=["tj_write_file", "bool", "string", "string"]
+    catalog["readFileBytesAt"]=["tj_read_file_bytes_at", "bytes", "string", "int", "int"]
+    catalog["writeFileBytesAt"]=["tj_write_file_bytes_at", "bool", "string", "int", "bytes|bytearray", "int"]
+    catalog["readBytes"]=["tj_read_bytes", "bytes", "string"]
+    catalog["writeBytes"]=["tj_write_bytes", "void", "string", "bytes"]
+    catalog["readFileHex"]=["tj_read_file_hex", "string", "string"]
+    catalog["makeDirs"]=["tj_make_dirs", "bool", "string"]
+    catalog["makePrivateDirectory"]=["tj_make_private_directory", "bool", "string"]
+    catalog["writeFileHex"]=["tj_write_file_hex", "bool", "string", "string"]
+    catalog["readFileHexAt"]=["tj_read_file_hex_at", "string", "string", "int", "int"]
+    catalog["writeFileHexAt"]=["tj_write_file_hex_at", "bool", "string", "int", "string", "int"]
     catalog["privateFileRead"]=["tj_private_file_read", "bytes", "string"]
     catalog["privateFileReplace"]=["tj_private_file_replace", "void", "string", "bytes"]
-    catalog["gzipNativeAvailable"]=["tj_gzip_available", "bool"]
-    catalog["gzipNativeEncode"]=["tj_gzip_encode", "bytes", "bytes"]
     catalog["guiNativeOpen"]=["tj_gui_open", "bool", "string", "int", "int"]
     catalog["guiNativeAdd"]=["tj_gui_add", "int", "int", "string", "int", "int", "int", "int"]
     catalog["guiNativeSet"]=["tj_gui_set", "bool", "int", "string"]
@@ -2136,29 +2134,44 @@ fn sirBuildRuntimeCatalog()->map[string][]string:
     catalog["guiNativeClose"]=["tj_gui_close", "bool"]
     catalog["guiNativeCommand"]=["tj_gui_command", "int", "int", "int", "string", "int", "int", "int", "int", "int"]
     catalog["guiNativeQuery"]=["tj_gui_query", "string", "int", "int", "string"]
+    catalog["mathNativeUnary"]=["tj_math_unary", "float64", "int", "float64"]
+    catalog["mathNativeBinary"]=["tj_math_binary", "float64", "int", "float64", "float64"]
+    catalog["mathNativeFma"]=["tj_math_fma", "float64", "float64", "float64", "float64"]
+    catalog["mathNativePredicate"]=["tj_math_predicate", "bool", "int", "float64"]
+    catalog["mathNativeRound"]=["tj_math_round", "int", "int", "float64"]
+    catalog["mathNativeLdexp"]=["tj_math_ldexp", "float64", "float64", "int"]
+    catalog["mathNativeInteger"]=["tj_math_integer", "int", "int", "int", "int"]
+    catalog["mathNativeFsum"]=["tj_math_fsum", "float64", "[]float64"]
+    catalog["tcpConnectTimeout"]=["tj_tcp_connect_timeout", "int", "string", "int", "int"]
+    catalog["tcpConnect"]=["tj_tcp_connect", "int", "string", "int"]
+    catalog["tcpPollMany"]=["tj_tcp_poll_many", "[]int", "[]int", "[]int", "int"]
+    catalog["tcpConnectStart"]=["tj_tcp_connect_start", "int", "string", "int"]
+    catalog["tcpConnectStatus"]=["tj_tcp_connect_status", "int", "int"]
+    catalog["udpExchangeHex"]=["tj_udp_exchange_hex", "string", "string", "int", "string", "int"]
+    catalog["httpsGetHex"]=["tj_https_get_hex", "string", "string"]
+    catalog["httpsGetHexWithAgent"]=["tj_https_get_hex_with_agent", "string", "string", "string"]
+    catalog["httpsGetRaw"]=["tj_https_get_raw", "[]any", "string", "string"]
+    catalog["tcpSendSomeBytes"]=["tj_tcp_send_some_bytes", "int", "int", "bytes|bytearray", "int"]
+    catalog["tcpRecvInto"]=["tj_tcp_recv_into", "int", "int", "bytearray", "int"]
+    catalog["tcpSendBytes"]=["tj_tcp_send_bytes", "bool", "int", "bytes|bytearray"]
+    catalog["tcpRecvBytes"]=["tj_tcp_recv_bytes", "bytes", "int", "int"]
+    catalog["tcpSendHex"]=["tj_tcp_send_hex", "bool", "int", "string"]
+    catalog["tcpRecvHex"]=["tj_tcp_recv_hex", "string", "int", "int"]
+    catalog["tcpPollReadable"]=["tj_tcp_poll_readable", "int", "int", "int"]
+    catalog["tcpClose"]=["tj_tcp_close", "bool", "int"]
+    catalog["netJobStart"]=["tj_net_job_start", "int", "int", "string", "int", "string", "int"]
+    catalog["netJobPoll"]=["tj_net_job_poll", "string", "int"]
+    catalog["netJobCancel"]=["tj_net_job_cancel", "bool", "int"]
+    catalog["tcpListenLocal"]=["tj_tcp_listen_local", "int", "int", "int"]
+    catalog["tcpAcceptReady"]=["tj_tcp_accept_ready", "int", "int"]
+    catalog["tcpLocalPort"]=["tj_tcp_local_port", "int", "int"]
+    catalog["runProcess"]=["tj_run_process", "int", "string", "[]string"]
     catalog["childNativeStart"]=["tj_child_start", "int", "string", "[]string"]
     catalog["childNativeRead"]=["tj_child_read", "bytes", "int"]
     catalog["childNativeStatus"]=["tj_child_status", "int", "int"]
     catalog["childNativeSignal"]=["tj_child_signal", "bool", "int", "bool"]
     catalog["childNativeClose"]=["tj_child_close", "bool", "int"]
-    catalog["compilerModuleGlobalInit"]=["tj_module_global_init", "bool", "int", "any"]
-    catalog["compilerModuleGlobalRead"]=["tj_module_global_read", "any", "int"]
-    catalog["compilerModuleGlobalWrite"]=["tj_module_global_write", "bool", "int", "any"]
-    catalog["compilerSelectStrictBackend"]=["tj_compiler_select_strict_backend", "bool"]
-    catalog["compilerIRStream"]=["tj_compiler_ir_stream", "bool", "string", "[]string", "int"]
-    catalog["secureEquals"]=["tj_secure_equals", "bool", "string", "string"]
     catalog["runProcessEnv"]=["tj_run_process_env", "int", "string", "[]string", "[]string"]
-    catalog["compilerPackedAppendRow"]=["tj_compiler_packed_append_row", "int", "any", "int", "int", "int", "int", "int", "int", "int"]
-    catalog["compilerPackedCopy"]=["tj_compiler_packed_copy", "int", "any", "any", "int", "int"]
-    catalog["compilerPackedRowField"]=["tj_compiler_packed_row_field", "int", "any", "int", "int"]
-    catalog["compilerPackedOperand"]=["tj_compiler_packed_operand", "int", "any", "any", "int", "int", "int"]
-    catalog["compilerPublishArtifact"]=["tj_compiler_publish_artifact", "bool", "string", "string", "bool"]
-    catalog["compilerPackedRootGraph"]=["tj_compiler_packed_root_graph", "int", "any", "any", "any", "any"]
-    catalog["compilerPackedGraphSnapshot"]=["tj_compiler_packed_graph_snapshot", "bytearray", "any", "any", "any"]
-    catalog["compilerPackedGraphMatches"]=["tj_compiler_packed_graph_matches", "int", "any", "any", "any", "any", "int", "any", "int"]
-    catalog["compilerPackedGraphScan"]=["tj_compiler_packed_graph_scan", "int", "any", "any", "any", "any", "any", "any", "any", "int", "any", "any"]
-    catalog["compilerPackedGraphRoots"]=["tj_compiler_packed_graph_roots", "int", "any", "any", "any", "any", "any", "any", "any"]
-    catalog["compilerTrustedAsset"]=["tj_compiler_trusted_asset", "bool", "string", "string"]
     catalog["dbFileOpen"]=["tj_db_file_open", "int", "string", "bool", "bool", "bool"]
     catalog["dbFileOpenRead"]=["tj_db_file_open_read", "int", "string", "bool"]
     catalog["dbFileRead"]=["tj_db_file_read", "bytes", "int", "int", "int"]
@@ -2169,7 +2182,6 @@ fn sirBuildRuntimeCatalog()->map[string][]string:
     catalog["dbFileUnlink"]=["tj_db_file_unlink", "void", "int", "string"]
     catalog["dbSyncParent"]=["tj_db_sync_parent", "void", "string"]
     catalog["dbFileSize"]=["tj_db_file_size", "int", "int"]
-    catalog["unixMillis"]=["tj_unix_millis", "int"]
     catalog["dbFileLockShared"]=["tj_db_file_lock_shared", "bool", "int", "int", "int"]
     catalog["dbWalLock"]=["tj_db_wal_lock", "bool", "int", "int"]
     catalog["dbWalPublish"]=["tj_db_wal_publish", "void", "int", "int", "int", "int", "int"]
@@ -2199,22 +2211,16 @@ fn sirBuildRuntimeCatalog()->map[string][]string:
     catalog["sqliteHostAggregate"]=["tj_sqlite_host_aggregate", "bool", "string", "int"]
     catalog["sqliteHostWindow"]=["tj_sqlite_host_window", "bool", "string", "int"]
     catalog["sqliteFtsFold"]=["tj_sqlite_fts_fold", "int", "int", "int"]
-    catalog["archiveMemberName"]=["tj_archive_member_name", "string", "string", "bool"]
-    catalog["archivePathKey"]=["tj_archive_path_key", "string", "string"]
-    catalog["archiveCRC32"]=["tj_archive_crc32", "int", "bytes", "int", "int", "int"]
-    catalog["archiveInputStamp"]=["tj_archive_input_stamp", "string", "int"]
-    catalog["archiveOpenInput"]=["tj_archive_open_input", "int", "string"]
-    catalog["archiveCRC64"]=["tj_archive_crc64", "bytes", "bytes", "bytes"]
-    catalog["archiveRemoveDirectory"]=["tj_archive_remove_directory", "bool", "string"]
-    catalog["archivePublish"]=["tj_archive_publish", "void", "int", "string", "string"]
-    catalog["archivePathKind"]=["tj_archive_path_kind", "int", "string"]
-    catalog["archiveDirectoryNames"]=["tj_archive_directory_names", "[]string", "string"]
-    catalog["archiveSourceMetadata"]=["tj_archive_source_metadata", "string", "string"]
-    catalog["archiveByteSum"]=["tj_archive_byte_sum", "int", "bytes", "int", "int"]
-    catalog["archiveMatchLength"]=["tj_archive_match_length", "int", "bytes", "int", "int", "int"]
-    catalog["archiveCopyMatch"]=["tj_archive_copy_match", "bool", "bytearray", "int", "int"]
-    catalog["archiveBzipCRC"]=["tj_archive_bzip_crc", "int", "bytes"]
-    catalog["archiveMoveToFront"]=["tj_archive_move_to_front", "int", "bytearray", "int", "bool"]
+    catalog["tlsNativeAvailable"]=["tj_tls_available", "bool"]
+    catalog["tlsNativeOpen"]=["tj_tls_open", "int", "int", "bool", "string", "string", "string", "string"]
+    catalog["tlsNativeHandshake"]=["tj_tls_handshake", "int", "int"]
+    catalog["tlsNativeWrite"]=["tj_tls_write", "int", "int", "bytes", "int"]
+    catalog["tlsNativeRead"]=["tj_tls_read", "int", "int", "bytearray", "int"]
+    catalog["tlsNativeClose"]=["tj_tls_close", "void", "int"]
+    catalog["tlsNativeContextCreate"]=["tj_tls_context_create", "int", "bool", "bool", "string", "string", "string", "string"]
+    catalog["tlsNativeContextOpen"]=["tj_tls_context_open", "int", "int", "int"]
+    catalog["tlsNativeContextClose"]=["tj_tls_context_close", "void", "int"]
+    catalog["tlsNativeResumed"]=["tj_tls_resumed", "bool", "int"]
     catalog["mapHas"]=["tj_map_has", "bool", "any", "any"]
     catalog["mapGet"]=["tj_map_get", "any", "any", "any", "any"]
     catalog["mapKeys"]=["tj_map_keys", "any", "any"]
@@ -2226,6 +2232,9 @@ fn sirBuildRuntimeCatalog()->map[string][]string:
     catalog["bytearray"]=["tj_bytearray", "bytearray", "int?"]
     catalog["sequenceLen"]=["tj_sequence_len", "int", "sequence"]
     catalog["isType"]=["tj_is_type", "bool", "any", "concrete-type-literal"]
+    catalog["mapDelete"]=["tj_map_delete", "bool", "any", "any"]
+    catalog["pop"]=["tj_pop", "any", "any"]
+    catalog["removeAt"]=["tj_remove_at", "any", "any", "int"]
     return catalog
 # END GENERATED TYPED RUNTIME SIGNATURES
 
@@ -2292,6 +2301,8 @@ fn sirRuntimeResultSpec(name:string,args:[]string,spec:[]string)->string:
     if len(args)>0:
         if name=="mapGet":
             return sirMapElem(args[0])
+        if name=="pop" || name=="removeAt":
+            return sirArrayElem(args[0])
         if name=="mapKeys":
             let key=sirMapKey(args[0])
             if key!="":
@@ -2316,7 +2327,7 @@ fn sirRuntimeResult(name:string,args:[]string)->string:
 
 fn sirRuntimeOperandType(name:string,args:[]string,index:int,spec:[]string)->string:
     if index>0 && len(args)>0:
-        if (name=="mapGet" || name=="mapHas") && index==1:
+        if (name=="mapGet" || name=="mapHas" || name=="mapDelete") && index==1:
             return sirMapKey(args[0])
         if name=="mapGet" && index==2:
             return sirMapElem(args[0])
@@ -2346,10 +2357,12 @@ fn sirVerifyRuntimeCallSpec(name:string,result:string,args:[]string,spec:[]strin
         return false
     if name=="push":
         return len(args)==2 && sirArrayElem(args[0])!="" && sirStorageType(sirArrayElem(args[0]))==args[1]
-    if name=="mapHas" || name=="mapGet":
+    if name=="pop" || name=="removeAt":
+        return len(args)>0 && sirArrayElem(args[0])!="" && (name=="pop" || args[1]==sirStorageType("i64"))
+    if name=="mapHas" || name=="mapGet" || name=="mapDelete":
         if len(args)<2 || sirMapElem(args[0])=="" || sirStorageType(sirMapKey(args[0]))!=args[1]:
             return false
-        return name=="mapHas" || (len(args)==3 && sirStorageType(sirMapElem(args[0]))==args[2])
+        return name!="mapGet" || (len(args)==3 && sirStorageType(sirMapElem(args[0]))==args[2])
     if name=="mapKeys":
         return len(args)==1 && sirMapKey(args[0])!=""
     if name=="iterationSequence":
@@ -5561,6 +5574,7 @@ fn sirLowerDirect(view:SIRPreparedEmission,plan:SIRDirectPlan)->string:
         values[i] = "%arg" + intToString(i)
         types[i] = sirSignatureParam(view.signature,i)
         i += 1
+    var scalarPackWords=0
     var bi = 0
     while bi < view.blockCount:
         let block = sirPreparedBlock(view, bi)
@@ -5619,7 +5633,11 @@ fn sirLowerDirect(view:SIRPreparedEmission,plan:SIRDirectPlan)->string:
                     var width=2
                     if instOp==sirOpScalarObjectNew() || (directEnabled && instOp==sirOpObjectNew() && sirHasDirectField(direct,instArgs,instArgStart,instArgCount)):
                         width=4
-                    sirTargetEmit2(plan,3,"%sir.pack."+key,"["+intToString(width*instArgCount)+" x ptr]")
+                    if instOp==sirOpScalarObjectNew():
+                        if width*instArgCount>scalarPackWords:
+                            scalarPackWords=width*instArgCount
+                    else:
+                        sirTargetEmit2(plan,3,"%sir.pack."+key,"["+intToString(width*instArgCount)+" x ptr]")
             if managed && instOp == sirOpStringNew():
                 sirTargetCString(plan, "%sir.text." + key, instLiteral)
             if managed && (instOp == sirOpFieldRead() || instOp == sirOpFieldWrite() || instOp == sirOpScalarFieldWrite()):
@@ -5631,6 +5649,9 @@ fn sirLowerDirect(view:SIRPreparedEmission,plan:SIRDirectPlan)->string:
                 sirTargetEmit2(plan,3,"%sir.pack."+key,"["+intToString(instArgCount)+" x "+packType+"]")
             i += 1
         bi += 1
+    if scalarPackWords>0:
+        # The typed constructor copies this buffer before returning.
+        sirTargetEmit2(plan,3,"%sir.scalar.pack","["+intToString(scalarPackWords)+" x ptr]")
     let callArgs:[]string=[]string{}
     bi = 0
     while bi < view.blockCount:
@@ -5830,8 +5851,11 @@ fn sirLowerDirect(view:SIRPreparedEmission,plan:SIRDirectPlan)->string:
                         if !sirManagedType(instType):
                             sirTargetCall(plan,"tj_gc_poll","","void",[]string{})
                 elif instOp==sirOpScalarObjectNew() || (instOp==sirOpObjectNew() && directEnabled && sirHasDirectField(direct,instArgs,instArgStart,instArgCount)):
-                    let pack="%sir.pack."+key
-                    let count=intToString(4*instArgCount)
+                    var pack="%sir.pack."+key
+                    var count=intToString(4*instArgCount)
+                    if instOp==sirOpScalarObjectNew():
+                        pack="%sir.scalar.pack"
+                        count=intToString(scalarPackWords)
                     var ai=0
                     while ai<instArgCount:
                         let a=compilerPackedGet(instArgs,instArgStart+ai)
@@ -5860,7 +5884,7 @@ fn sirLowerDirect(view:SIRPreparedEmission,plan:SIRDirectPlan)->string:
                         var pi=0
                         while pi<4:
                             let index=intToString(4*ai+pi)
-                            let slot=pack+"."+index
+                            let slot="%sir.pack."+key+"."+index
                             sirTargetEmit8(plan,6,slot,"inbounds ","["+count+" x ptr]",pack,"i32","0","i32",index)
                             sirTargetEmit3(plan,5,fieldTypes[pi],fieldValues[pi],slot)
                             pi+=1
@@ -6257,9 +6281,11 @@ struct SIRRootScratch:
     positions: bytearray
     values: bytearray
     future: bytearray
+    freshDefs: bytearray
+    predecessors: bytearray
 
 fn sirNewRootScratch() -> SIRRootScratch:
-    return SIRRootScratch{queue:bytearray(), seen:bytearray(),visitEpoch:0,types:[]string{},cleared:bytearray(),positions:bytearray(),values:bytearray(),future:bytearray()}
+    return SIRRootScratch{queue:bytearray(), seen:bytearray(),visitEpoch:0,types:[]string{},cleared:bytearray(),positions:bytearray(),values:bytearray(),future:bytearray(),freshDefs:bytearray(),predecessors:bytearray()}
 
 # A reentered block creates a new dynamic instance only when its verified
 # managed definition and immediately following root precede the clear.

@@ -547,7 +547,7 @@ fn checkComplexExpressionID(ast: ASTStore, c: Checker, e: int) -> int:
         if !c.internals && name == "compilerPackedFill":
             c.error = name + " is a compiler-internal operation (TJ_COMPILER_INTERNALS=1 required)"
             return 10
-        if !c.internals && !trustedGlobalHelper(c.currentFunction,name) && (name == "compilerPublishArtifact" || name == "compilerTrustedAsset" || name == "compilerPackedRootGraph" || name == "compilerPackedGraphScan" || name == "compilerPackedGraphRoots" || name == "compilerBuildTempDir" || name == "compilerSelectStrictBackend" || name == "compilerModuleGlobalInit" || name == "compilerModuleGlobalRead" || name == "compilerModuleGlobalWrite" || name == "compilerStringByteLen" || name == "compilerStringByteAt" || name == "compilerPackedGet" || name == "compilerPackedLen" || name == "compilerPackedPush" || name == "compilerPackedAppendRow" || name == "compilerPackedCopy" || name == "compilerPackedRowField" || name == "compilerPackedOperand" || name == "compilerPackedSet" || name == "compilerPackedTake" || name == "compilerPackedValidateRows" || name == "compilerPackedSpanGet" || name == "compilerPackedRemap" || name == "compilerPackedIndexBlock" || name == "compilerPackedDefAt" || name == "compilerPackedCFG" || name == "compilerPackedSeal" || name == "compilerPackedRetire" || name == "compilerSealGraph" || name == "compilerSealRecord" || name == "compilerArrayTruncate" || name == "compilerArrayExtend" || name == "compilerFormatSpan" || name == "compilerIRFormat" || name == "compilerArenaPhase" || name == "compilerFunctionProfile" || name == "compilerStartWorkers" || name == "compilerGCProfile" || name == "compilerEpoch" || name == "compilerIRStream"):
+        if !c.internals && !trustedGlobalHelper(c.currentFunction,name) && compilerInternalName(name):
             c.error = name + " is a compiler-internal operation (TJ_COMPILER_INTERNALS=1 required)"
             return 10
         var argc = astEdgeLen(ast,compilerPackedGet(ast.children,e)) - 1
@@ -677,7 +677,7 @@ fn checkComplexExpressionID(ast: ASTStore, c: Checker, e: int) -> int:
                 c.error = "mapKeys requires a map"
                 return 10
             return astArrayTypeID(ast,astTypeKey(ast,mapID))
-        if name == "mapGet" || name == "mapHas":
+        if name == "mapGet" || name == "mapHas" || name == "mapDelete":
             var expected = 2
             if name == "mapGet":
                 expected = 3
@@ -693,7 +693,7 @@ fn checkComplexExpressionID(ast: ASTStore, c: Checker, e: int) -> int:
                 c.error = "map key type mismatch"
                 return 10
             checkWidenMapKey(ast,e,2,astTypeKey(ast,mapID),key)
-            if name == "mapHas":
+            if name != "mapGet":
                 return 6
             let elem = astTypeElement(ast, mapID)
             let defaultNode = astEdgeGet(ast,compilerPackedGet(ast.children,e), 3)
@@ -704,6 +704,21 @@ fn checkComplexExpressionID(ast: ASTStore, c: Checker, e: int) -> int:
             if argc > 1 || (argc == 1 && checkExpressionID(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,e), 1)) != 2):
                 c.error = "bytearray expects zero or one integer"
             return 9
+        if name == "pop" || name == "removeAt":
+            var expected = 1
+            if name == "removeAt":
+                expected = 2
+            if argc != expected:
+                c.error = name + " argument count mismatch"
+                return 10
+            let arrType = checkExpressionID(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,e), 1))
+            if astTypeKind(ast, arrType) != 1:
+                c.error = name + " requires an array"
+                return 10
+            if expected == 2 && checkExpressionID(ast,c,astEdgeGet(ast,compilerPackedGet(ast.children,e),2)) != 2:
+                c.error = "array index must be int"
+                return 10
+            return astTypeElement(ast,arrType)
         if name == "push":
             if argc != 2:
                 c.error = "push expects two arguments"
@@ -935,6 +950,19 @@ fn featureImplements(ast: ASTStore, items: []int, child: string, contract: strin
         depth += 1
     return false
 
+fn featureSubclass(ast:ASTStore,items:[]int,child:string,base:string)->bool:
+    var current=child
+    var depth=0
+    while current!="" && depth<len(items):
+        let ci=featureClassIndex(ast,items,current)
+        if ci<0 || compilerPackedGet(ast.kinds,items[ci])!=kindClass():
+            return false
+        if current==base:
+            return true
+        current=toString(astValue(ast,items[ci]))
+        depth+=1
+    return false
+
 fn featureMethod(ast: ASTStore, items: []int, child: string, name: string) -> int:
     var current = child
     var depth = 0
@@ -1025,6 +1053,20 @@ fn prepareClassFeatures(ast: ASTStore, program: int) -> string:
                     return "inheritance cycle involving class " + ast.texts[cl]
                 current = toString(astValue(ast, items[parent]))
                 depth += 1
+            let methods=compilerPackedGet(ast.children,cl)
+            for mi in 0..astEdgeLen(ast,methods):
+                let method=astEdgeGet(ast,methods,mi)
+                if ast.texts[method]=="init":
+                    continue
+                let parent=featureMethod(ast,items,toString(astValue(ast,cl)),ast.texts[method])
+                if parent==0 || (compilerPackedGet(ast.mutables,method)!=0 && compilerPackedGet(ast.mutables,parent)!=0):
+                    continue
+                let message="invalid override "+ast.texts[cl]+"."+ast.texts[method]+": "
+                if compilerPackedGet(ast.mutables,method)!=compilerPackedGet(ast.mutables,parent) || !featurePublic(ast,method) || !featurePublic(ast,parent) || len(ast.parameters[method])!=len(ast.parameters[parent]) || toString(astValue(ast,method))!=toString(astValue(ast,parent)):
+                    return message+"expected matching public instance method signature"
+                for a in 1..len(ast.parameters[parent]):
+                    if ast.parameters[method][a].type!=ast.parameters[parent][a].type:
+                        return message+"parameter type mismatch"
             var k = 0
             while k < len(items):
                 let contract = items[k]

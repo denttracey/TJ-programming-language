@@ -125,12 +125,11 @@ struct Sessions:
     freeSlots: []int
     heapSize: int
     freeSize: int
-    indexWrites: int
 
 fn sessions(capacity: int) -> webfeatures::Sessions:
     if capacity<1 || capacity>4096:
         throw "invalid session capacity"
-    return webfeatures::Sessions{lock:mutexCreate(),capacity:capacity,entries:[]webfeatures::Session{},index:{},heap:[]int{},positions:[]int{},freeSlots:[]int{},heapSize:0,freeSize:0,indexWrites:0}
+    return webfeatures::Sessions{lock:mutexCreate(),capacity:capacity,entries:[]webfeatures::Session{},index:{},heap:[]int{},positions:[]int{},freeSlots:[]int{},heapSize:0,freeSize:0}
 
 private fn copySession(value: webfeatures::Session) -> webfeatures::Session:
     return webfeatures::Session{id:value.id,principal:value.principal,csrf:value.csrf,expires:value.expires}
@@ -167,22 +166,9 @@ private fn sessionHeapDown(store: webfeatures::Sessions, start: int):
         webfeatures::sessionHeapSwap(store,i,child)
         i=child
 
-# Periodically rebuild to bound tombstones in the insertion-only map.
-private fn sessionCompactIndex(store: webfeatures::Sessions):
-    if store.indexWrites<store.capacity*2:
-        return
-    let index: map[string]int={}
-    var i=0
-    while i<store.heapSize:
-        let slot=store.heap[i]
-        index[webfeatures::sessionKey(store.entries[slot].id)]=slot
-        i+=1
-    store.index=index
-    store.indexWrites=store.heapSize
-
 private fn sessionRemove(store: webfeatures::Sessions, slot: int):
     let old=store.entries[slot]
-    store.index[webfeatures::sessionKey(old.id)]=-1
+    let removed = mapDelete(store.index,webfeatures::sessionKey(old.id))
     let pos=store.positions[slot]
     let last=store.heapSize-1
     if pos!=last:
@@ -227,9 +213,7 @@ private fn sessionInsert(store: webfeatures::Sessions, value: webfeatures::Sessi
     store.positions[slot]=pos
     store.heapSize+=1
     store.index[key]=slot
-    store.indexWrites+=1
     webfeatures::sessionHeapUp(store,pos)
-    webfeatures::sessionCompactIndex(store)
 
 fn createSession(store: webfeatures::Sessions, principal: string, ttlSeconds: int) -> webfeatures::Session:
     if ttlSeconds<1 || ttlSeconds>86400 || len(principal)==0 || len(principal)>256:
@@ -589,7 +573,6 @@ fn restoreSessions(store: webfeatures::Sessions, trustedPath: string):
             store.freeSlots=replacement.freeSlots
             store.heapSize=replacement.heapSize
             store.freeSize=replacement.freeSize
-            store.indexWrites=replacement.indexWrites
         finally:
             mutexUnlock(store.lock)
     finally:

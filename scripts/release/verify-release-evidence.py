@@ -6,7 +6,7 @@ import argparse, hashlib, json, math, pathlib, statistics, sys
 ROOT=pathlib.Path(__file__).resolve().parents[2]
 REQUIRED={'native-gui-backends','graph-strict-coverage','manifest','r26-workspace','formatting','go-test','r231-parallel-runtime-asan','r231-parallel-gc-tsan','r231-native-install-security','r24-artifacts','r24-cache-integrity','r24-release-policy-unit','r24-root-graph-full','r24-root-graph-generational','r24-root-graph-model-tjc-stage0','r24-root-graph-model-tjc-stage2-rebuilt','ir-parity','binary-parity','enabled-ir-parity','enabled-binary-parity','strict-coverage','enabled-strict-coverage','enabled-selfcheck-execution','enabled-native-sanitizers','enabled-gui','enabled-network','nightly','qualification_complete','r25-graph-full','r25-graph-generational','r25-graph-model-tjc-stage0','r25-graph-model-tjc-stage2-rebuilt','r25-graph-selfhost-emit','r25-graph-selfhost-parity','r25-graph-execution','r25-malformed-source-fuzz'}
 
-REQUIRED.update({'direct-reference-return', 'direct-reference-return-sanitizers', 'source-allocations'})
+REQUIRED.update({'direct-reference-return', 'direct-reference-return-sanitizers', 'source-allocations', 'temporary-lifetimes', 'virtual-dispatch', 'collection-mutation'})
 
 def sha(p):
     h=hashlib.sha256()

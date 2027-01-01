@@ -160,6 +160,7 @@ const builtinLLVMDeclarations = "declare ptr @tj_archive_byte_sum(ptr, ptr, ptr)
 	"declare ptr @tj_lower(ptr)\n" +
 	"declare ptr @tj_make_dirs(ptr)\n" +
 	"declare ptr @tj_make_private_directory(ptr)\n" +
+	"declare ptr @tj_map_delete(ptr, ptr)\n" +
 	"declare ptr @tj_map_get(ptr, ptr, ptr)\n" +
 	"declare ptr @tj_map_has(ptr, ptr)\n" +
 	"declare ptr @tj_map_int(ptr, ptr)\n" +
@@ -181,6 +182,7 @@ const builtinLLVMDeclarations = "declare ptr @tj_archive_byte_sum(ptr, ptr, ptr)
 	"declare ptr @tj_net_job_start(ptr, ptr, ptr, ptr, ptr)\n" +
 	"declare ptr @tj_ord(ptr)\n" +
 	"declare ptr @tj_parse_int_checked(ptr)\n" +
+	"declare ptr @tj_pop(ptr)\n" +
 	"declare ptr @tj_print_token(ptr, ptr, ptr, ptr)\n" +
 	"declare ptr @tj_private_file_read(ptr)\n" +
 	"declare ptr @tj_private_file_replace(ptr, ptr)\n" +
@@ -190,6 +192,7 @@ const builtinLLVMDeclarations = "declare ptr @tj_archive_byte_sum(ptr, ptr, ptr)
 	"declare ptr @tj_read_file_bytes_at(ptr, ptr, ptr)\n" +
 	"declare ptr @tj_read_file_hex(ptr)\n" +
 	"declare ptr @tj_read_file_hex_at(ptr, ptr, ptr)\n" +
+	"declare ptr @tj_remove_at(ptr, ptr)\n" +
 	"declare ptr @tj_run_process(ptr, ptr)\n" +
 	"declare ptr @tj_run_process_env(ptr, ptr, ptr)\n" +
 	"declare ptr @tj_secure_equals(ptr, ptr)\n" +
@@ -449,6 +452,7 @@ var builtinLLVMDeclarationRecords = [][]string{
 	{"tj_lower", "ptr", "ptr"},
 	{"tj_make_dirs", "ptr", "ptr"},
 	{"tj_make_private_directory", "ptr", "ptr"},
+	{"tj_map_delete", "ptr", "ptr", "ptr"},
 	{"tj_map_get", "ptr", "ptr", "ptr", "ptr"},
 	{"tj_map_has", "ptr", "ptr", "ptr"},
 	{"tj_map_int", "ptr", "ptr", "ptr"},
@@ -470,6 +474,7 @@ var builtinLLVMDeclarationRecords = [][]string{
 	{"tj_net_job_start", "ptr", "ptr", "ptr", "ptr", "ptr", "ptr"},
 	{"tj_ord", "ptr", "ptr"},
 	{"tj_parse_int_checked", "ptr", "ptr"},
+	{"tj_pop", "ptr", "ptr"},
 	{"tj_print_token", "ptr", "ptr", "ptr", "ptr", "ptr"},
 	{"tj_private_file_read", "ptr", "ptr"},
 	{"tj_private_file_replace", "ptr", "ptr", "ptr"},
@@ -479,6 +484,7 @@ var builtinLLVMDeclarationRecords = [][]string{
 	{"tj_read_file_bytes_at", "ptr", "ptr", "ptr", "ptr"},
 	{"tj_read_file_hex", "ptr", "ptr"},
 	{"tj_read_file_hex_at", "ptr", "ptr", "ptr", "ptr"},
+	{"tj_remove_at", "ptr", "ptr", "ptr"},
 	{"tj_run_process", "ptr", "ptr", "ptr"},
 	{"tj_run_process_env", "ptr", "ptr", "ptr", "ptr"},
 	{"tj_secure_equals", "ptr", "ptr", "ptr"},

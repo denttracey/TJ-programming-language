@@ -31,7 +31,13 @@ length before indexing when an argument is optional.
 out-of-range index as well as for a present empty argument.
 
 Collections use free functions such as `len(items)`, `push(items, value)`,
-`mapGet(map, key, fallback)`, and `mapHas(map, key)`. Text supports
+`mapGet(map, key, fallback)`, `mapHas(map, key)`, and `mapDelete(map, key)`
+(boolean success). `pop(items)` and `removeAt(items, index)` remove and return
+an element, throwing for an invalid index or empty pop. Deletion preserves
+map insertion order and does not shrink capacity. Import `lib/sort` and call
+`sort::ascending[int](items)` (or another ordered type, such as `string` or
+`float64` without NaNs) for an in-place ascending heapsort, O(n log n)
+comparisons with no auxiliary array. It is not stable. Text supports
 `text.slice(start, count)`, with the same Unicode scalar positions and
 clamping as `substr(text, start, count)`.
 

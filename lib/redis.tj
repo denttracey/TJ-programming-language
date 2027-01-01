@@ -1,6 +1,7 @@
 # Experimental Redis-compatible in-memory engine and RESP2 framing.
 # Single-owner database. Keys and values are binary safe.
 namespace redis
+import "sort.tj"
 
 struct Frame:
     status: int
@@ -247,16 +248,8 @@ private fn liveKeys(db:redis::Database)->[]string:
     return redis::sortedKeys(keys)
 
 private fn sortedKeys(keys:[]string)->[]string:
-    # Stable cursor order for a database that has not changed between scans.
-    var i=1
-    while i<len(keys):
-        let item=keys[i]
-        var j=i
-        while j>0 && keys[j-1]>item:
-            keys[j]=keys[j-1]
-            j-=1
-        keys[j]=item
-        i+=1
+    # Deterministic cursor order for a database that has not changed.
+    sort::ascending[string](keys)
     return keys
 
 private fn executeCore(db:redis::Database,args:[]bytes)->bytes:

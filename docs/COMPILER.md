@@ -58,9 +58,28 @@ Native objects are cached by versioned input/content identities; corrupt or abse
 | `selfhost/lexer.tj`, `parser.tj`, `checker.tj` | Independent native frontend; shared reference/ASCII/direct packed syntax |
 | `selfhost/ir/`, `llvmgen.tj`, `driver.tj` | Retained target, graph analysis, rendering and native driver |
 | `runtime/source/`, `runtime/generated/` | Editable runtime fragments and generated Unicode data |
-| `runtime/builtins.json`, `runtime/native_abi_effects.json` | Signature/declaration and fallibility registry inputs |
+| `runtime/native_modules/*.json`, `runtime/native_abi_effects.json` | Subsystem-owned signatures and fallibility inputs; generate the flattened `runtime/builtins.json` and both compiler registries |
 
 The strict path lowers checked source to structured native control-flow and typed values. Eligible integer, boolean and floating scalars use LLVM `i8`, `i16`, `i32`, `i64`, `i1` and `double`; managed/dynamic boundaries use the runtime ABI. Native fallible operations have checked error edges and cleanup, including loops and returns. Verified root slots and safepoints preserve managed references; physical root reuse has independent safety checks. Unknown external/indirect calls are conservative. The frozen VM remains separate.
+
+Native-module manifests separate core operations from compiler support,
+SQLite, archives, BitTorrent transport, networking, TLS, crypto, math,
+filesystem, concurrency, GUI, compression and process services. Run
+`python3 scripts/bootstrap/generate-builtins.py` after editing the
+appropriate manifest. The generator also produces the compiler-internal
+access checks for both compilers from the compiler module, removing hand-
+maintained allowlists. This is a registration/ownership boundary, not a
+general FFI or source-level import restriction; existing native library
+entry points retain their signatures.
+
+Before Phase 5, retain the independently qualified Phase 4 optimization
+switches and differential reference paths. Retire an ablation only when
+its default path has equivalent positive, negative and sanitizer
+coverage, and remove the corresponding manifest/runner expectations in
+the same reviewed change. Migrate app-specific entry points to explicit
+native module imports, then remove their implicit global availability;
+a general native ABI/FFI requires a separate design for ownership,
+fallibility, GC roots and thread safety.
 
 Phase 3 reuses the checked raw integer-index ABI for statically typed
 `bytes` and `bytearray` reads. The index remains an unboxed i64; the runtime
@@ -76,6 +95,84 @@ to a call retains the heap representation. Non-entry allocation sites and
 unproven aliases remain heap-allocated. Checked bounds, exceptional exits,
 polls, and the collector's behavior are preserved; no narrow fixed-width
 aggregate support is added.
+
+Phase 4A enables the existing typed scalar constructor and scalar-field
+write IR by default for strict CLI builds. Integer, float and bool payloads
+use the existing direct-field ABI; typed reads remain unboxed. Mixed
+reference fields retain their traced representation, escaped structs retain
+their managed identity, and reference/boxed modes can be selected explicitly
+with `TJ_COMPILER_SCALAR_CONSTRUCTOR_IR=0` and
+`TJ_COMPILER_SCALAR_FIELD_IR=0`. The independent late box-fusion switch
+`TJ_COMPILER_DIRECT_FIELDS=1` remains an ablation for boxed IR. Fixed-width
+managed fields remain outside the scalar-only language preview.
+
+Phase 4B extends the existing private field/array passes at `-O3`:
+non-escaping fresh scalar-only structs can use native frame fields even in
+extended graphs, including loop-local construction. For a read-only entry
+array literal of one to eight fresh scalar-only structs (one to four fields),
+when every element identity has only private root and array-literal uses,
+and every raw array lookup has only scalar field reads and roots, project
+the fields into checked native stack arrays. Snapshot the field results at
+the original array lookup and preserve its existing error edge, downstream
+SSA uses, and field/root polls. The proof is bounded to 48 blocks, 384
+initial value IDs, eight promotion rounds, and at most 32 projected field
+reads per candidate. Mixed-field projections may perform more than one
+bounds check at the original lookup; the original checked diagnostic
+remains intact. Unsupported aliases, mutable assignments, field mutation,
+managed fields, dynamic or retaining calls, global/closure publication,
+identity observation and task publication fall back to managed storage.
+
+Phase 4C extends this proof at `-O3` to fresh scalar-only replacements:
+at most eight replacement sites, with separate checked native stack
+stores for each field. An old element whose only observable use is scalar
+field reads retains that lookup's snapshot, even after a replacement.
+Growable arrays (including those filled with `push`) can instead retain
+their initial distinct heap records and reuse a record on replacement,
+using the existing checked raw array lookup and scalar setters. The array
+must stay private; initial/pushed/replacement records must be fresh,
+distinct and consumed once, with each constructor in its insertion block.
+Only typed scalar field reads, roots, length and array live iteration are
+admitted; no arbitrary calls, resizes other than fresh append, retaining
+uses, element-field writes or identity observation. Reverse CFG walks
+from each scalar use reject any path that crosses a replacement before
+its defining load, including loop backedges. Thus old references are not
+silently changed. The growable proof also handles up to 32 initial
+literal records, at most 32 lookup/field-use sites and eight replacement
+sites. A narrow `-O2` entry point enables just this growable/managed
+replacement proof; the general private stack/CFG passes remain `-O3`.
+Both proofs conservatively retain managed storage in functions with
+explicit local error successors: splitting a checked operation must not
+bypass a catch/finally. Bound checks, RHS evaluation order, original
+polls and normal error propagation remain. The bounded proof does not
+apply to arbitrary dynamically typed or escaped arrays. No changes to
+collector policy, runtime ABI or shared synchronization; scalar stores
+continue to use the normal runtime guards.
+
+Phase 4D extends the existing bounded root pass (768 value IDs, 64 blocks):
+fresh rooted constructors may die at proven cross-block last uses by
+default, including loop instances recreated before the next use. On a
+conditional branch, a fresh value defined and immediately rooted in its
+predecessor may also be cleared on entry to a single-predecessor,
+non-phi arm when its sibling uses the value and the existing verifier
+proves no use on the dead arm. No critical-edge splitting or arbitrary
+borrowed-reference promotion is attempted. Explicit cross-block mode 0
+disables the new proofs; mode 1 retains the broader opt-in proof.
+Managed arguments remain rooted across calls and result-root polls;
+alias, exceptional and loop paths retain their independently verified
+roots. The selfhost pass reuses packed per-worker definition and
+predecessor tables.
+
+The bounded private-field pass at -O3 also admits a typed mixed
+constructor in extended graphs when its managed fields are never read or
+written, and no owner identity escapes. The scalar fields use native
+frame storage; unused managed fields have no addressable root slots.
+Argument evaluation, existing error edges and safepoints remain, and
+observed managed fields or escaping owners retain their prior layout.
+Per-invocation typed constructor scratch uses one stack pack sized for
+the largest constructor site: the runtime copies the input synchronously
+and each site writes its entire active payload. Individual calls retain
+separate SSA operands, roots and unique field-address names. No runtime
+ABI, collector policy, publication barriers or synchronization changes.
 
 R56 parses canonical generic `Option` / `Result` and nullable types rather than rewriting the full token stream, and parser-owned tuple destructuring and match use existing AST lowering. Canonical enum matching, multiline braces, half-open integer ranges, and elif-only branches are now the language surface. Generic inference uses scoped parsed patterns and bounded declaration-local substitution; complete declaration bodies still have token-template specialization, not fully hygienic AST substitution. Local binding/type IDs and structural pools are active, but textual spellings and mangled ABI identities still exist. Callable/tuple/sum objects use managed layouts. Private aggregate mutation plus fresh aggregate return has an opt-in native ABI for proven eligible straight-line calls, with caller-owned roots for managed outputs; public/indirect and branching cases remain open.
 
@@ -107,7 +204,7 @@ The Go driver/compiler/VM read named keys in `internal/tj/knob`. The following t
 | `TJ_COMPILER_CLASS_NULL_REUSE` | Share null constants during class initialization (1 enables). |
 | `TJ_COMPILER_COALESCE_POLLS` | Coalesce loop GC polls (0 disables). |
 | `TJ_COMPILER_COMPACT_TARGET` | Compact target emission (0 disables). |
-| `TJ_COMPILER_CROSS_BLOCK_LIFETIME` | Cross-block root lifetime analysis (1 enables). |
+| `TJ_COMPILER_CROSS_BLOCK_LIFETIME` | Cross-block root lifetime analysis (fresh roots by default; 0 disables, 1 enables broader proof). |
 | `TJ_COMPILER_DIRECT_FIELDS` | Direct field access in retained lowering (1 enables). |
 | `TJ_COMPILER_DIRECT_METADATA` | Direct runtime-call metadata in structured lowering (0 disables). |
 | `TJ_COMPILER_EXTENDED_TYPED` | Extended typed lowering path (1 enables; always on in the strict backend). |
@@ -129,8 +226,8 @@ The Go driver/compiler/VM read named keys in `internal/tj/knob`. The following t
 | `TJ_COMPILER_ROOT_ALIAS_ELISION` | Elide proven same-block widened roots (1 enables). |
 | `TJ_COMPILER_RETAINED_STACK_BOXES` | Retained stack-box promotion (0 disables). |
 | `TJ_COMPILER_RETAIN_TARGET` | Retain the compact target during lowering (1 enables). |
-| `TJ_COMPILER_SCALAR_CONSTRUCTOR_IR` | Scalar constructor IR (1 enables). |
-| `TJ_COMPILER_SCALAR_FIELD_IR` | Scalar field IR (1 enables). |
+| `TJ_COMPILER_SCALAR_CONSTRUCTOR_IR` | Scalar constructor IR (strict default on; 0 disables). |
+| `TJ_COMPILER_SCALAR_FIELD_IR` | Scalar field IR (strict default on; 0 disables). |
 | `TJ_COMPILER_STACK_ROOT_ELISION` | Stack-root elision (1 enables). |
 | `TJ_COMPILER_TYPED_COVERAGE` | Report typed-lowering coverage counters (1 enables). |
 | `TJ_COMPILER_TYPED_MUTABLE` | Typed mutable managed locals. |

@@ -3,7 +3,10 @@ package ir
 // Promote independent structs to typed frame fields. Only direct field uses
 // and the defining root are allowed. The owner address never exists at runtime.
 // Managed fields use mutable, GC-scanned root slots; scalar fields use allocas.
-// Each attempt is transactional, retains safepoints and verifies the result.
+// Extended graphs admit only typed constructors with no escaping uses;
+// unread/unwritten managed fields need neither storage nor a root slot.
+// Existing error edges remain intact. Each attempt is transactional,
+// retains safepoints and verifies the result.
 func (f *Function) PromotePrivateFields() *Function {
 	if f.Next > 384 || len(f.Blocks) > 48 {
 		return f
@@ -19,6 +22,7 @@ func (f *Function) PromotePrivateFields() *Function {
 	return f
 }
 func (f *Function) promoteOne() *Function {
+	extended := f.ExtendedGraph()
 	var candidates []Instruction
 	for _, b := range f.Blocks {
 		for _, in := range b.Instructions {
@@ -44,6 +48,10 @@ func (f *Function) promoteOne() *Function {
 		ok := true
 		boxes := map[ValueID]bool{}
 		for i, field := range fields {
+			if extended && (obj.Op != ScalarObjectNew || (ScalarType(field.Type) && Accessor(field.Type) == "")) {
+				ok = false
+				break
+			}
 			if ScalarType(field.Type) {
 				if obj.Op == ScalarObjectNew {
 					continue
@@ -74,6 +82,10 @@ func (f *Function) promoteOne() *Function {
 				if in.ID == obj.ID {
 					allocBlock = bi
 				}
+				if extended && (in.Op == FieldRead || in.Op == FieldWrite || in.Op == ScalarFieldWrite) &&
+					in.Args[0] == obj.ID && ManagedType(f.FieldType(obj.Type(), in.Literal)) {
+					ok = false
+				}
 				for j, a := range in.Args {
 					if a == obj.ID && !(j == 0 && (in.Op == Root || in.Op == FieldRead || in.Op == FieldWrite || in.Op == ScalarFieldWrite)) && escapes[bi] < 0 {
 						escapes[bi] = ii
@@ -85,7 +97,7 @@ func (f *Function) promoteOne() *Function {
 			}
 		}
 		for bi, at := range escapes {
-			if at >= 0 && (bi == allocBlock || !f.escapeRegionEndsIdentity(obj.ID, bi, allocBlock)) {
+			if at >= 0 && (extended || bi == allocBlock || !f.escapeRegionEndsIdentity(obj.ID, bi, allocBlock)) {
 				ok = false
 			}
 		}
@@ -136,6 +148,9 @@ func (f *Function) promoteOne() *Function {
 		}
 		out.Blocks[0].Instructions = append(out.Blocks[0].Instructions, f.Blocks[0].Instructions[:prefix]...)
 		for _, field := range fields {
+			if extended && ManagedType(field.Type) {
+				continue
+			}
 			typ, op := StackType(field.Type), Alloca
 			if typ == "" {
 				typ, op = RootSlotType(field.Type), RootSlot
@@ -190,6 +205,9 @@ func (f *Function) promoteOne() *Function {
 				switch {
 				case in.ID == obj.ID:
 					for i, field := range fields {
+						if extended && ManagedType(field.Type) {
+							continue
+						}
 						store(bi, field, in.Args[i], obj.Op == ScalarObjectNew)
 					}
 					in = Instruction{ID: in.ID, typeRef: standaloneInstructionType(Void), Op: Poll}

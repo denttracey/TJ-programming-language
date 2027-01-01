@@ -1413,47 +1413,117 @@ V *tj_parallel_binary_opcode(int op, V *a, V *b) {
 V *tj_parallel_binary(char *op, V *a, V *b) {
     return tj_parallel_binary_opcode(tj_binary_decode(op), a, b);
 }
-/* Open addressing indexes insertion-ordered entries; equality remains unchanged. */
+/* Process-local keyed hashing protects externally supplied string/byte keys.
+ * Iteration remains insertion ordered, independent of the hash seed. */
+static pthread_once_t tj_map_seed_once = PTHREAD_ONCE_INIT;
+static uint64_t tj_map_seed[2];
+static void tj_map_seed_init(void) {
+#if defined(__APPLE__)
+    arc4random_buf(tj_map_seed, sizeof tj_map_seed);
+#elif defined(__linux__)
+    size_t at = 0;
+    while (at < sizeof tj_map_seed) {
+        ssize_t got = getrandom((unsigned char *)tj_map_seed + at, sizeof tj_map_seed - at, 0);
+        if (got < 0 && errno == EINTR)
+            continue;
+        if (got <= 0) {
+            fputs("TJ: map hash entropy unavailable\n", stderr);
+            abort();
+        }
+        at += (size_t)got;
+    }
+#else
+    fputs("TJ: map hash entropy unavailable\n", stderr);
+    abort();
+#endif
+}
+static inline uint64_t tj_map_rotl(uint64_t v, unsigned n) {
+    return (v << n) | (v >> (64 - n));
+}
+#define TJ_SIPROUND()                                                                              \
+    do {                                                                                           \
+        v0 += v1;                                                                                  \
+        v1 = tj_map_rotl(v1, 13) ^ v0;                                                             \
+        v0 = tj_map_rotl(v0, 32);                                                                  \
+        v2 += v3;                                                                                  \
+        v3 = tj_map_rotl(v3, 16) ^ v2;                                                             \
+        v0 += v3;                                                                                  \
+        v3 = tj_map_rotl(v3, 21) ^ v0;                                                             \
+        v2 += v1;                                                                                  \
+        v1 = tj_map_rotl(v1, 17) ^ v2;                                                             \
+        v2 = tj_map_rotl(v2, 32);                                                                  \
+    } while (0)
+static uint64_t tj_siphash24(const unsigned char *p, size_t n, uint64_t k0, uint64_t k1) {
+    uint64_t v0 = UINT64_C(0x736f6d6570736575) ^ k0, v1 = UINT64_C(0x646f72616e646f6d) ^ k1;
+    uint64_t v2 = UINT64_C(0x6c7967656e657261) ^ k0, v3 = UINT64_C(0x7465646279746573) ^ k1;
+    uint64_t last = (uint64_t)n << 56;
+    while (n >= 8) {
+        uint64_t word = 0;
+        for (unsigned i = 0; i < 8; ++i)
+            word |= (uint64_t)p[i] << (8 * i);
+        v3 ^= word;
+        TJ_SIPROUND();
+        TJ_SIPROUND();
+        v0 ^= word;
+        p += 8;
+        n -= 8;
+    }
+    for (unsigned i = 0; i < n; ++i)
+        last |= (uint64_t)p[i] << (8 * i);
+    v3 ^= last;
+    TJ_SIPROUND();
+    TJ_SIPROUND();
+    v0 ^= last;
+    v2 ^= 0xff;
+    TJ_SIPROUND();
+    TJ_SIPROUND();
+    TJ_SIPROUND();
+    TJ_SIPROUND();
+    return v0 ^ v1 ^ v2 ^ v3;
+}
+#undef TJ_SIPROUND
 static uint64_t map_hash(V *k) {
-    uint64_t h = 1469598103934665603ULL;
-    h = (h ^ (unsigned)k->tag) * 1099511628211ULL;
     if (k->tag == S) {
         uint64_t cached = atomic_load_explicit(&k->x.text.hash, memory_order_relaxed);
         if (cached)
             return cached;
-        for (const unsigned char *p = (unsigned char *)k->x.s;
-             p < (unsigned char *)k->x.s + k->text_len; p++)
-            h = (h ^ *p) * 1099511628211ULL;
-        /* Immutable strings: racing computations produce the same value.
-         * Zero is a sentinel; a genuine zero hash is simply recomputed. */
-        atomic_store_explicit(&k->x.text.hash, h, memory_order_relaxed);
-    } else if (k->tag == Y) {
-        for (size_t i = 0; i < k->x.bytes.n; i++)
-            h = (h ^ k->x.bytes.p[i]) * 1099511628211ULL;
-    } else {
-        uint64_t x = 0;
-        switch (k->tag) {
-        case N:
-            break;
-        case B:
-            x = k->x.b;
-            break;
-        case I:
-            x = (uint64_t)k->x.i;
-            break;
-        case F:
-            if (k->x.f != 0)
-                memcpy(&x, &k->x.f, 8);
-            break;
-        default:
-            x = (uintptr_t)k;
-        }
-        h ^= x;
-        h ^= h >> 33;
-        h *= 0xff51afd7ed558ccdULL;
-        h ^= h >> 33;
     }
-    return h;
+    if (pthread_once(&tj_map_seed_once, tj_map_seed_init))
+        abort();
+    uint64_t domain = tj_map_seed[0] ^ (unsigned)k->tag;
+    if (k->tag == S) {
+        uint64_t h =
+            tj_siphash24((const unsigned char *)k->x.s, k->text_len, domain, tj_map_seed[1]);
+        /* Immutable strings: racing computations produce the same keyed value. */
+        atomic_store_explicit(&k->x.text.hash, h, memory_order_relaxed);
+        return h;
+    }
+    if (k->tag == Y)
+        return tj_siphash24(k->x.bytes.p, k->x.bytes.n, domain, tj_map_seed[1]);
+    uint64_t x = 0;
+    switch (k->tag) {
+    case N:
+        break;
+    case B:
+        x = k->x.b;
+        break;
+    case I:
+        x = (uint64_t)k->x.i;
+        break;
+    case F:
+        if (k->x.f != 0)
+            memcpy(&x, &k->x.f, 8);
+        break;
+    default:
+        x = (uintptr_t)k;
+    }
+    /* Scalar keys use a seeded avalanche without materializing bytes. */
+    uint64_t h = domain ^ x;
+    h ^= h >> 33;
+    h *= UINT64_C(0xff51afd7ed558ccd);
+    h ^= h >> 33;
+    h *= UINT64_C(0xc4ceb9fe1a85ec53);
+    return (h ^ (h >> 33)) ^ tj_map_seed[1];
 }
 static int map_rehash(Map *m, int cap) {
     if (cap <= 0 || (cap & (cap - 1)) || (size_t)cap > SIZE_MAX / sizeof(int))
@@ -1507,6 +1577,36 @@ V *tj_map_has(V *map, V *key) {
     if (guard)
         tj_object_read_leave(map);
     return tj_bool(found);
+}
+/* Delete without creating tombstones or allocating new backing storage.
+ * Dense insertion order is retained; removal is linear in the map capacity. */
+V *tj_map_delete(V *map, V *key) {
+    if (!map || map->tag != M)
+        return tj_throw(tj_string("mapDelete requires a map"));
+    if (tj_compiler_sealed(map))
+        return tj_throw(tj_string("compiler-sealed object is read-only"));
+    int guard = tj_parallel_mode;
+    if (guard)
+        tj_object_enter(map);
+    Map *m = &map->x.m;
+    int at = map_lookup(m, key);
+    if (at >= 0) {
+        --m->n;
+        memmove(m->k + at, m->k + at + 1, (size_t)(m->n - at) * sizeof(*m->k));
+        memmove(m->v + at, m->v + at + 1, (size_t)(m->n - at) * sizeof(*m->v));
+        m->k[m->n] = NULL;
+        m->v[m->n] = NULL;
+        memset(m->slots, 0, (size_t)m->slots_cap * sizeof(*m->slots));
+        for (int i = 0; i < m->n; ++i) {
+            size_t j = map_hash(m->k[i]) & (m->slots_cap - 1);
+            while (m->slots[j])
+                j = (j + 1) & (m->slots_cap - 1);
+            m->slots[j] = i + 1;
+        }
+    }
+    if (guard)
+        tj_object_leave(map);
+    return tj_bool(at >= 0);
 }
 /* Lookup only: stack keys/fallbacks must never enter a retaining operation. */
 V *tj_map_has_int_raw(V *map, long long key) {
@@ -1638,10 +1738,9 @@ V *tj_array_bool_fixed(int n, const unsigned char *items) {
         v->x.a.bools[i] = items[i] & 1u;
     return v;
 }
-/* Snapshot under the read guard, but never allocate managed objects while
- * holding it: batched heap publication can acquire the world gate. Keys
- * remain reachable through the rooted input map (there is no key deletion).
- * Allocate the GC-traced result only after releasing the guard. */
+/* Root the snapshot before releasing the read guard: another thread may
+ * delete keys while the result is being allocated. Never allocate managed
+ * objects under the guard (heap publication may acquire the world gate). */
 V *tj_map_keys(V *map) {
     if (!map || map->tag != M)
         return tj_throw(tj_string("mapKeys requires a map"));
@@ -1650,15 +1749,65 @@ V *tj_map_keys(V *map) {
         tj_object_read_enter(map);
     int n = map->x.m.n;
     V **keys = n ? tj_libc_malloc((size_t)n * sizeof(*keys)) : NULL;
-    if (keys)
+    TJGCFrame frame;
+    if (keys) {
         memcpy(keys, map->x.m.k, (size_t)n * sizeof(*keys));
+        tj_gc_enter(&frame, (void **)keys, (size_t)n);
+    }
     if (guard)
         tj_object_read_leave(map);
     if (n && !keys)
         return tj_throw(tj_string("mapKeys allocation failed"));
     V *result = tj_array_fixed(n, keys);
+    if (keys)
+        tj_gc_leave(&frame);
     tj_libc_free(keys);
     return result;
+}
+/* Preserve reference identity and native scalar storage. Clear unused
+ * backing slots because the collector scans reference-array capacity. */
+static V *tj_array_remove(V *a, long long index, int last) {
+    if (!a || a->tag != A)
+        return tj_throw(tj_string("array required"));
+    if (tj_compiler_sealed(a))
+        return tj_throw(tj_string("compiler-sealed object is read-only"));
+    int guard = tj_parallel_mode;
+    if (guard)
+        tj_object_enter(a);
+    Arr *arr = &a->x.a;
+    if (last)
+        index = (long long)arr->n - 1;
+    if (index < 0 || index >= arr->n) {
+        if (guard)
+            tj_object_leave(a);
+        return tj_throw(tj_string("array index out of bounds"));
+    }
+    int kind = arr->kind;
+    V scalar;
+    V *value = tj_array_view(arr, (int)index, &scalar);
+    size_t stride = tj_array_stride(kind);
+    unsigned char *data = arr->data;
+    --arr->n;
+    memmove(data + (size_t)index * stride, data + ((size_t)index + 1) * stride,
+            (size_t)(arr->n - index) * stride);
+    memset(data + (size_t)arr->n * stride, 0, stride);
+    if (guard)
+        tj_object_leave(a);
+    if (kind == I)
+        return tj_int(scalar.x.i);
+    if (kind == F)
+        return tj_float(scalar.x.f);
+    if (kind == B)
+        return tj_bool(scalar.x.b);
+    return value;
+}
+V *tj_pop(V *a) {
+    return tj_array_remove(a, 0, 1);
+}
+V *tj_remove_at(V *a, V *index) {
+    if (!index || index->tag != I)
+        return tj_throw(tj_string("array index must be int"));
+    return tj_array_remove(a, index->x.i, 0);
 }
 V *tj_map(int n, ...) {
     V *v = make(M);

@@ -509,6 +509,9 @@ func (g *llvmGen) inferValueType(e Expr) string {
 				}
 				return t
 			}
+			if (n.S == "pop" || n.S == "removeAt") && len(x.Args) > 0 {
+				return strings.TrimPrefix(g.inferValueType(x.Args[0]), "[]")
+			}
 			if n.S == "mapKeys" && len(x.Args) == 1 {
 				t := g.inferValueType(x.Args[0])
 				if i := strings.Index(t, "]"); strings.HasPrefix(t, "map[") && i >= 0 {
@@ -938,6 +941,11 @@ func (g *llvmGen) nativeExpr(e Expr) (string, string, bool, error) {
 				if _, yes := g.classes[class]; yes {
 					if owner, m, found := g.method(class, f.N); found {
 						fnName, params, retType = "tj_method_"+owner+"_"+f.N, m.Fn.Params, m.Fn.Ret
+						if !m.Static && !superReceiver(f.X) {
+							if symbol := virtualMethodSymbol(g.classes, owner, f.N); symbol != "" {
+								fnName = "tj_method_" + symbol
+							}
+						}
 						if nativeType(retType) == "" {
 							return "", "", false, nil
 						}
@@ -1224,7 +1232,13 @@ func (g *llvmGen) expr(e Expr) (string, error) {
 						}
 						args = append(args, "ptr "+v)
 					}
-					return g.call("tj_method_"+owner+"_"+f.N, args...), nil
+					symbol := owner + "_" + f.N
+					if !m.Static && !superReceiver(f.X) {
+						if virtual := virtualMethodSymbol(g.classes, owner, f.N); virtual != "" {
+							symbol = virtual
+						}
+					}
+					return g.call("tj_method_"+symbol, args...), nil
 				}
 			}
 		}
@@ -1900,13 +1914,20 @@ func stripPtrArgs(args []string) []string {
 func (g *llvmGen) emitInterface(cl ClassDecl) {
 	names := []string{}
 	for name := range g.classes {
-		if implementsInterface(g.classes, name, cl.Name) {
+		if concreteDispatchTarget(g.classes, name, cl.Name, cl.Flavor == "interface") {
 			names = append(names, name)
 		}
 	}
 	sortStrings(names)
 	for _, m := range cl.Methods {
 		f := m.Fn
+		symbol := cl.Name + "_" + f.Name
+		if cl.Flavor != "interface" {
+			symbol = virtualMethodSymbol(g.classes, cl.Name, f.Name)
+			if m.Static || symbol == "" {
+				continue
+			}
+		}
 		argTypes := []string{}
 		args := []string{}
 		for i, a := range f.Params {
@@ -1922,13 +1943,13 @@ func (g *llvmGen) emitInterface(cl ClassDecl) {
 		if !g.typedEnabled || ret == "" {
 			ret = "ptr"
 		}
-		fmt.Fprintf(&g.b, "define %s @tj_method_%s_%s(%s) {\nentry:\n", ret, cl.Name, f.Name, strings.Join(argTypes, ", "))
+		fmt.Fprintf(&g.b, "define %s @tj_method_%s(%s) {\nentry:\n", ret, symbol, strings.Join(argTypes, ", "))
 		for i, name := range names {
 			owner, _, _ := g.method(name, f.Name)
 			symbol := g.cstr(name)
 			fmt.Fprintf(&g.b, "  %%is%d = call i1 @tj_object_is(ptr %%arg0, ptr %s)\n  br i1 %%is%d, label %%impl%d, label %%next%d\nimpl%d:\n  %%result%d = call %s @tj_method_%s_%s(%s)\n  ret %s %%result%d\nnext%d:\n", i, symbol, i, i, i, i, i, ret, owner, f.Name, strings.Join(args, ", "), ret, i, i)
 		}
-		msg := g.cstr("invalid receiver for interface " + cl.Name + "." + f.Name)
+		msg := g.cstr("invalid receiver for " + cl.Flavor + " " + cl.Name + "." + f.Name)
 		fmt.Fprintf(&g.b, "  %%message = call ptr @tj_string(ptr %s)\n  %%error = call ptr @tj_throw(ptr %%message)\n", msg)
 		fallback := "0"
 		if ret == "ptr" {
@@ -2116,6 +2137,10 @@ func LLVMIRWithConfig(p *Program, cfg CompilerConfig) (string, error) {
 					}
 					if valid {
 						sig.Signature = methodArena.New(sigParams, sigResult)
+						if virtual := virtualMethodSymbol(g.classes, current, mn); virtual != "" {
+							schema.Methods[directMethodPrefix+mn] = sig
+							sig.Symbol = virtual
+						}
 						schema.Methods[mn] = sig
 					}
 				}
@@ -2321,13 +2346,16 @@ func LLVMIRWithConfig(p *Program, cfg CompilerConfig) (string, error) {
 						}
 					}
 					if extended && cfg.ScalarReplace && cfg.PrivateObjects && sf.HasManagedRoots() {
-						sf = sf.PromoteExtendedArrays()
+						sf = sf.PromoteExtendedArrays().PromotePrivateFields()
 					}
 					// The bounded virtual interpreter explicitly supports selected runtime
 					// operations on real rooted references. Keep other extended-graph
 					// optimizations disabled; an unsupported operation retains the old graph.
 					if extended && cfg.ScalarReplace && cfg.PrivateObjects && sf.HasManagedRoots() && knob.CompilerNativeAggregateABI.Get() == "1" && knob.CompilerNativeAggregateRefs.Get() == "1" {
 						sf = sf.ReplacePrivateObjects(privateAccessors)
+					}
+					if cfg.Level == "-O2" && sf.HasManagedRoots() {
+						sf = sf.PromotePrivateReplacements()
 					}
 					if (cfg.RootLiveness || (cfg.ScalarReplace && cfg.PrivateObjects)) && sf.HasManagedRoots() {
 						sf = sf.ShortenRoots()
@@ -2445,6 +2473,23 @@ func LLVMIRWithConfig(p *Program, cfg CompilerConfig) (string, error) {
 				}
 				g.emitInterface(cl)
 				continue
+			}
+			for _, m := range cl.Methods {
+				if m.Static || virtualMethodSymbol(g.classes, cl.Name, m.Fn.Name) == "" {
+					continue
+				}
+				if retain {
+					sf, ok := structuredInterface(g, cl, m, structuredSigs, structuredObjects, sourceTypes)
+					if !ok {
+						return "", fmt.Errorf("typed lowering required: virtual dispatch %s.%s", cl.Name, m.Fn.Name)
+					}
+					if e := retained.add("tj_method_"+sf.Name, string(ir.LLVMType(sf.Result())), sf, false); e != nil {
+						return "", e
+					}
+				}
+			}
+			if !retain {
+				g.emitInterface(cl)
 			}
 			for _, m := range cl.Methods {
 				f := m.Fn
@@ -2677,7 +2722,7 @@ func parallelRuntimeSymbol(name string) bool {
 		return false
 	}
 	switch name {
-	case "tj_len_raw", "tj_sequence_len_raw", "tj_buffer_length_raw", "tj_buffer_reserve_raw", "tj_buffer_append_raw", "tj_buffer_consume_raw", "tj_buffer_read_at_raw", "tj_buffer_write_at_raw", "tj_map_has_int_raw", "tj_map_get_int_raw", "tj_map_get_string_int_raw", "tj_struct_direct", "tj_field_set_int_raw", "tj_field_set_float_raw", "tj_field_set_bool_raw", "tj_array_int_fixed", "tj_array_float_fixed", "tj_array_bool_fixed", "tj_array_index_ref_raw", "tj_array_set_ref_raw", "tj_array_index_int_raw", "tj_array_index_float_raw", "tj_array_index_bool_raw", "tj_array_set_int_raw", "tj_array_set_float_raw", "tj_array_set_bool_raw", "tj_array_push_int_raw", "tj_array_push_float_raw", "tj_array_push_bool_raw", "tj_check_array_bounds", "tj_map_get", "tj_map_has", "tj_map_keys", "tj_iteration_sequence", "tj_sequence_len", "tj_map_int", "tj_map_int_i64", "tj_compiler_epoch", "tj_compiler_start_workers", "tj_sync_atomic_create", "tj_sync_atomic_load", "tj_sync_atomic_add", "tj_sync_atomic_store", "tj_sync_atomic_destroy", "tj_set_args", "tj_int", "tj_float", "tj_bool", "tj_null", "tj_string", "tj_array_fixed", "tj_struct_fixed", "tj_unbox_int", "tj_unbox_float", "tj_has_error", "tj_drop", "tj_map_fixed", "tj_map_fixed_fresh", "tj_object_is", "tj_int_string", "tj_monotonic_millis", "tj_monotonic_millis_raw", "tj_unix_seconds", "tj_to_int", "tj_parse_int_checked", "tj_throw", "tj_take_error", "tj_substr", "tj_ord", "tj_is_digit", "tj_is_letter", "tj_is_space", "tj_bytes_fromhex", "tj_bytes_encode", "tj_bytes_decode", "tj_bytes_slice", "tj_bytes_concat", "tj_bytes_find", "tj_bytes_startswith", "tj_bytes_endswith", "tj_bytes_count", "tj_hex_to_text", "tj_sha1_hex":
+	case "tj_len_raw", "tj_sequence_len_raw", "tj_buffer_length_raw", "tj_buffer_reserve_raw", "tj_buffer_append_raw", "tj_buffer_consume_raw", "tj_buffer_read_at_raw", "tj_buffer_write_at_raw", "tj_map_has_int_raw", "tj_map_get_int_raw", "tj_map_get_string_int_raw", "tj_struct_direct", "tj_field_set_int_raw", "tj_field_set_float_raw", "tj_field_set_bool_raw", "tj_array_int_fixed", "tj_array_float_fixed", "tj_array_bool_fixed", "tj_array_index_ref_raw", "tj_array_set_ref_raw", "tj_array_index_int_raw", "tj_array_index_float_raw", "tj_array_index_bool_raw", "tj_array_set_int_raw", "tj_array_set_float_raw", "tj_array_set_bool_raw", "tj_array_push_int_raw", "tj_array_push_float_raw", "tj_array_push_bool_raw", "tj_check_array_bounds", "tj_map_get", "tj_map_has", "tj_map_keys", "tj_map_delete", "tj_pop", "tj_remove_at", "tj_iteration_sequence", "tj_sequence_len", "tj_map_int", "tj_map_int_i64", "tj_compiler_epoch", "tj_compiler_start_workers", "tj_sync_atomic_create", "tj_sync_atomic_load", "tj_sync_atomic_add", "tj_sync_atomic_store", "tj_sync_atomic_destroy", "tj_set_args", "tj_int", "tj_float", "tj_bool", "tj_null", "tj_string", "tj_array_fixed", "tj_struct_fixed", "tj_unbox_int", "tj_unbox_float", "tj_has_error", "tj_drop", "tj_map_fixed", "tj_map_fixed_fresh", "tj_object_is", "tj_int_string", "tj_monotonic_millis", "tj_monotonic_millis_raw", "tj_unix_seconds", "tj_to_int", "tj_parse_int_checked", "tj_throw", "tj_take_error", "tj_substr", "tj_ord", "tj_is_digit", "tj_is_letter", "tj_is_space", "tj_bytes_fromhex", "tj_bytes_encode", "tj_bytes_decode", "tj_bytes_slice", "tj_bytes_concat", "tj_bytes_find", "tj_bytes_startswith", "tj_bytes_endswith", "tj_bytes_count", "tj_hex_to_text", "tj_sha1_hex":
 		return false
 	}
 	return true

@@ -1,0 +1,234 @@
+[
+  {
+    "name": "taskCancel",
+    "symbol": "tj_sync_task_cancel",
+    "returns": "bool",
+    "params": [
+      "Task"
+    ],
+    "vm_sync": true,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "taskCancelled",
+    "symbol": "tj_sync_task_cancelled",
+    "returns": "bool",
+    "params": [],
+    "vm_sync": true,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "mutexCreate",
+    "symbol": "tj_sync_mutex_create",
+    "returns": "int",
+    "params": [],
+    "vm_sync": true,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "mutexLock",
+    "symbol": "tj_sync_mutex_lock",
+    "returns": "bool",
+    "params": [
+      "int"
+    ],
+    "vm_sync": true,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "mutexUnlock",
+    "symbol": "tj_sync_mutex_unlock",
+    "returns": "bool",
+    "params": [
+      "int"
+    ],
+    "vm_sync": true,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "mutexDestroy",
+    "symbol": "tj_sync_mutex_destroy",
+    "returns": "bool",
+    "params": [
+      "int"
+    ],
+    "vm_sync": true,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "atomicInt",
+    "symbol": "tj_sync_atomic_create",
+    "returns": "int",
+    "params": [
+      "int"
+    ],
+    "vm_sync": true,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "atomicLoad",
+    "symbol": "tj_sync_atomic_load",
+    "returns": "int",
+    "params": [
+      "int"
+    ],
+    "vm_sync": true,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "atomicAdd",
+    "symbol": "tj_sync_atomic_add",
+    "returns": "int",
+    "params": [
+      "int",
+      "int"
+    ],
+    "vm_sync": true,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "atomicStore",
+    "symbol": "tj_sync_atomic_store",
+    "returns": "bool",
+    "params": [
+      "int",
+      "int"
+    ],
+    "vm_sync": true,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "atomicDestroy",
+    "symbol": "tj_sync_atomic_destroy",
+    "returns": "bool",
+    "params": [
+      "int"
+    ],
+    "vm_sync": true,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "channelCreate",
+    "symbol": "tj_sync_channel_create",
+    "returns": "int",
+    "params": [
+      "int"
+    ],
+    "vm_sync": true,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "channelSend",
+    "symbol": "tj_sync_channel_send",
+    "returns": "bool",
+    "params": [
+      "int",
+      "any"
+    ],
+    "vm_sync": true,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "channelReceive",
+    "symbol": "tj_sync_channel_receive",
+    "returns": "any",
+    "params": [
+      "int"
+    ],
+    "vm_sync": true,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "channelReceiveInt",
+    "symbol": "tj_sync_channel_receive_int",
+    "returns": "int",
+    "params": [
+      "int"
+    ],
+    "vm_sync": true,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "channelReceiveString",
+    "symbol": "tj_sync_channel_receive_string",
+    "returns": "string",
+    "params": [
+      "int"
+    ],
+    "vm_sync": true,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "channelClose",
+    "symbol": "tj_sync_channel_close",
+    "returns": "bool",
+    "params": [
+      "int"
+    ],
+    "vm_sync": true,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "channelDestroy",
+    "symbol": "tj_sync_channel_destroy",
+    "returns": "bool",
+    "params": [
+      "int"
+    ],
+    "vm_sync": true,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "join",
+    "symbol": "tj_task_join",
+    "returns": "int",
+    "params": [
+      "Task"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "taskYield",
+    "symbol": "tj_task_yield",
+    "returns": "bool",
+    "params": [],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "spawn",
+    "symbol": "tj_task_spawn",
+    "returns": "int",
+    "params": [
+      "named-worker",
+      "any"
+    ],
+    "vm_sync": false,
+    "polymorphic": true,
+    "special": true,
+    "throws": true
+  }
+]

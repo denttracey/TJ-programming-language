@@ -1,0 +1,24 @@
+[
+  {
+    "name": "gzipNativeAvailable",
+    "symbol": "tj_gzip_available",
+    "returns": "bool",
+    "params": [],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "gzipNativeEncode",
+    "symbol": "tj_gzip_encode",
+    "returns": "bytes",
+    "params": [
+      "bytes"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  }
+]

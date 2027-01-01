@@ -496,6 +496,7 @@ fn sirPromotePrivateFields(f: SIRFunction) -> SIRFunction:
     return current
 
 fn sirPromoteOneFieldObject(f: SIRFunction) -> SIRFunction:
+    let extended=sirExtendedGraph(f)
     var candidates: []int = []int{}
     var b = 0
     while b < len(f.blocks):
@@ -534,6 +535,9 @@ fn sirPromoteOneFieldObject(f: SIRFunction) -> SIRFunction:
         var i = 0
         while i < len(fields):
             let typ = fields[i].type
+            if extended && (sirInstOp(f.typeArena,obj)!=sirOpScalarObjectNew() || (sirScalarType(typ) && typ!="i64" && typ!="double" && typ!="i1")):
+                ok=false
+                break
             if sirScalarType(typ):
                 if sirInstOp(f.typeArena,obj)!=sirOpScalarObjectNew():
                     let k = intToString(sirInstArgGet(f.typeArena,obj,i))
@@ -554,6 +558,9 @@ fn sirPromoteOneFieldObject(f: SIRFunction) -> SIRFunction:
                 let ins = compilerPackedGet(block.instructions,i)
                 if sirInstId(f.typeArena,ins) == sirInstId(f.typeArena,obj):
                     allocBlock = b
+                let op=sirInstOp(f.typeArena,ins)
+                if extended && (op==sirOpFieldRead() || op==sirOpFieldWrite() || op==sirOpScalarFieldWrite()) && sirInstArgGet(f.typeArena,ins,0)==sirInstId(f.typeArena,obj) && sirManagedType(sirFieldType(f.signatures,sirInstType(f.typeArena,obj),sirInstLiteral(f.typeArena,ins))):
+                    ok=false
                 var j = 0
                 while j < sirInstArgCount(f.typeArena,ins):
                     if sirInstArgGet(f.typeArena,ins,j) == sirInstId(f.typeArena,obj) && !(j == 0 && (sirInstOp(f.typeArena,ins) == sirOpRoot() || sirInstOp(f.typeArena,ins) == sirOpFieldRead() || sirInstOp(f.typeArena,ins) == sirOpFieldWrite() || sirInstOp(f.typeArena,ins) == sirOpScalarFieldWrite())) && at < 0:
@@ -566,7 +573,7 @@ fn sirPromoteOneFieldObject(f: SIRFunction) -> SIRFunction:
             b += 1
         b = 0
         while b < len(f.blocks):
-            if escapes[b] >= 0 && (b == allocBlock || !sirEscapeRegionEndsIdentity(f, sirInstId(f.typeArena,obj), b, allocBlock)):
+            if escapes[b] >= 0 && (extended || b == allocBlock || !sirEscapeRegionEndsIdentity(f, sirInstId(f.typeArena,obj), b, allocBlock)):
                 ok = false
             b += 1
         if !ok:
@@ -619,6 +626,9 @@ fn sirPromoteOneFieldObject(f: SIRFunction) -> SIRFunction:
         i = 0
         while i < len(fields):
             let field = fields[i]
+            if extended && sirManagedType(field.type):
+                i+=1
+                continue
             var typ = "stack." + field.type
             var op = "alloca"
             if !sirScalarType(field.type):
@@ -644,6 +654,9 @@ fn sirPromoteOneFieldObject(f: SIRFunction) -> SIRFunction:
                     var j = 0
                     while j < len(fields):
                         let field = fields[j]
+                        if extended && sirManagedType(field.type):
+                            j+=1
+                            continue
                         sirPromoteFieldStore(out, b, field.type, sirCount(slots, field.name), sirInstArgGet(f.typeArena,ins,j), defs, sirInstOp(f.typeArena,obj)==sirOpScalarObjectNew())
                         j += 1
                     poll = true
@@ -767,7 +780,13 @@ fn sirShortenRootsScratch(f: SIRFunction, scratch: SIRRootScratch, last: bytearr
     while len(types)<f.nextID:
         push(types,"")
     let loopLocal=getEnv("TJ_COMPILER_LOOP_ROOT_LIFETIME")
-    let crossBlock=getEnv("TJ_COMPILER_CROSS_BLOCK_LIFETIME")=="1"
+    let crossBlock=getEnv("TJ_COMPILER_CROSS_BLOCK_LIFETIME")
+    let freshDefs=scratch.freshDefs
+    let pred=scratch.predecessors
+    freshDefs.clear()
+    pred.clear()
+    compilerPackedFill(freshDefs,f.nextID,0)
+    compilerPackedFill(pred,len(f.blocks),0)
     var paramRoots = 0
     var i = 0
     while i < sirVectorLen(f.signature.paramIDs):
@@ -777,10 +796,22 @@ fn sirShortenRootsScratch(f: SIRFunction, scratch: SIRRootScratch, last: bytearr
         i += 1
     var b = 0
     while b < len(f.blocks):
+        let rows=f.blocks[b].instructions
+        if crossBlock!="0":
+            for t in f.blocks[b].end.targets:
+                if compilerPackedGet(pred,t)==0:
+                    compilerPackedSet(pred,t,b+1)
+                else:
+                    compilerPackedSet(pred,t,len(f.blocks)+1)
         i = 0
-        while i < compilerPackedLen(f.blocks[b].instructions):
-            let ins = compilerPackedGet(f.blocks[b].instructions,i)
-            types[sirInstId(f.typeArena,ins)] = sirInstType(f.typeArena,ins)
+        while i < compilerPackedLen(rows):
+            let ins = compilerPackedGet(rows,i)
+            let id=sirInstId(f.typeArena,ins)
+            types[id] = sirInstType(f.typeArena,ins)
+            if crossBlock!="0" && sirFreshLoopRoot(sirInstOp(f.typeArena,ins)) && sirManagedType(types[id]) && i+1<compilerPackedLen(rows):
+                let root=compilerPackedGet(rows,i+1)
+                if sirInstOp(f.typeArena,root)==sirOpRoot() && sirInstArgGet(f.typeArena,root,0)==id:
+                    compilerPackedSet(freshDefs,id,b+1)
             if sirInstOp(f.typeArena,ins) == sirOpRootClear():
                 compilerPackedSet(alreadyCleared, sirInstArgGet(f.typeArena,ins,0), 1)
             i += 1
@@ -799,6 +830,22 @@ fn sirShortenRootsScratch(f: SIRFunction, scratch: SIRRootScratch, last: bytearr
         positions.clear()
         values.clear()
         let stamp=(b+1)*1024
+        # Only single-entry branch arms and fresh roots from their predecessor.
+        let p=compilerPackedGet(pred,b)-1
+        if p>=0 && p<len(f.blocks) && f.blocks[p].end.kind=="cond" && (compilerPackedLen(block.instructions)==0 || sirInstOp(f.typeArena,compilerPackedGet(block.instructions,0))!=sirOpPhi()):
+            var other=f.blocks[p].end.targets[0]
+            if other==b:
+                other=f.blocks[p].end.targets[1]
+            let rows=f.blocks[p].instructions
+            i=0
+            while i<compilerPackedLen(rows):
+                let ins=compilerPackedGet(rows,i)
+                let id=sirInstId(f.typeArena,ins)
+                if compilerPackedGet(freshDefs,id)==p+1 && compilerPackedGet(alreadyCleared,id)==0 && !sirRootUnusedInBlock(f,id,other,0) && sirRootCanClearScratch(f,id,b,-1,scratch):
+                    # Position zero encodes block entry; other positions are i+1.
+                    compilerPackedPush(positions,0)
+                    compilerPackedPush(values,id)
+                i+=1
         i = 0
         while i < compilerPackedLen(block.instructions):
             let use = compilerPackedGet(block.instructions,i)
@@ -831,8 +878,8 @@ fn sirShortenRootsScratch(f: SIRFunction, scratch: SIRRootScratch, last: bytearr
                                 if !proofReady:
                                     acyclic=sirRootFutureUses(f,b,scratch,future)
                                     proofReady=true
-                                if (acyclic && compilerPackedGet(future,value)!=b+1) || (!acyclic && loopLocal!="0" && sirLocalRootDefinition(f,value,b,at,loopLocal!="1") && sirRootCanClearScratch(f,value,b,at,scratch)) || (crossBlock && value>=sirVectorLen(f.signature.paramIDs) && sirRootCanClearScratch(f,value,b,at,scratch)):
-                                    compilerPackedPush(positions, at)
+                                if (acyclic && compilerPackedGet(future,value)!=b+1) || (!acyclic && loopLocal!="0" && sirLocalRootDefinition(f,value,b,at,loopLocal!="1") && sirRootCanClearScratch(f,value,b,at,scratch)) || ((crossBlock=="1" && value>=sirVectorLen(f.signature.paramIDs) || crossBlock!="0" && loopLocal!="0" && compilerPackedGet(freshDefs,value)>0 && compilerPackedGet(freshDefs,value)!=b+1) && sirRootCanClearScratch(f,value,b,at,scratch)):
+                                    compilerPackedPush(positions, at+1)
                                     compilerPackedPush(values, value)
                         j += 1
             i += 1
@@ -851,10 +898,13 @@ fn sirShortenRootsScratch(f: SIRFunction, scratch: SIRRootScratch, last: bytearr
                     previous+=1
             out.blocks[b].end = block.end
             var pending = 0
+            while pending<compilerPackedLen(values) && compilerPackedGet(positions,pending)==0:
+                sirEmit1(out,b,"void",sirOpRootClear(),"",compilerPackedGet(values,pending))
+                pending+=1
             i = 0
             while i < compilerPackedLen(block.instructions):
                 compilerPackedPush(out.blocks[b].instructions, compilerPackedGet(block.instructions,i))
-                while pending < compilerPackedLen(values) && compilerPackedGet(positions, pending) == i:
+                while pending < compilerPackedLen(values) && compilerPackedGet(positions, pending) == i+1:
                     sirEmit1(out, b, "void", sirOpRootClear(), "", compilerPackedGet(values, pending))
                     pending += 1
                 i += 1
@@ -872,7 +922,11 @@ fn sirPromoteCFGArrays(f: SIRFunction) -> SIRFunction:
     var current = f
     var round = 0
     while round < 8:
-        var next = sirPromoteTracedArray(current)
+        var next = sirProjectPrivateStructArray(current)
+        if next.nextID == current.nextID:
+            next = sirReusePrivateStructArray(current)
+        if next.nextID == current.nextID:
+            next = sirPromoteTracedArray(current)
         if next.nextID == current.nextID:
             next = sirPromoteOneCFGArray(current,len(current.blocks)<2)
         # Stack promotion always adds a poll for every access. With no accesses
@@ -1011,7 +1065,11 @@ fn sirPromoteExtendedArrays(f:SIRFunction)->SIRFunction:
         return f
     var current=f
     for round in 0..8:
-        var next=sirPromoteTracedArray(current)
+        var next=sirProjectPrivateStructArray(current)
+        if next.nextID==current.nextID:
+            next=sirReusePrivateStructArray(current)
+        if next.nextID==current.nextID:
+            next=sirPromoteTracedArray(current)
         if next.nextID==current.nextID:
             next=sirPromoteOneCFGArray(current,true)
         let changed=next.nextID!=current.nextID
@@ -1019,6 +1077,367 @@ fn sirPromoteExtendedArrays(f:SIRFunction)->SIRFunction:
         if !changed:
             break
     return current
+
+# Same bounded proof as projectPrivateStructArray in Go. Fresh scalar records
+# only; snapshot reads before replacement, retaining bounds and original polls.
+fn sirProjectPrivateStructArray(f:SIRFunction)->SIRFunction:
+    let arena=f.typeArena
+    let entry=f.blocks[0].instructions
+    var candidates:[]int=[]int{}
+    for i in 0..compilerPackedLen(entry):
+        let ins=compilerPackedGet(entry,i)
+        if sirInstOp(arena,ins)==sirOpArrayNew() && sirInstArgCount(arena,ins)>0 && sirInstArgCount(arena,ins)<=8:
+            let oi=sirObjectIndex(f.signatures,sirArrayElem(sirInstType(arena,ins)))
+            if oi>=0 && f.signatures.objects[oi].constructible && len(f.signatures.objects[oi].fields)>0 && len(f.signatures.objects[oi].fields)<=4:
+                push(candidates,ins)
+    if len(candidates)==0:
+        return f
+    let defs=bytearray(f.nextID*4)
+    for block in f.blocks:
+        for i in 0..compilerPackedLen(block.instructions):
+            let ins=compilerPackedGet(block.instructions,i)
+            # Extra checked projections need explicit local error edges.
+            if sirInstOp(arena,ins)==sirOpErrorPending():
+                return f
+            compilerPackedSet(defs,sirInstId(arena,ins),ins+1)
+    for obj in candidates:
+        let id=sirInstId(arena,obj)
+        let elem=sirArrayElem(sirInstType(arena,obj))
+        let fields=f.signatures.objects[sirObjectIndex(f.signatures,elem)].fields
+        let count=sirInstArgCount(arena,obj)
+        var ok=true
+        var fieldIndex:map[string]int={}
+        for i in 0..len(fields):
+            let typ=fields[i].type
+            if typ!="i64" && typ!="double" && typ!="i1":
+                ok=false
+            fieldIndex[fields[i].name]=i
+        if !ok:
+            continue
+        let owners=bytearray(f.nextID*4)
+        for j in 0..count:
+            let a=sirInstArgGet(arena,obj,j)
+            let def=compilerPackedGet(defs,a)-1
+            if def<0 || sirInstOp(arena,def)!=sirOpScalarObjectNew() || sirInstType(arena,def)!=elem || compilerPackedGet(owners,a)!=0:
+                ok=false
+                break
+            compilerPackedSet(owners,a,id+1)
+        let writes=bytearray(f.nextID*4)
+        var writeCount=0
+        for block in f.blocks:
+            for i in 0..compilerPackedLen(block.instructions):
+                let ins=compilerPackedGet(block.instructions,i)
+                if sirInstOp(arena,ins)==sirOpArrayWrite() && sirInstLiteral(arena,ins)=="raw" && sirInstArgGet(arena,ins,0)==id:
+                    let a=sirInstArgGet(arena,ins,2)
+                    let def=compilerPackedGet(defs,a)-1
+                    if def<0 || sirInstOp(arena,def)!=sirOpScalarObjectNew() || sirInstType(arena,def)!=elem || compilerPackedGet(owners,a)!=0:
+                        ok=false
+                        continue
+                    let v=sirInstId(arena,ins)
+                    compilerPackedSet(owners,a,v+1)
+                    compilerPackedSet(writes,v,def+1)
+                    writeCount+=1
+        if !ok || writeCount>8:
+            continue
+        let reads=bytearray(f.nextID*4)
+        var readIDs:[]int=[]int{}
+        for block in f.blocks:
+            if block.end.kind!="br" && (block.end.value==id || (block.end.value>=0 && block.end.value<f.nextID && compilerPackedGet(owners,block.end.value)!=0)):
+                ok=false
+            for i in 0..compilerPackedLen(block.instructions):
+                let ins=compilerPackedGet(block.instructions,i)
+                let op=sirInstOp(arena,ins)
+                for j in 0..sirInstArgCount(arena,ins):
+                    let a=sirInstArgGet(arena,ins,j)
+                    if compilerPackedGet(owners,a)!=0 && !(compilerPackedGet(owners,a)==sirInstId(arena,ins)+1 || (j==0 && op==sirOpRoot())):
+                        ok=false
+                    if a==id && !(j==0 && (op==sirOpRoot() || ((op==sirOpArrayRead() || op==sirOpArrayWrite()) && sirInstLiteral(arena,ins)=="raw"))):
+                        ok=false
+                if op==sirOpArrayRead() && sirInstArgGet(arena,ins,0)==id && sirInstLiteral(arena,ins)=="raw":
+                    let r=sirInstId(arena,ins)
+                    compilerPackedSet(reads,r,1)
+                    push(readIDs,r)
+        if !ok || len(readIDs)==0:
+            continue
+        let fieldReads=bytearray(f.nextID*4)
+        var moved:[]int=[]int{}
+        for block in f.blocks:
+            if block.end.kind!="br" && block.end.value>=0 && block.end.value<f.nextID && compilerPackedGet(reads,block.end.value)!=0:
+                ok=false
+            for i in 0..compilerPackedLen(block.instructions):
+                let ins=compilerPackedGet(block.instructions,i)
+                let op=sirInstOp(arena,ins)
+                for j in 0..sirInstArgCount(arena,ins):
+                    let a=sirInstArgGet(arena,ins,j)
+                    if compilerPackedGet(reads,a)==0:
+                        continue
+                    if j==0 && op==sirOpFieldRead() && sirScalarType(sirInstType(arena,ins)):
+                        compilerPackedSet(reads,a,compilerPackedGet(reads,a)+1)
+                        compilerPackedSet(fieldReads,sirInstId(arena,ins),1)
+                        push(moved,ins)
+                    elif j!=0 || op!=sirOpRoot():
+                        ok=false
+        for r in readIDs:
+            if compilerPackedGet(reads,r)==1:
+                ok=false
+        if !ok || len(moved)>32:
+            continue
+        let out=sirNewSameSignature(f)
+        out.nextID=f.nextID
+        while len(out.blocks)<len(f.blocks):
+            sirAddBlock(out)
+        var slots:[]int=[]int{}
+        for b in 0..len(f.blocks):
+            let block=f.blocks[b]
+            out.blocks[b].end=block.end
+            for i in 0..compilerPackedLen(block.instructions):
+                let ins=compilerPackedGet(block.instructions,i)
+                let op=sirInstOp(arena,ins)
+                let v=sirInstId(arena,ins)
+                let loaded=compilerPackedGet(reads,v)!=0
+                var rootRemoved=false
+                if op==sirOpRoot():
+                    let a=sirInstArgGet(arena,ins,0)
+                    rootRemoved=a==id || compilerPackedGet(owners,a)!=0 || compilerPackedGet(reads,a)!=0
+                if v==id:
+                    for fi in 0..len(fields):
+                        var args:[]int=[]int{}
+                        for j in 0..count:
+                            let def=compilerPackedGet(defs,sirInstArgGet(arena,obj,j))-1
+                            push(args,sirInstArgGet(arena,def,fi))
+                        push(slots,sirEmit(out,b,"stack.array."+intToString(count)+"."+fields[fi].type,"stack.array.new","",args))
+                elif compilerPackedGet(writes,v)!=0:
+                    let ctor=compilerPackedGet(writes,v)-1
+                    for fi in 0..len(fields):
+                        sirEmit3(out,b,"void",sirOpStackArrayWrite(),"",slots[fi],sirInstArgGet(arena,ins,1),sirInstArgGet(arena,ctor,fi))
+                elif loaded:
+                    for field in moved:
+                        if sirInstArgGet(arena,field,0)==v:
+                            let slot=slots[fieldIndex[sirInstLiteral(arena,field)]]
+                            let replacement=sirMakeInstructionIDs(out.typeArena,sirInstId(arena,field),sirInstType(arena,field),sirOpStackArrayRead(),[slot,sirInstArgGet(arena,ins,1)],"",[]int{})
+                            compilerPackedPush(out.blocks[b].instructions,replacement)
+                elif compilerPackedGet(fieldReads,v)!=0:
+                    sirEmit0(out,b,"void",sirOpPoll(),"")
+                    continue
+                var replacement=ins
+                if v==id || compilerPackedGet(owners,v)!=0 || loaded || rootRemoved || compilerPackedGet(writes,v)!=0:
+                    replacement=sirMakeInstructionEmpty(out.typeArena,v,"void",sirOpPoll(),"")
+                compilerPackedPush(out.blocks[b].instructions,replacement)
+        if sirVerifyFast(out).ok:
+            return out
+    return f
+
+# Narrow -O2 entry point; the general private-object pipeline remains -O3.
+fn sirPromotePrivateReplacements(f:SIRFunction)->SIRFunction:
+    if len(f.blocks)>48 || f.nextID>384:
+        return f
+    var current=f
+    for round in 0..8:
+        let next=sirReusePrivateStructArray(current)
+        let changed=next.nextID!=current.nextID
+        current=next
+        if !changed:
+            break
+    return current
+
+# Distinct fresh constructors must execute in the same block as their one
+# insertion/replacement. A loop cannot insert the same earlier record twice.
+fn sirReplacementOwner(f:SIRFunction,defs:bytearray,blocks:bytearray,positions:bytearray,owners:bytearray,a:int,use:int,elem:string)->bool:
+    let arena=f.typeArena
+    let ctor=compilerPackedGet(defs,a)-1
+    if ctor<0 || sirInstOp(arena,ctor)!=sirOpScalarObjectNew() || sirInstType(arena,ctor)!=elem || compilerPackedGet(owners,a)!=0:
+        return false
+    if compilerPackedGet(blocks,a)!=compilerPackedGet(blocks,use) || compilerPackedGet(positions,a)>=compilerPackedGet(positions,use):
+        return false
+    compilerPackedSet(owners,a,use+1)
+    return true
+
+# Reverse paths from each scalar use must meet its load before any replacement.
+# The initial partial block is distinct from a later full backedge visit.
+fn sirReplacementReadSafe(f:SIRFunction,blocks:bytearray,positions:bytearray,preds:bytearray,writes:bytearray,use:int)->bool:
+    let arena=f.typeArena
+    let read=sirInstArgGet(arena,use,0)
+    let value=sirInstId(arena,use)
+    let n=len(f.blocks)
+    let seen=bytearray(n*4)
+    var queue:[]int=[compilerPackedGet(blocks,value)]
+    var q=0
+    while q<len(queue):
+        let b=queue[q]
+        let insns=f.blocks[b].instructions
+        var i=compilerPackedLen(insns)-1
+        if q==0:
+            i=compilerPackedGet(positions,value)-1
+        q+=1
+        var stopped=false
+        while i>=0:
+            let v=sirInstId(arena,compilerPackedGet(insns,i))
+            if v==read:
+                stopped=true
+                break
+            if compilerPackedGet(writes,v)!=0:
+                return false
+            i-=1
+        if !stopped:
+            for pred in 0..n:
+                if compilerPackedGet(preds,b*n+pred)!=0 && compilerPackedGet(seen,pred)==0:
+                    compilerPackedSet(seen,pred,1)
+                    push(queue,pred)
+    return true
+
+# Same bounded growable-array proof as reusePrivateStructArray in Go. Retain
+# live iteration/length, native checked lookup, distinct initial objects,
+# and regular scalar setters. Local explicit exception edges fall back.
+fn sirReusePrivateStructArray(f:SIRFunction)->SIRFunction:
+    let arena=f.typeArena
+    let entry=f.blocks[0].instructions
+    var candidates:[]int=[]int{}
+    for i in 0..compilerPackedLen(entry):
+        let ins=compilerPackedGet(entry,i)
+        if sirInstOp(arena,ins)!=sirOpArrayNew() || sirInstArgCount(arena,ins)>32:
+            continue
+        let oi=sirObjectIndex(f.signatures,sirArrayElem(sirInstType(arena,ins)))
+        if oi<0 || !f.signatures.objects[oi].constructible:
+            continue
+        let fields=f.signatures.objects[oi].fields
+        if len(fields)==0 || len(fields)>4:
+            continue
+        var ok=true
+        for field in fields:
+            if field.type!="i64" && field.type!="double" && field.type!="i1":
+                ok=false
+        if ok:
+            push(candidates,ins)
+    if len(candidates)==0:
+        return f
+    let defs=bytearray(f.nextID*4)
+    let blocks=bytearray(f.nextID*4)
+    let positions=bytearray(f.nextID*4)
+    let n=len(f.blocks)
+    let preds=bytearray(n*n*4)
+    for b in 0..n:
+        let block=f.blocks[b]
+        for i in 0..compilerPackedLen(block.instructions):
+            let ins=compilerPackedGet(block.instructions,i)
+            if sirInstOp(arena,ins)==sirOpErrorPending():
+                return f
+            let v=sirInstId(arena,ins)
+            compilerPackedSet(defs,v,ins+1)
+            compilerPackedSet(blocks,v,b)
+            compilerPackedSet(positions,v,i)
+        for target in block.end.targets:
+            compilerPackedSet(preds,target*n+b,1)
+    for obj in candidates:
+        let id=sirInstId(arena,obj)
+        let typ=sirInstType(arena,obj)
+        let elem=sirArrayElem(typ)
+        let fields=f.signatures.objects[sirObjectIndex(f.signatures,elem)].fields
+        let aliases=bytearray(f.nextID*4)
+        compilerPackedSet(aliases,id,1)
+        for block in f.blocks:
+            for i in 0..compilerPackedLen(block.instructions):
+                let ins=compilerPackedGet(block.instructions,i)
+                if sirInstOp(arena,ins)==sirOpRuntimeCall() && sirInstLiteral(arena,ins)=="iterationSequence" && sirInstArgCount(arena,ins)==1 && sirInstArgGet(arena,ins,0)==id && sirInstType(arena,ins)==typ:
+                    compilerPackedSet(aliases,sirInstId(arena,ins),1)
+        let owners=bytearray(f.nextID*4)
+        let writes=bytearray(f.nextID*4)
+        let reads=bytearray(f.nextID*4)
+        var writeCount=0
+        var readCount=0
+        var ok=true
+        for j in 0..sirInstArgCount(arena,obj):
+            if !sirReplacementOwner(f,defs,blocks,positions,owners,sirInstArgGet(arena,obj,j),id,elem):
+                ok=false
+        for block in f.blocks:
+            for i in 0..compilerPackedLen(block.instructions):
+                let ins=compilerPackedGet(block.instructions,i)
+                if sirInstArgCount(arena,ins)==0:
+                    continue
+                let a=sirInstArgGet(arena,ins,0)
+                if compilerPackedGet(aliases,a)==0:
+                    continue
+                let op=sirInstOp(arena,ins)
+                let v=sirInstId(arena,ins)
+                let lit=sirInstLiteral(arena,ins)
+                if op==sirOpRuntimeCall() && lit=="push" && a==id:
+                    if !sirReplacementOwner(f,defs,blocks,positions,owners,sirInstArgGet(arena,ins,1),v,elem):
+                        ok=false
+                elif op==sirOpArrayWrite() && lit=="raw" && a==id:
+                    let owner=sirInstArgGet(arena,ins,2)
+                    if !sirReplacementOwner(f,defs,blocks,positions,owners,owner,v,elem):
+                        ok=false
+                    compilerPackedSet(writes,v,compilerPackedGet(defs,owner))
+                    writeCount+=1
+                elif op==sirOpArrayRead() && lit=="raw":
+                    compilerPackedSet(reads,v,1)
+                    readCount+=1
+        if !ok || writeCount==0 || writeCount>8 || readCount>32:
+            continue
+        var uses:[]int=[]int{}
+        for block in f.blocks:
+            let e=block.end.value
+            if block.end.kind!="br" && e>=0 && e<f.nextID && (compilerPackedGet(aliases,e)!=0 || compilerPackedGet(owners,e)!=0 || compilerPackedGet(reads,e)!=0):
+                ok=false
+            for i in 0..compilerPackedLen(block.instructions):
+                let ins=compilerPackedGet(block.instructions,i)
+                let op=sirInstOp(arena,ins)
+                let v=sirInstId(arena,ins)
+                let lit=sirInstLiteral(arena,ins)
+                for j in 0..sirInstArgCount(arena,ins):
+                    let a=sirInstArgGet(arena,ins,j)
+                    let owner=compilerPackedGet(owners,a)
+                    if owner!=0 && !(owner==v+1 || (j==0 && op==sirOpRoot())):
+                        ok=false
+                    if compilerPackedGet(aliases,a)!=0:
+                        let allowed=j==0 && (op==sirOpRoot() || (op==sirOpArrayRead() && lit=="raw") || (op==sirOpArrayWrite() && lit=="raw" && a==id) || (op==sirOpRuntimeCall() && ((lit=="push" && a==id) || (lit=="iterationSequence" && compilerPackedGet(aliases,v)!=0))) || ((op==sirOpPackedRaw() || op==sirOpRuntimeCall()) && (lit=="len" || lit=="sequenceLen")))
+                        if !allowed:
+                            ok=false
+                    if compilerPackedGet(reads,a)!=0:
+                        let t=sirInstType(arena,ins)
+                        if j==0 && op==sirOpFieldRead() && (t=="i64" || t=="double" || t=="i1"):
+                            push(uses,ins)
+                        elif j!=0 || op!=sirOpRoot():
+                            ok=false
+        if !ok || len(uses)>32:
+            continue
+        for use in uses:
+            if !sirReplacementReadSafe(f,blocks,positions,preds,writes,use):
+                ok=false
+                break
+        if !ok:
+            continue
+        let removed=bytearray(f.nextID*4)
+        for b in 0..n:
+            let insns=f.blocks[b].instructions
+            for i in 0..compilerPackedLen(insns):
+                let v=sirInstId(arena,compilerPackedGet(insns,i))
+                let def=compilerPackedGet(writes,v)-1
+                if def>=0:
+                    compilerPackedSet(removed,sirInstId(arena,def),1)
+        let out=sirNewSameSignature(f)
+        out.nextID=f.nextID
+        while len(out.blocks)<n:
+            sirAddBlock(out)
+        for b in 0..n:
+            let block=f.blocks[b]
+            out.blocks[b].end=block.end
+            for i in 0..compilerPackedLen(block.instructions):
+                let ins=compilerPackedGet(block.instructions,i)
+                let v=sirInstId(arena,ins)
+                let def=compilerPackedGet(writes,v)-1
+                var replacement=ins
+                if def>=0:
+                    let old=sirEmit2(out,b,elem,sirOpArrayRead(),"raw",sirInstArgGet(arena,ins,0),sirInstArgGet(arena,ins,1))
+                    sirEmit1(out,b,"void",sirOpRoot(),"",old)
+                    for fi in 0..len(fields):
+                        sirEmit2(out,b,"void",sirOpScalarFieldWrite(),fields[fi].name,old,sirInstArgGet(arena,def,fi))
+                    replacement=sirMakeInstructionEmpty(out.typeArena,v,"void",sirOpPoll(),"")
+                elif compilerPackedGet(removed,v)!=0 || (sirInstOp(arena,ins)==sirOpRoot() && compilerPackedGet(removed,sirInstArgGet(arena,ins,0))!=0):
+                    replacement=sirMakeInstructionEmpty(out.typeArena,v,"void",sirOpPoll(),"")
+                compilerPackedPush(out.blocks[b].instructions,replacement)
+        if sirVerifyFast(out).ok:
+            return out
+    return f
 
 # Bounded managed arrays use independent traced slots, never stack V pointers.
 fn sirPromoteTracedArray(f: SIRFunction) -> SIRFunction:

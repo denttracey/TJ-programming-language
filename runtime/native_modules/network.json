@@ -1,0 +1,297 @@
+[
+  {
+    "name": "tcpConnectTimeout",
+    "symbol": "tj_tcp_connect_timeout",
+    "returns": "int",
+    "params": [
+      "string",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "tcpConnect",
+    "symbol": "tj_tcp_connect",
+    "returns": "int",
+    "params": [
+      "string",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "tcpPollMany",
+    "symbol": "tj_tcp_poll_many",
+    "returns": "[]int",
+    "params": [
+      "[]int",
+      "[]int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "tcpConnectStart",
+    "symbol": "tj_tcp_connect_start",
+    "returns": "int",
+    "params": [
+      "string",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "tcpConnectStatus",
+    "symbol": "tj_tcp_connect_status",
+    "returns": "int",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "udpExchangeHex",
+    "symbol": "tj_udp_exchange_hex",
+    "returns": "string",
+    "params": [
+      "string",
+      "int",
+      "string",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true
+  },
+  {
+    "name": "httpsGetHex",
+    "symbol": "tj_https_get_hex",
+    "returns": "string",
+    "params": [
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "httpsGetHexWithAgent",
+    "symbol": "tj_https_get_hex_with_agent",
+    "returns": "string",
+    "params": [
+      "string",
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "httpsGetRaw",
+    "symbol": "tj_https_get_raw",
+    "returns": "[]any",
+    "params": [
+      "string",
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "tcpSendSomeBytes",
+    "symbol": "tj_tcp_send_some_bytes",
+    "returns": "int",
+    "params": [
+      "int",
+      "bytes|bytearray",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "tcpRecvInto",
+    "symbol": "tj_tcp_recv_into",
+    "returns": "int",
+    "params": [
+      "int",
+      "bytearray",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "tcpSendBytes",
+    "symbol": "tj_tcp_send_bytes",
+    "returns": "bool",
+    "params": [
+      "int",
+      "bytes|bytearray"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "tcpRecvBytes",
+    "symbol": "tj_tcp_recv_bytes",
+    "returns": "bytes",
+    "params": [
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "tcpSendHex",
+    "symbol": "tj_tcp_send_hex",
+    "returns": "bool",
+    "params": [
+      "int",
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "tcpRecvHex",
+    "symbol": "tj_tcp_recv_hex",
+    "returns": "string",
+    "params": [
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "tcpPollReadable",
+    "symbol": "tj_tcp_poll_readable",
+    "returns": "int",
+    "params": [
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "tcpClose",
+    "symbol": "tj_tcp_close",
+    "returns": "bool",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "netJobStart",
+    "symbol": "tj_net_job_start",
+    "returns": "int",
+    "params": [
+      "int",
+      "string",
+      "int",
+      "string",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "netJobPoll",
+    "symbol": "tj_net_job_poll",
+    "returns": "string",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "netJobCancel",
+    "symbol": "tj_net_job_cancel",
+    "returns": "bool",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "tcpListenLocal",
+    "symbol": "tj_tcp_listen_local",
+    "returns": "int",
+    "params": [
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "tcpAcceptReady",
+    "symbol": "tj_tcp_accept_ready",
+    "returns": "int",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  },
+  {
+    "name": "tcpLocalPort",
+    "symbol": "tj_tcp_local_port",
+    "returns": "int",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "strict": true,
+    "throws": true
+  }
+]

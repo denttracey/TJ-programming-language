@@ -80,6 +80,8 @@ func RuntimeResult(name string, args []Type) Type {
 		switch name {
 		case "mapGet":
 			return MapElem(args[0])
+		case "pop", "removeAt":
+			return ArrayElem(args[0])
 		case "mapKeys":
 			return ArrayType(MapKey(args[0]))
 		case "iterationSequence":
@@ -104,7 +106,7 @@ func RuntimeResult(name string, args []Type) Type {
 }
 func RuntimeOperandType(name string, args []Type, index int) Type {
 	if index > 0 && len(args) > 0 {
-		if (name == "mapGet" || name == "mapHas") && index == 1 {
+		if (name == "mapGet" || name == "mapHas" || name == "mapDelete") && index == 1 {
 			return MapKey(args[0])
 		}
 		if name == "mapGet" && index == 2 {
@@ -146,11 +148,13 @@ func VerifyRuntimeCall(name string, result Type, args []Type) bool {
 	switch name {
 	case "push":
 		return len(args) == 2 && ArrayElem(args[0]) != "" && StorageType(ArrayElem(args[0])) == args[1]
-	case "mapGet", "mapHas":
+	case "pop", "removeAt":
+		return len(args) > 0 && ArrayElem(args[0]) != "" && (name == "pop" || args[1] == BoxType(Int))
+	case "mapGet", "mapHas", "mapDelete":
 		if len(args) < 2 || MapElem(args[0]) == "" || StorageType(MapKey(args[0])) != args[1] {
 			return false
 		}
-		return name == "mapHas" || (len(args) == 3 && StorageType(MapElem(args[0])) == args[2])
+		return name != "mapGet" || (len(args) == 3 && StorageType(MapElem(args[0])) == args[2])
 	case "mapKeys":
 		return len(args) == 1 && MapKey(args[0]) != ""
 	case "iterationSequence":

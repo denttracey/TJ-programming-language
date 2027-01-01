@@ -1,3 +1,4 @@
+import "native/concurrency"
 # A bounded native mailbox for one concrete payload type.
 namespace concurrency
 

@@ -737,7 +737,28 @@ static V *tj_bytes_owned(unsigned char *p, size_t n) {
     v->x.bytes = (Bytes){p, n, n};
     return v;
 }
+/* Immutable ordinary-mode copies own their payload in one atomic object.
+ * The interior pointer never needs independent tracing or freeing. */
+static V *tj_bytes_inline(size_t n) {
+    if (n > SIZE_MAX - sizeof(V) - 1)
+        return NULL;
+    V *v = tj_heap_atomic(sizeof(V) + (n ? n : 1));
+    if (!v)
+        return NULL;
+    v->tag = Y;
+    v->x.bytes = (Bytes){(unsigned char *)(v + 1), n, n};
+    ((TJHeap *)v - 1)->h.layout = tj_value_layouts[Y];
+    return v;
+}
 static V *tj_bytes_copy(const unsigned char *p, size_t n) {
+    if (tj_compact_values && !tj_compiler_process) {
+        V *v = tj_bytes_inline(n);
+        if (!v)
+            return tj_throw(tj_string("bytes allocation failed"));
+        if (n)
+            memcpy(v->x.bytes.p, p, n);
+        return v;
+    }
     unsigned char *q = tj_heap_atomic(n ? n : 1);
     if (!q)
         return tj_throw(tj_string("bytes allocation failed"));
@@ -788,7 +809,7 @@ V *tj_bytearray_i64(long long n) {
     if (n < 0 || (uint64_t)n > TJ_BYTEARRAY_LIMIT)
         return tj_buffer_error();
     size_t z = (size_t)n;
-    if (tj_compiler_r6_vectors && tj_compact_values && z <= 64) {
+    if ((tj_compiler_r6_vectors || !tj_compiler_process) && tj_compact_values && z <= 64) {
         size_t cap = z < 16 ? 16 : z;
         V *v = tj_vector_inline(Z, cap);
         v->x.bytes = (Bytes){(unsigned char *)(v + 1), z, cap};
@@ -977,6 +998,51 @@ V *tj_buffer_extend(V *x, V *y) {
     memmove(x->x.bytes.p + n, y->x.bytes.p, m);
     x->x.bytes.n = n + m;
     return tj_bool(1);
+}
+
+/* Append a checked source span directly, with no intermediate bytes object.
+ * Ordered pair locking also handles self-append and shared mutable sources. */
+V *tj_buffer_extend_range_raw(V *x, V *y, long long offset, long long count) {
+    if (!x || x->tag != Z || !tj_is_binary(y) || offset < 0 || count < 0)
+        return tj_buffer_error();
+    int guard = tj_parallel_mode;
+    int pair = y->tag == Z;
+    if (guard) {
+        if (pair)
+            tj_object_pair_enter(x, y);
+        else
+            tj_object_enter(x);
+    }
+    size_t old = x->x.bytes.n;
+    int ok = (uint64_t)offset <= y->x.bytes.n && (uint64_t)count <= y->x.bytes.n - (size_t)offset &&
+             (uint64_t)count <= TJ_BYTEARRAY_LIMIT - old;
+    if (ok && count) {
+        ok = tj_buffer_reserve(x, old + (size_t)count);
+        if (ok) {
+            memmove(x->x.bytes.p + old, y->x.bytes.p + offset, (size_t)count);
+            x->x.bytes.n = old + (size_t)count;
+        }
+    }
+    if (guard) {
+        if (pair)
+            tj_object_pair_leave(x, y);
+        else
+            tj_object_leave(x);
+    }
+    return ok ? tj_bool(1) : tj_buffer_error();
+}
+/* Internal fusion of extend(bytesSlice(...)): preserve the slice diagnostic
+ * before checking the destination. The source is immutable bytes. */
+V *tj_buffer_extend_slice_raw(V *x, V *y, long long offset, long long count) {
+    if (!y || y->tag != Y || offset < 0 || count < 0 || (uint64_t)offset > y->x.bytes.n ||
+        (uint64_t)count > y->x.bytes.n - (size_t)offset)
+        return tj_throw(tj_string("bytes slice out of range"));
+    return tj_buffer_extend_range_raw(x, y, offset, count);
+}
+V *tj_buffer_extend_range(V *x, V *y, V *offset, V *count) {
+    if (!offset || offset->tag != I || offset->x.i < 0 || !tj_buffer_size(count))
+        return tj_buffer_error();
+    return tj_buffer_extend_range_raw(x, y, offset->x.i, count->x.i);
 }
 
 static const char *tj_html_entity(unsigned char ch, size_t *length) {
@@ -2683,12 +2749,71 @@ V *tj_bytes_concat(V *x, V *y) {
     size_t n = x->x.bytes.n, m = y->x.bytes.n;
     if (m > SIZE_MAX - n)
         return tj_throw(tj_string("bytes too large"));
+    if (tj_compact_values && !tj_compiler_process) {
+        V *v = tj_bytes_inline(n + m);
+        if (!v)
+            return tj_throw(tj_string("bytes allocation failed"));
+        if (n)
+            memcpy(v->x.bytes.p, x->x.bytes.p, n);
+        if (m)
+            memcpy(v->x.bytes.p + n, y->x.bytes.p, m);
+        return v;
+    }
     unsigned char *p = tj_heap_atomic(n + m ? n + m : 1);
     if (!p)
         return tj_throw(tj_string("bytes allocation failed"));
     memcpy(p, x->x.bytes.p, n);
     memcpy(p + n, y->x.bytes.p, m);
     return tj_bytes_owned(p, n + m);
+}
+V *tj_string_concat3(V *a, V *b, V *c) {
+    if (!a || !b || !c || a->tag != S || b->tag != S || c->tag != S)
+        return tj_throw(tj_string("expected string"));
+    size_t n = a->text_len, m = b->text_len, k = c->text_len;
+    if (n > SIZE_MAX - m - 1 || k > SIZE_MAX - n - m - 1)
+        return tj_throw(tj_string("string too large"));
+    size_t total = n + m + k;
+    if (tj_compiler_r4_cache && total <= 64) {
+        char text[64];
+        memcpy(text, a->x.s, n);
+        memcpy(text + n, b->x.s, m);
+        memcpy(text + n + m, c->x.s, k);
+        return tj_string_copy(text, total);
+    }
+    V *v = tj_compact_values ? tj_string_buffer(total) : NULL;
+    char *p = tj_compact_values ? v->x.s : tj_heap_atomic(total + 1);
+    if (!p)
+        return tj_throw(tj_string("string allocation failed"));
+    memcpy(p, a->x.s, n);
+    memcpy(p + n, b->x.s, m);
+    memcpy(p + n + m, c->x.s, k + 1);
+    return tj_compact_values ? v : tj_string_owned(p, total);
+}
+V *tj_bytes_concat3(V *a, V *b, V *c) {
+    if (!tj_binary_pair(a, b) || !tj_binary_pair(b, c))
+        return tj_throw(tj_string("expected bytes"));
+    size_t n = a->x.bytes.n, m = b->x.bytes.n, k = c->x.bytes.n;
+    if (m > SIZE_MAX - n || k > SIZE_MAX - n - m)
+        return tj_throw(tj_string("bytes too large"));
+    size_t total = n + m + k;
+    int compact = tj_compact_values && !tj_compiler_process;
+    V *v = compact ? tj_bytes_inline(total) : NULL;
+    unsigned char *p = compact ? (v ? v->x.bytes.p : NULL) : tj_heap_atomic(total ? total : 1);
+    if (!p)
+        return tj_throw(tj_string("bytes allocation failed"));
+    if (n)
+        memcpy(p, a->x.bytes.p, n);
+    if (m)
+        memcpy(p + n, b->x.bytes.p, m);
+    if (k)
+        memcpy(p + n + m, c->x.bytes.p, k);
+    return compact ? v : tj_bytes_owned(p, total);
+}
+V *tj_bytes_slice_decode_raw(V *x, long long offset, long long count) {
+    if (!x || x->tag != Y || offset < 0 || count < 0 || (uint64_t)offset > x->x.bytes.n ||
+        (uint64_t)count > x->x.bytes.n - (size_t)offset)
+        return tj_throw(tj_string("bytes slice out of range"));
+    return tj_string_copy((const char *)x->x.bytes.p + offset, (size_t)count);
 }
 V *tj_bytes_decode(V *x) {
     if (x->tag != Y)

@@ -16,6 +16,9 @@ SITES = {'mutate': (2, 1), 'overwrite': (2, 2), 'aliasMutate': (2, 1),
          'badWrite': (2, 1), 'stringWrite': (2, 1), 'branchWrite': (2, 1),
          'escapeWrite': (0, 1)}
 STACK_CHECKS = ('dynamicWrite', 'badWrite', 'branchWrite')
+# The only non-proven accesses are a variable subscript and the literal 8
+# into a two-element array. All other fixed stack indices are in range.
+STACK_GUARDS = {'dynamicWrite': 1, 'badWrite': 1}
 # The strict private-object pass can eliminate nonescaping arrays locally or
 # promote checked accesses to stack slots. Loop-local and escaping arrays
 # retain storage; raw private entry arrays now use the same checked
@@ -58,8 +61,9 @@ with tempfile.TemporaryDirectory(prefix='tj-array-mutation-') as d:
                     assert not re.search(r'\bcall [^\n]*@tj_(?:array_(?:\w+_)?fixed|(?:parallel_)?(?:setindex|index(?:_int)?)|array_(?:set|index)_\w+_raw)\(', body), (context, body)
                     if not reference and (raw == '1' or name in STACK_CHECKS):
                         assert re.search(r'alloca \[3 x i64\]', body), (context, body)
-                        assert calls(body, 'tj_check_array_bounds') == reads + writes, (context, body)
-                        assert calls(body, 'tj_has_error') >= reads + writes, (context, body)
+                        guards = STACK_GUARDS.get(name, 0)
+                        assert calls(body, 'tj_check_array_bounds') == guards, (context, body)
+                        assert calls(body, 'tj_has_error') >= guards, (context, body)
                     continue
                 if raw == '1' and not reference:
                     check_retained(body, 'tj_array_int_fixed', 'tj_array_set_int_raw',

@@ -1,3 +1,4 @@
+import "native/archive"
 # Common in-memory archive entries. Archive names are portable relative paths.
 namespace archive
 

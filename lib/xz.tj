@@ -1,3 +1,4 @@
+import "native/archive"
 # .xz stream, block and index framing. Supports a single LZMA2 filter and
 # the standard none, CRC-32, CRC-64 and SHA-256 block checks.
 namespace xz

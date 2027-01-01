@@ -69,4 +69,12 @@ fn main():
     webfeatures::appendEscapedHtml(buffer,"<&",15)
     if buffer.freeze().decode()!="prefix&lt;&amp;":
         throw "exact HTML output limit"
+    webmvt::add(engine,"scalar","{{.}}")
+    let scalar=json::parse("  -0.25e+2 \t".encode())
+    if webmvt::render(engine,webmvt::Page{status:200,template:"scalar",layout:"",model:scalar}).body.decode()!="  -0.25e+2 \t":
+        throw "MVT scalar lexeme changed"
+    webmvt::add(engine,"repeated","{{a.name}}/{{a.name}}/{{#if flag}}{{missing}}{{else}}{{n}}/{{b}}{{/if}}")
+    let repeated=json::parse("{\"a\":{\"name\":\"<x>\"},\"flag\":false,\"n\":1e+2,\"b\":true,\"unused\":[1,2,3]}".encode())
+    if webmvt::render(engine,webmvt::Page{status:200,template:"repeated",layout:"",model:repeated}).body.decode()!="&lt;x&gt;/&lt;x&gt;/1e+2/true":
+        throw "MVT lazy scopes or raw lexemes"
     println("MVT PASS")

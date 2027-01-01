@@ -1,3 +1,4 @@
+import "native/concurrency"
 struct PrivatePair:
     x: int
     y: int

@@ -1,3 +1,4 @@
+import "native/concurrency"
 fn deep0(x: any) -> bool:
     return deep1(x)
 fn deep1(x: any) -> bool:

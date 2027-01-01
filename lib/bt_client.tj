@@ -1,3 +1,6 @@
+import "native/crypto"
+import "native/network"
+import "native/bittorrent"
 # End-to-end BitTorrent v1 download coordinator.
 # This first CLI workflow supports .torrent files and compact IPv4 peers.
 import "bittorrent"

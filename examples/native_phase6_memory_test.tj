@@ -1,3 +1,4 @@
+import "native/concurrency"
 # Constant divisors may use LLVM's native signed operations only when safe.
 fn scalarStep(n: int) -> int:
     return n / 7 + n % 13

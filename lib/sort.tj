@@ -1,29 +1,195 @@
-# In-place ascending heapsort for ordered element types.
-# O(n log n) comparisons, no auxiliary array, not stable.
+# Stable in-place rotation merge sort: no auxiliary array.
+# O(log n) recursion depth and O(n log^2 n) worst-case moves.
 namespace sort
 
-private fn sift[T](items: []T, start: int, end: int):
-    var root = start
-    while root < end / 2:
-        var child = root * 2 + 1
-        if child + 1 < end && items[child] < items[child + 1]:
-            child += 1
-        if !(items[root] < items[child]):
+private fn reverse[T](items: []T, first: int, end: int):
+    var lo = first
+    var hi = end
+    while lo < hi:
+        hi -= 1
+        if lo >= hi:
             return
-        let item = items[root]
-        items[root] = items[child]
-        items[child] = item
-        root = child
+        let tmp = items[lo]
+        items[lo] = items[hi]
+        items[hi] = tmp
+        lo += 1
 
+private fn rotate[T](items: []T, first: int, middle: int, end: int):
+    if first == middle || middle == end:
+        return
+    sort::reverse[T](items,first,middle)
+    sort::reverse[T](items,middle,end)
+    sort::reverse[T](items,first,end)
+
+private fn merge[T](items: []T, first: int, middle: int, end: int):
+    if first >= middle || middle >= end || !(items[middle] < items[middle-1]):
+        return
+    if end-first == 2:
+        let tmp = items[first]
+        items[first] = items[middle]
+        items[middle] = tmp
+        return
+    var left = first
+    var right = middle
+    if middle-first > end-middle:
+        left = first + (middle-first)/2
+        var lo = middle
+        var hi = end
+        while lo < hi:
+            let at = lo + (hi-lo)/2
+            if items[at] < items[left]:
+                lo = at+1
+            else:
+                hi = at
+        right = lo
+    else:
+        right = middle + (end-middle)/2
+        var lo = first
+        var hi = middle
+        while lo < hi:
+            let at = lo + (hi-lo)/2
+            if items[right] < items[at]:
+                hi = at
+            else:
+                lo = at+1
+        left = lo
+    sort::rotate[T](items,left,middle,right)
+    let split = left + (right-middle)
+    sort::merge[T](items,first,left,split)
+    sort::merge[T](items,split,right,end)
+
+fn ascendingInPlace[T](items: []T):
+    let n = len(items)
+    var width = 1
+    while width < n:
+        var first = 0
+        while first < n-width:
+            let middle = first+width
+            var end = n
+            if width < n-middle:
+                end = middle+width
+            sort::merge[T](items,first,middle,end)
+            first = end
+        if width >= n-width:
+            return
+        width *= 2
+
+private fn mergeBy[T](items: []T, first: int, middle: int, end: int, less: Callable[T,T,bool]):
+    if first >= middle || middle >= end || !(less.call(items[middle],items[middle-1])):
+        return
+    if end-first == 2:
+        let tmp = items[first]
+        items[first] = items[middle]
+        items[middle] = tmp
+        return
+    var left = first
+    var right = middle
+    if middle-first > end-middle:
+        left = first + (middle-first)/2
+        var lo = middle
+        var hi = end
+        while lo < hi:
+            let at = lo + (hi-lo)/2
+            if less.call(items[at],items[left]):
+                lo = at+1
+            else:
+                hi = at
+        right = lo
+    else:
+        right = middle + (end-middle)/2
+        var lo = first
+        var hi = middle
+        while lo < hi:
+            let at = lo + (hi-lo)/2
+            if less.call(items[right],items[at]):
+                hi = at
+            else:
+                lo = at+1
+        left = lo
+    sort::rotate[T](items,left,middle,right)
+    let split = left + (right-middle)
+    sort::mergeBy[T](items,first,left,split,less)
+    sort::mergeBy[T](items,split,right,end,less)
+
+fn ascendingByInPlace[T](items: []T, less: Callable[T,T,bool]):
+    let n = len(items)
+    var width = 1
+    while width < n:
+        var first = 0
+        while first < n-width:
+            let middle = first+width
+            var end = n
+            if width < n-middle:
+                end = middle+width
+            sort::mergeBy[T](items,first,middle,end,less)
+            first = end
+        if width >= n-width:
+            return
+        width *= 2
+
+
+# Stable buffered merge sort. One scratch array is reused across all runs;
+# equal keys always come from the left run first. No object cloning.
 fn ascending[T](items: []T):
-    var start = len(items) / 2
-    while start > 0:
-        start -= 1
-        sort::sift[T](items, start, len(items))
-    var end = len(items)
-    while end > 1:
-        end -= 1
-        let item = items[0]
-        items[0] = items[end]
-        items[end] = item
-        sort::sift[T](items, 0, end)
+    let n=len(items)
+    if n<2:
+        return
+    let scratch:[]T=[]
+    for item in items:
+        push(scratch,item)
+    var width=1
+    while width<n:
+        var first=0
+        while first<n-width:
+            let middle=first+width
+            var end=n
+            if width<n-middle:
+                end=middle+width
+            if items[middle]<items[middle-1]:
+                for k in first..end:
+                    scratch[k]=items[k]
+                var left=first
+                var right=middle
+                for k in first..end:
+                    if right>=end || (left<middle && !(scratch[right]<scratch[left])):
+                        items[k]=scratch[left]
+                        left+=1
+                    else:
+                        items[k]=scratch[right]
+                        right+=1
+            first=end
+        if width>=n-width:
+            return
+        width*=2
+
+fn ascendingBy[T](items: []T, less: Callable[T,T,bool]):
+    let n=len(items)
+    if n<2:
+        return
+    let scratch:[]T=[]
+    for item in items:
+        push(scratch,item)
+    var width=1
+    while width<n:
+        var first=0
+        while first<n-width:
+            let middle=first+width
+            var end=n
+            if width<n-middle:
+                end=middle+width
+            if less.call(items[middle],items[middle-1]):
+                for k in first..end:
+                    scratch[k]=items[k]
+                var left=first
+                var right=middle
+                for k in first..end:
+                    if right>=end || (left<middle && !less.call(scratch[right],scratch[left])):
+                        items[k]=scratch[left]
+                        left+=1
+                    else:
+                        items[k]=scratch[right]
+                        right+=1
+            first=end
+        if width>=n-width:
+            return
+        width*=2

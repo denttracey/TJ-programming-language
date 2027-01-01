@@ -1,3 +1,5 @@
+import "native/concurrency"
+import "native/network"
 # Host passes inherited socketpair endpoints. Each task waits on duplicate
 # read interests, an ignored descriptor, and a zero-interest descriptor.
 struct ReactorJob:

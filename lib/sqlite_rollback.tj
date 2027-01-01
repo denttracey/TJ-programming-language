@@ -1,3 +1,6 @@
+import "native/crypto"
+import "native/filesystem"
+import "native/sqlite"
 # SQLite DELETE-mode journal for the bounded TJ pager.
 import "lib/sqlite"
 import "lib/sqlite_wal"

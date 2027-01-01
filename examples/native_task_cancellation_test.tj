@@ -1,3 +1,4 @@
+import "native/concurrency"
 fn cancellable(ready: int) -> int:
     let retained = []string{"live"}
     channelSend(ready, 1)

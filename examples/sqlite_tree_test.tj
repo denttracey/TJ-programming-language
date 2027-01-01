@@ -1,3 +1,4 @@
+import "native/sqlite"
 import "lib/sqlite"
 
 fn main():

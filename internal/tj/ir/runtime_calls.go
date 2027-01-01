@@ -186,7 +186,7 @@ func (f *Function) ExtendedGraph() bool {
 				return true
 			}
 			switch in.Op {
-			case IntegerCast, FixedBinary, FixedText, RuntimeCall, Unbox, Widen, RawPacked, StringBinary, DynamicEq, TaskSpawn, ErrorPending, TakeError, RaiseError, TypeCast:
+			case IntegerCast, FixedBinary, FixedText, RuntimeCall, Unbox, Widen, RawPacked, StringBinary, DynamicEq, TaskSpawn, FFIHandler, ErrorPending, TakeError, RaiseError, TypeCast:
 				return true
 			}
 		}
@@ -211,7 +211,7 @@ func RawMapCall(name string, t Type) string {
 }
 func RawScalarCall(name string) bool {
 	switch name {
-	case "bytearray.length", "bytearray.reserve", "bytearray.append", "bytearray.consume", "bytearray.readAt", "bytearray.writeAt", "mapInt":
+	case "bytearray.length", "bytearray.reserve", "bytearray.append", "bytearray.consume", "bytearray.readAt", "bytearray.writeAt", "bytearray.extendRange", "mapInt":
 		return true
 	}
 	return false
@@ -230,6 +230,16 @@ func RawPackedSpec(name string) (string, Type) {
 		return "tj_buffer_read_at_raw", Bytes
 	case "bytearray.writeAt":
 		return "tj_buffer_write_at_raw", BoxType(Bool)
+	case "bytearray.extendRange":
+		return "tj_buffer_extend_range_raw", BoxType(Bool)
+	case "bufferExtendSlice":
+		return "tj_buffer_extend_slice_raw", BoxType(Bool)
+	case "sliceDecode":
+		return "tj_bytes_slice_decode_raw", String
+	case "concat3String":
+		return "tj_string_concat3", String
+	case "concat3Bytes":
+		return "tj_bytes_concat3", Bytes
 	case "mapInt":
 		return "tj_map_int_i64", Int
 	case "mapHasInt":
@@ -293,6 +303,15 @@ func RawPackedSpec(name string) (string, Type) {
 	return "", ""
 }
 func VerifyRawPacked(name string, result Type, args []Type) bool {
+	switch name {
+	case "bufferExtendSlice":
+		return result == BoxType(Bool) && len(args) == 4 && args[0] == ByteArray && args[1] == Bytes && args[2] == Int && args[3] == Int
+	case "sliceDecode":
+		return result == String && len(args) == 3 && args[0] == Bytes && args[1] == Int && args[2] == Int
+	case "concat3String", "concat3Bytes":
+		_, t := RawPackedSpec(name)
+		return result == t && len(args) == 3 && args[0] == t && args[1] == t && args[2] == t
+	}
 	if strings.HasPrefix(name, "arrayPushRaw_") {
 		return len(args) == 2 && result == Unit && ScalarType(args[1]) && ArrayElem(args[0]) == args[1] && name == "arrayPushRaw_"+Accessor(args[1])
 	}

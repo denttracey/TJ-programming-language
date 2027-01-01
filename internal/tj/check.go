@@ -1082,6 +1082,25 @@ func (c *checker) expr(e Expr) (string, error) {
 		if f, ok := x.F.(Field); ok {
 			recvType, recvErr := c.expr(f.X)
 			if recvErr == nil {
+				if strings.HasPrefix(recvType, "[]") && (f.N == "pop" || f.N == "removeAt") {
+					expected := 0
+					if f.N == "removeAt" {
+						expected = 1
+					}
+					if len(x.Args) != expected {
+						return "", diag(x.At(), "%s argument count mismatch", f.N)
+					}
+					if expected == 1 {
+						t, err := c.expr(x.Args[0])
+						if err != nil {
+							return "", err
+						}
+						if c.types.intern(t) != c.types.intern("int") {
+							return "", diag(x.At(), "array index must be int")
+						}
+					}
+					return recvType[2:], nil
+				}
 				if m, ok := lookupBinaryMethod(recvType, f.N); ok {
 					if len(x.Args) != len(m.args) {
 						return "", diag(x.At(), "wrong argument count for %s.%s", recvType, f.N)
@@ -1230,6 +1249,11 @@ func (c *checker) expr(e Expr) (string, error) {
 			}
 			_ = cl
 			return fname, nil
+		}
+		if collectionCallName(fname) {
+			if f, ok := c.funcs[fname]; ok {
+				return c.checkNamedCall(x, fname, f)
+			}
 		}
 		if fname == "iterationSequence" {
 			if len(x.Args) != 1 {
@@ -1386,6 +1410,19 @@ func (c *checker) expr(e Expr) (string, error) {
 			return spec.ret, nil
 		}
 		switch fname {
+		case "ffiHandler":
+			if len(x.Args) != 1 {
+				return "", diag(x.At(), "ffiHandler expects a named fn(values: []any) -> any")
+			}
+			target, ok := x.Args[0].(Name)
+			if !ok {
+				return "", diag(x.At(), "ffiHandler requires a named function")
+			}
+			sig, ok := c.funcs[target.S]
+			if !ok || len(sig.params) != 1 || c.types.spelling(sig.params[0]) != "[]any" || c.types.spelling(sig.ret) != "any" {
+				return "", diag(x.At(), "ffiHandler requires fn(values: []any) -> any")
+			}
+			return "any", nil
 		case "spawn":
 			if len(x.Args) != 2 {
 				return "", diag(x.At(), "spawn expects (named worker, argument)")
@@ -1457,22 +1494,31 @@ func (c *checker) expr(e Expr) (string, error) {
 		if !ok {
 			return "", diag(x.At(), "unknown function '%s'", n.S)
 		}
-		implicit := 0
-		if len(x.Args)+implicit != len(f.params) {
-			return "", diag(x.At(), "function '%s' expects %d arguments, got %d", fname, len(f.params)-implicit, len(x.Args))
-		}
-		for i, a := range x.Args {
-			t, er := c.expr(a)
-			if er != nil {
-				return "", er
-			}
-			if !c.assignableExpr(c.types.spelling(f.params[i+implicit]), t, a) {
-				return "", diag(a.At(), "argument %d of %s expects %s, got %s", i+1, fname, c.types.spelling(f.params[i+implicit]), t)
-			}
-		}
-		return c.types.spelling(f.ret), nil
+		return c.checkNamedCall(x, fname, f)
 	}
 	return "any", nil
+}
+
+// User declarations with the collection intrinsic names take precedence.
+func collectionCallName(name string) bool {
+	return name == "pop" || name == "removeAt" || name == "mapDelete"
+}
+
+func (c *checker) checkNamedCall(x Call, fname string, f signature) (string, error) {
+	implicit := 0
+	if len(x.Args)+implicit != len(f.params) {
+		return "", diag(x.At(), "function '%s' expects %d arguments, got %d", fname, len(f.params)-implicit, len(x.Args))
+	}
+	for i, a := range x.Args {
+		t, er := c.expr(a)
+		if er != nil {
+			return "", er
+		}
+		if !c.assignableExpr(c.types.spelling(f.params[i+implicit]), t, a) {
+			return "", diag(a.At(), "argument %d of %s expects %s, got %s", i+1, fname, c.types.spelling(f.params[i+implicit]), t)
+		}
+	}
+	return c.types.spelling(f.ret), nil
 }
 func stringsHasPrefix(s, p string) bool { return len(s) >= len(p) && s[:len(p)] == p }
 

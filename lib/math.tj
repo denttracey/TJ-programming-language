@@ -1,3 +1,5 @@
+import "native/crypto"
+import "native/math"
 # Native binary64 mathematics; constants are functions (TJ has no module globals).
 namespace math
 

@@ -1,3 +1,4 @@
+import "native/filesystem"
 import "lib/bt_discovery"
 fn main():
     let path = arg(0)

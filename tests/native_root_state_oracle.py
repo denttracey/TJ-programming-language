@@ -19,7 +19,8 @@ def oracle(blocks, slots):
         todo.extend((target,live) for target in targets)
     return True
 
-SOURCE='''import "MODEL"
+SOURCE='''import "native/filesystem"
+import "MODEL"
 fn main():
     var count=0
     for line in split(readBytes("DATA").decode(),"\\n"):

@@ -1,3 +1,4 @@
+import "native/concurrency"
 # Native OS tasks with cooperative managed execution. Roots of parked threads,
 # arguments, results, and error state must survive collection by other tasks.
 fn worker(values: []int) -> int:

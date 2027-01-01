@@ -1,3 +1,5 @@
+import "native/concurrency"
+import "native/process"
 import "lib/child"
 
 fn main():

@@ -465,7 +465,9 @@ static void tj_publish_values(V *const *roots, size_t count) {
                 for (int i = 0; !v->x.a.kind && i < v->x.a.n; i++)
                     todo[n++] = v->x.a.a[i];
             } else if (v->tag == M) {
-                for (int i = 0; i < v->x.m.n; i++) {
+                for (int i = 0; i < v->x.m.used; i++) {
+                    if (!v->x.m.k[i])
+                        continue;
                     todo[n++] = v->x.m.k[i];
                     todo[n++] = v->x.m.v[i];
                 }
@@ -1040,10 +1042,13 @@ static void sb_value(StrBuf *b, V *v, int nested, int depth) {
         }
         sb_add(b, "]");
         break;
-    case M:
+    case M: {
         sb_add(b, "{");
-        for (int i = 0; i < v->x.m.n; i++) {
-            if (i)
+        int emitted = 0;
+        for (int i = 0; i < v->x.m.used; i++) {
+            if (!v->x.m.k[i])
+                continue;
+            if (emitted++)
                 sb_add(b, ", ");
             sb_value(b, v->x.m.k[i], 1, depth + 1);
             sb_add(b, ": ");
@@ -1051,6 +1056,7 @@ static void sb_value(StrBuf *b, V *v, int nested, int depth) {
         }
         sb_add(b, "}");
         break;
+    }
     case O:
         sb_add(b, v->x.o.type ? v->x.o.type : "Object");
         sb_add(b, "{");
@@ -1390,7 +1396,9 @@ V *tj_compiler_seal_graph(V *root) {
             for (int i = 0; !v->x.a.kind && i < v->x.a.n; i++)
                 todo[n++] = v->x.a.a[i];
         } else if (v->tag == M) {
-            for (int i = 0; i < v->x.m.n; i++) {
+            for (int i = 0; i < v->x.m.used; i++) {
+                if (!v->x.m.k[i])
+                    continue;
                 todo[n++] = v->x.m.k[i];
                 todo[n++] = v->x.m.v[i];
             }
@@ -1525,34 +1533,94 @@ static uint64_t map_hash(V *k) {
     h *= UINT64_C(0xc4ceb9fe1a85ec53);
     return (h ^ (h >> 33)) ^ tj_map_seed[1];
 }
-static int map_rehash(Map *m, int cap) {
-    if (cap <= 0 || (cap & (cap - 1)) || (size_t)cap > SIZE_MAX / sizeof(int))
-        return 0;
-    int *slots = tj_heap_atomic((size_t)cap * sizeof(int));
-    if (!slots)
-        return 0;
-    for (int i = 0; i < m->n; i++) {
+/* Keep the probe table free of tombstones. Ordered entry storage may have
+ * cleared holes; compact only after enough removals to amortize the scan. */
+static void map_fill_slots(Map *m, int *slots, int cap) {
+    for (int i = 0; i < m->used; i++) {
+        if (!m->k[i])
+            continue;
         size_t j = map_hash(m->k[i]) & (cap - 1);
         while (slots[j])
             j = (j + 1) & (cap - 1);
         slots[j] = i + 1;
     }
+}
+static int map_rehash(Map *m, int cap) {
+    if (cap <= 0 || (cap & (cap - 1)) || (size_t)cap > SIZE_MAX / sizeof(int) || m->n >= cap)
+        return 0;
+    int *slots = tj_heap_atomic((size_t)cap * sizeof(int));
+    if (!slots)
+        return 0;
+    map_fill_slots(m, slots, cap);
     tj_heap_free(m->slots);
     m->slots = slots;
     m->slots_cap = cap;
     return 1;
 }
-static int map_lookup(Map *m, V *k) {
+static int map_lookup_slot(Map *m, V *k) {
     if (!m->slots_cap)
         return -1;
     size_t j = map_hash(k) & (m->slots_cap - 1);
     while (m->slots[j]) {
         int i = m->slots[j] - 1;
         if (eq(m->k[i], k))
-            return i;
+            return (int)j;
         j = (j + 1) & (m->slots_cap - 1);
     }
     return -1;
+}
+static int map_lookup(Map *m, V *k) {
+    int slot = map_lookup_slot(m, k);
+    return slot < 0 ? -1 : m->slots[slot] - 1;
+}
+static void map_compact(Map *m) {
+    int out = 0;
+    for (int i = 0; i < m->used; i++) {
+        if (!m->k[i])
+            continue;
+        if (out != i) {
+            m->k[out] = m->k[i];
+            m->v[out] = m->v[i];
+            m->k[i] = NULL;
+            m->v[i] = NULL;
+        }
+        ++out;
+    }
+    m->used = out;
+    memset(m->slots, 0, (size_t)m->slots_cap * sizeof(*m->slots));
+    map_fill_slots(m, m->slots, m->slots_cap);
+}
+static void map_shrink(V *map) {
+    Map *m = &map->x.m;
+    if (!m->n) {
+        tj_heap_free(m->k);
+        tj_heap_free(m->v);
+        tj_heap_free(m->slots);
+        *m = (Map){0};
+        return;
+    }
+    if (m->slots_cap > 16 && m->n <= m->slots_cap / 8) {
+        int cap = m->slots_cap / 2;
+        if (map_rehash(m, cap))
+            tj_gc_remember_store(map);
+    }
+    if (m->cap > 8 && m->used <= m->cap / 4) {
+        int cap = m->cap / 2;
+        V **keys = tj_heap_realloc(m->k, (size_t)cap * sizeof(*keys));
+        if (!keys)
+            return;
+        m->k = keys;
+        tj_gc_track_edges(keys);
+        /* If shrinking values fails, the larger values allocation remains
+         * valid; publish the smaller logical capacity shared by both arrays. */
+        V **values = tj_heap_realloc(m->v, (size_t)cap * sizeof(*values));
+        if (values) {
+            m->v = values;
+            tj_gc_track_edges(values);
+        }
+        m->cap = cap;
+        tj_gc_remember_store(map);
+    }
 }
 /* Explicit missing-key operations; direct indexing is checked separately. */
 V *tj_map_get(V *map, V *key, V *fallback) {
@@ -1578,8 +1646,8 @@ V *tj_map_has(V *map, V *key) {
         tj_object_read_leave(map);
     return tj_bool(found);
 }
-/* Delete without creating tombstones or allocating new backing storage.
- * Dense insertion order is retained; removal is linear in the map capacity. */
+/* Backward-shift deletion preserves linear-probe reachability. Clear both
+ * GC edges immediately; order-preserving compaction is amortized, not per delete. */
 V *tj_map_delete(V *map, V *key) {
     if (!map || map->tag != M)
         return tj_throw(tj_string("mapDelete requires a map"));
@@ -1589,24 +1657,28 @@ V *tj_map_delete(V *map, V *key) {
     if (guard)
         tj_object_enter(map);
     Map *m = &map->x.m;
-    int at = map_lookup(m, key);
-    if (at >= 0) {
+    int found = map_lookup_slot(m, key);
+    if (found >= 0) {
+        int at = m->slots[found] - 1;
+        m->k[at] = NULL;
+        m->v[at] = NULL;
         --m->n;
-        memmove(m->k + at, m->k + at + 1, (size_t)(m->n - at) * sizeof(*m->k));
-        memmove(m->v + at, m->v + at + 1, (size_t)(m->n - at) * sizeof(*m->v));
-        m->k[m->n] = NULL;
-        m->v[m->n] = NULL;
-        memset(m->slots, 0, (size_t)m->slots_cap * sizeof(*m->slots));
-        for (int i = 0; i < m->n; ++i) {
-            size_t j = map_hash(m->k[i]) & (m->slots_cap - 1);
-            while (m->slots[j])
-                j = (j + 1) & (m->slots_cap - 1);
-            m->slots[j] = i + 1;
+        size_t mask = (size_t)m->slots_cap - 1, hole = (size_t)found;
+        for (size_t j = (hole + 1) & mask; m->slots[j]; j = (j + 1) & mask) {
+            size_t home = map_hash(m->k[m->slots[j] - 1]) & mask;
+            if (((hole - home) & mask) < ((j - home) & mask)) {
+                m->slots[hole] = m->slots[j];
+                hole = j;
+            }
         }
+        m->slots[hole] = 0;
+        if (m->used - m->n >= m->n)
+            map_compact(m);
+        map_shrink(map);
     }
     if (guard)
         tj_object_leave(map);
-    return tj_bool(at >= 0);
+    return tj_bool(found >= 0);
 }
 /* Lookup only: stack keys/fallbacks must never enter a retaining operation. */
 V *tj_map_has_int_raw(V *map, long long key) {
@@ -1635,8 +1707,8 @@ static inline int map_put_mode(Map *m, V *k, V *x, int fresh) {
         if (m->slots_cap > INT_MAX / 2 || !map_rehash(m, m->slots_cap ? m->slots_cap * 2 : 16))
             return 0;
     }
-    if (m->n == m->cap) {
-        size_t cap = tj_grow_cap(m->cap ? (size_t)m->cap : 8, (size_t)m->n + 1, sizeof(V *));
+    if (m->used == m->cap) {
+        size_t cap = tj_grow_cap(m->cap ? (size_t)m->cap : 8, (size_t)m->used + 1, sizeof(V *));
         if (!cap || cap > INT_MAX)
             return 0;
         V **keys = tj_heap_realloc(m->k, cap * sizeof(V *));
@@ -1651,7 +1723,8 @@ static inline int map_put_mode(Map *m, V *k, V *x, int fresh) {
         tj_gc_track_edges(values);
         m->cap = (int)cap;
     }
-    i = m->n++;
+    i = m->used++;
+    ++m->n;
     if (!fresh) {
         tj_gc_remember_store(m->k);
         tj_gc_remember_store(m->v);
@@ -1751,7 +1824,10 @@ V *tj_map_keys(V *map) {
     V **keys = n ? tj_libc_malloc((size_t)n * sizeof(*keys)) : NULL;
     TJGCFrame frame;
     if (keys) {
-        memcpy(keys, map->x.m.k, (size_t)n * sizeof(*keys));
+        int out = 0;
+        for (int i = 0; i < map->x.m.used; i++)
+            if (map->x.m.k[i])
+                keys[out++] = map->x.m.k[i];
         tj_gc_enter(&frame, (void **)keys, (size_t)n);
     }
     if (guard)

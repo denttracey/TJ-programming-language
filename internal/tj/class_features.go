@@ -105,9 +105,9 @@ func (c *checker) validateContracts() error {
 			if !found || (m.Static && parent.Static) {
 				continue
 			}
-			if m.Static != parent.Static || m.Visibility != "public" || parent.Visibility != "public" ||
+			if m.Static != parent.Static || m.Visibility != parent.Visibility || m.Visibility == "private" ||
 				len(m.Fn.Params) != len(parent.Fn.Params) || c.types.intern(m.Fn.Ret) != c.types.intern(parent.Fn.Ret) {
-				return diag(m.Fn.At(), "invalid override %s.%s: expected matching public instance method signature", name, m.Fn.Name)
+				return diag(m.Fn.At(), "invalid override %s.%s: expected matching public or protected instance method signature", name, m.Fn.Name)
 			}
 			for i := 1; i < len(m.Fn.Params); i++ {
 				if c.types.intern(m.Fn.Params[i].Type) != c.types.intern(parent.Fn.Params[i].Type) {

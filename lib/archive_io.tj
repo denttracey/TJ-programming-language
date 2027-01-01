@@ -1,3 +1,6 @@
+import "native/concurrency"
+import "native/archive"
+import "native/sqlite"
 # Archive descriptors use bounded buffers and explicit file offsets.
 namespace archiveio
 

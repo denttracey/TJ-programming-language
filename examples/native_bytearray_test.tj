@@ -1,3 +1,5 @@
+import "native/crypto"
+import "native/filesystem"
 # Mutable binary objects must retain identity across any-typed containers.
 fn makeSession() -> map[string]any:
     let session: map[string]any = {"rx": bytearray(), "flag": true, "block": bytes.fromhex("00017f80ff")}

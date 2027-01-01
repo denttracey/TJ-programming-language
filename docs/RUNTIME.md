@@ -50,6 +50,7 @@ Specify these explicitly when comparing runs. Compiler worker policy may choose 
 Mutable module-global slots initialize before entry and remain rooted. Slot reads/writes are protected individually, not compound updates. A synchronized handoff publishes references; after sending exclusively owned state, do not mutate it concurrently. Start synchronization resources before tasks and destroy only after joining all users. A `finally` block can release a mutex on ordinary exceptions; cancellation is not a guarantee of arbitrary cleanup.
 
 ```tj
+import "native/concurrency"
 var counter: int = 0
 
 fn increment(lock: int):
@@ -66,6 +67,22 @@ fn main():
     mutexDestroy(lock)
 ```
 
+Phase 5 ordinary compact-mode immutable byte copies/concatenations and
+small mutable buffers coallocate their payload; mutable buffers detach on
+growth. Checked `extendRange` appends directly with unboxed integer spans
+in strict lowering, retaining object locks for mutable shared buffers.
+Internal immutable fusion helpers additionally preserve the slice diagnostic
+before checking the destination, copy slice-to-string spans directly, and
+allocate the final three-part string or bytes concatenation without an
+intermediate object. Explicit span append still has its own diagnostic.
+Allocation failure timing may differ when an intermediate allocation is
+removed; collector policy, locking for shared buffers, and publication
+barriers remain unchanged.
+The ordered map uses backward-shift probe deletion and periodic stable
+compaction; removed key/value roots are cleared immediately and sparse
+capacity is reclaimed. Collector policy and publication barriers are
+unchanged.
+
 ## Native file, binary and process boundaries
 
 Strings are length-aware UTF-8 text (see [language specification](LANGUAGE_SPEC.md)); immutable bytes and mutable bytearray support arbitrary binary values including NUL. Use bytearrays for builders and `joinStrings` for text rather than repeated prefix copying. Native OS string arguments reject embedded NUL. Network and database buffers, file/child handles, synchronization objects and GUI handles have explicit ownership and lifetime rules; GC is not an automatic external-resource finalizer.
@@ -77,3 +94,11 @@ Strings are length-aware UTF-8 text (see [language specification](LANGUAGE_SPEC.
 - Socket/TLS, archive readers/writers and GUI resources have additional limits and caller cleanup in [libraries](LIBRARIES.md).
 
 Open work: complete cross-platform scheduling, collector stress and sanitizer qualification, ownership/foreign-boundary audit and formal synchronization model. Do not equate the lock protocol or GC reachability with application data-race freedom.
+
+The FFI bridge dynamically resolves libffi on first use. Its opaque tokens
+hold unmanaged addresses, not GC-managed edges. Explicit owned buffers
+must be freed with `ffiFree`; live buffers are pinned through a call.
+Synchronous callback reentry resumes the calling mutator and keeps
+arguments and errors rooted; foreign-thread and running-fiber callbacks
+are rejected. This is not a native-code sandbox. See
+[library FFI rules](LIBRARIES.md#native-imports-and-ffi).

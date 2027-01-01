@@ -2,7 +2,7 @@
 
 ## Build and CLI
 
-Requirements: Go 1.22+, Clang/LLVM on PATH, a C toolchain, and Python 3 for qualification. Current standalone native targets are Linux and macOS. Use a compiler built for your platform; the source ZIP contains no prebuilt compiler. Native applications link the independent C runtime and do not need Go or TJ installed to run.
+Requirements: Go 1.22+, Clang/LLVM on PATH, a C toolchain with libffi development headers (e.g. `libffi-dev` on Debian/Ubuntu; the platform SDK or a trusted include path on macOS), and Python 3 for qualification. Current standalone native targets are Linux and macOS. Use a compiler built for your platform; the source ZIP contains no prebuilt compiler. Native applications link the independent C runtime and do not need Go or TJ installed to run.
 
 ```sh
 go build -o tjc ./cmd/tjc
@@ -64,22 +64,40 @@ The strict path lowers checked source to structured native control-flow and type
 
 Native-module manifests separate core operations from compiler support,
 SQLite, archives, BitTorrent transport, networking, TLS, crypto, math,
-filesystem, concurrency, GUI, compression and process services. Run
-`python3 scripts/bootstrap/generate-builtins.py` after editing the
-appropriate manifest. The generator also produces the compiler-internal
-access checks for both compilers from the compiler module, removing hand-
-maintained allowlists. This is a registration/ownership boundary, not a
-general FFI or source-level import restriction; existing native library
-entry points retain their signatures.
+filesystem, concurrency, GUI, compression, external C calls and process
+services. Run `python3 scripts/bootstrap/generate-builtins.py` after editing
+a manifest. The generator produces access checks in both compilers. Simple explicit native imports can stay on the direct packed lexer/parser path; uncertain syntax uses the normal module loader.
+Every public native service entry point requires its corresponding
+explicit `import "native/<module>"` in each source file. Core primitives
+remain implicit; compiler internals still require `TJ_COMPILER_INTERNALS=1`. See [native imports and FFI](LIBRARIES.md#native-imports-and-ffi).
 
-Before Phase 5, retain the independently qualified Phase 4 optimization
-switches and differential reference paths. Retire an ablation only when
-its default path has equivalent positive, negative and sanitizer
-coverage, and remove the corresponding manifest/runner expectations in
-the same reviewed change. Migrate app-specific entry points to explicit
-native module imports, then remove their implicit global availability;
-a general native ABI/FFI requires a separate design for ownership,
-fallibility, GC roots and thread safety.
+Phase 5 adds a checked, raw byte-buffer span-append ABI and ordinary-mode
+coallocation for immutable binary payloads and small mutable buffers.
+The span append avoids boxing offsets/counts and constructing temporary
+immutable bytes. Phase 4's independently qualified proofs, ablation
+switches and differential reference paths remain intact. Retire an ablation
+only when equivalent positive, negative and sanitizer coverage exists.
+The Phase 5 automatic follow-up enables checked immutable fusion in optimized
+structured lowering (not `-O0`). A typed
+`dst.extend(bytesSlice(src, offset, count))` or
+`dst.extend(src.slice(offset, count))` with a provably typed immutable source
+uses an internal checked span-append ABI. A slice immediately decoded to
+string is copied directly into the final value. The original slice bounds
+error is preserved; receiver and operands evaluate once, in source order.
+Three-part string addition and chained byte concatenation fuse when all
+operands are typed local names or string literals, never across calls or
+unknown field/index reads. The verified raw-call type/arity checks are
+identical in both compilers. Verified private fixed-size stack arrays omit
+bounds guards for in-range SSA constants; variable or invalid indices
+retain the checked path and sink slot. General induction-variable bounds
+proofs and repeated immutable-prefix loop builders are not yet implemented.
+
+Phase 6 replaces the finite scalar dispatch table with the libffi ABI bridge
+in `runtime/source/42_ffi.inc`. Ordinary foreign calls cross the blocking-worker
+boundary with copied arguments; synchronous callbacks use a verified named
+handler and reenter the calling mutator. No managed object address is passed
+to foreign code. Persistent/asynchronous callbacks and nonstandard aggregate
+layouts remain open.
 
 Phase 3 reuses the checked raw integer-index ABI for statically typed
 `bytes` and `bytearray` reads. The index remains an unboxed i64; the runtime

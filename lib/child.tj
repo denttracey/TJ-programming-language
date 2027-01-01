@@ -1,3 +1,4 @@
+import "native/process"
 # Main-task-owned subprocesses. No shell or path search, stdout/stderr pipe.
 namespace child
 

@@ -1,3 +1,4 @@
+import "native/concurrency"
 # Tests raw scalar constructors, resize, shared aliases and checked access.
 fn buildInts(n:int)->[]int:
     let a:[]int=[]int{}

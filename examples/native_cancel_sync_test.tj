@@ -1,3 +1,4 @@
+import "native/concurrency"
 # Cancellation of blocked send, mutex lock and join must leave the associated
 # synchronization object and one-use task handle reusable.
 struct WaitJob:

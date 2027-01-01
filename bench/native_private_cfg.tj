@@ -1,3 +1,4 @@
+import "native/concurrency"
 struct BenchPair:
     x: int
     y: int

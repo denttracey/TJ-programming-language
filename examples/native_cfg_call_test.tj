@@ -1,3 +1,4 @@
+import "native/concurrency"
 fn choose(n: int, flag: bool) -> int:
     if flag:
         return n * 3

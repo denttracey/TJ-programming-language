@@ -1,3 +1,4 @@
+import "native/concurrency"
 # TJ-written textual LLVM IR generator. It consumes the self-hosted Node AST
 # and emits the same opaque-pointer runtime ABI used by the stage-0 backend.
 struct IRBinding:
@@ -1176,7 +1177,7 @@ fn irRegisterStructuredMethods(ast: ASTStore, g: IRGen, registry: SIRRegistry, c
                         push(schema.staticMethods,sirMakeMethod(registry,ast.texts[m],alias,params,result))
                         if sirRegistryFind(registry,alias)==0:
                             sirRegistryAppend(registry,sirMakeSignature(registry,alias,params,result))
-                if ast.texts[m] != "init" && !(compilerPackedGet(ast.mutables, m) != 0) && len(ast.parameters[m]) >= 1 && astEdgeLen(ast,compilerPackedGet(ast.alternates,m)) > 0 && ast.texts[astEdgeGet(ast,compilerPackedGet(ast.alternates,m), 0)] == "public":
+                if ast.texts[m] != "init" && compilerPackedGet(ast.mutables,m)==0 && len(ast.parameters[m])>=1 && featureVisibility(ast,m)!="private":
                     let result = sirSourceTypeID(ast,compilerPackedGet(ast.typeRefs,m),registry)
                     let symbol = current + "_" + ast.texts[m]
                     if sirValueType(result) && sirValidSymbol(symbol):
@@ -1258,6 +1259,8 @@ fn prependString(first: string, rest: []string) -> []string:
 
 # Only side-effect-free scalar conditions take the unboxed fast path.
 fn irParallelGuardName(name: string) -> string:
+    if name=="tj_buffer_extend_range" || name=="tj_buffer_extend_range_raw" || name=="tj_buffer_extend_slice_raw":
+        return ""
     if name=="tj_monotonic_millis_raw" || name=="tj_len_raw" || name=="tj_sequence_len_raw" || name=="tj_buffer_length_raw" || name=="tj_buffer_reserve_raw" || name=="tj_buffer_append_raw" || name=="tj_buffer_consume_raw" || name=="tj_buffer_read_at_raw" || name=="tj_buffer_write_at_raw" || name=="tj_map_has_int_raw" || name=="tj_map_get_int_raw" || name=="tj_map_get_string_int_raw":
         return ""
     if name=="":
@@ -2084,7 +2087,7 @@ fn irPrepareConfiguredLLVM(ast: ASTStore, program: int, requested: CompilerOptio
             let name=ast.texts[item]
             if irUseCount(g.funcIndex,name)==0:
                 g.funcIndex[name]=len(g.funcs)+1
-            push(g.funcs,FnInfo{name:name,params:ast.parameters[item],ret:compilerPackedGet(ast.typeRefs,item)})
+            push(g.funcs,FnInfo{declaration:item,name:name,params:ast.parameters[item],ret:compilerPackedGet(ast.typeRefs,item)})
         elif kind==kindStruct():
             push(g.structs,item)
         elif kind==kindClass() || kind==kindInterface():
@@ -2106,6 +2109,7 @@ fn irPrepareConfiguredLLVM(ast: ASTStore, program: int, requested: CompilerOptio
     let traceEffects = getEnv("TJ_STRUCTURED_SUMMARIES") == "1"
     var effectFunctions: []SIRFunction = []SIRFunction{}
     var structuredRegistry = sirEmptyRegistry()
+    structuredRegistry.fuse=options.optimize
     if getEnv("TJ_COMPILER_SIGNATURE_CATALOG")!="0":
         structuredRegistry.runtimeCatalog=sirBuildRuntimeCatalog()
         compilerSealGraph(structuredRegistry.runtimeCatalog)
@@ -2672,6 +2676,7 @@ fn irCoreDeclRecords()->[][]string:
     push(records,["tj_bytearray", "ptr", "ptr"])
     push(records,["tj_compiler_packed_get_i64", "i64", "ptr", "ptr"])
     push(records,["tj_compiler_packed_len_i64", "i64", "ptr"])
+    push(records,["tj_ffi_handler", "ptr", "ptr"])
     push(records,["tj_task_spawn", "ptr", "ptr", "ptr", "i32"])
     push(records,["tj_print_error_fixed", "ptr", "i32", "ptr"])
     push(records,["tj_map_int_i64", "i64", "ptr", "ptr"])
@@ -2810,6 +2815,16 @@ fn irWriteRetainedDecls(out:[]string,index:IRFinalIndex,parallel:bool,compiler:b
         irWriteDeclRecords(out,[["tj_buffer_read_at_raw","ptr","ptr","i64","i64"]])
     if mapHas(index.symbols,"tj_buffer_write_at_raw"):
         irWriteDeclRecords(out,[["tj_buffer_write_at_raw","ptr","ptr","i64","ptr"]])
+    if mapHas(index.symbols,"tj_buffer_extend_range_raw"):
+        irWriteDeclRecords(out,[["tj_buffer_extend_range_raw","ptr","ptr","ptr","i64","i64"]])
+    if mapHas(index.symbols,"tj_buffer_extend_slice_raw"):
+        irWriteDeclRecords(out,[["tj_buffer_extend_slice_raw","ptr","ptr","ptr","i64","i64"]])
+    if mapHas(index.symbols,"tj_bytes_slice_decode_raw"):
+        irWriteDeclRecords(out,[["tj_bytes_slice_decode_raw","ptr","ptr","i64","i64"]])
+    if mapHas(index.symbols,"tj_string_concat3"):
+        irWriteDeclRecords(out,[["tj_string_concat3","ptr","ptr","ptr","ptr"]])
+    if mapHas(index.symbols,"tj_bytes_concat3"):
+        irWriteDeclRecords(out,[["tj_bytes_concat3","ptr","ptr","ptr","ptr"]])
     if mapHas(index.symbols,"tj_map_has_int_raw"):
         irWriteDeclRecords(out,[["tj_map_has_int_raw","ptr","ptr","i64"]])
     if mapHas(index.symbols,"tj_map_get_int_raw"):

@@ -1,3 +1,4 @@
+import "native/crypto"
 # RFC 6455 bounded server-side WebSocket preview, including fragmented messages.
 # No extension negotiation, compression, or unbounded message buffering.
 import "lib/http"

@@ -1,3 +1,7 @@
+import "native/concurrency"
+import "native/crypto"
+import "native/filesystem"
+import "native/sqlite"
 import "lib/sqlite"
 import "lib/sqlite_wal"
 

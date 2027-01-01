@@ -45,6 +45,32 @@ static void *independent_connection(void *unused) {
     return NULL;
 }
 
+/* Identical SQL reuses lexical metadata, never bound values, rows or schema. */
+static void prepared_reuse(void) {
+    sqlite3 *db = open_database(":memory:");
+    sqlite3_stmt *stmt = NULL;
+    exec_ok(db, "CREATE TABLE cache_probe(id INTEGER PRIMARY KEY, n INTEGER);"
+                "INSERT INTO cache_probe VALUES (1,10),(2,20)");
+    const char *sql = "SELECT n FROM cache_probe WHERE id=?";
+    expect(db, SQLITE_OK, sqlite3_prepare_v2(db, sql, -1, &stmt, NULL));
+    for (int i = 0; i < 10; ++i) {
+        int id = i % 2 + 1;
+        expect(db, SQLITE_OK, sqlite3_bind_int(stmt, 1, id));
+        expect(db, SQLITE_ROW, sqlite3_step(stmt));
+        assert(sqlite3_column_int(stmt, 0) == id * 10);
+        expect(db, SQLITE_DONE, sqlite3_step(stmt));
+        expect(db, SQLITE_OK, sqlite3_reset(stmt));
+    }
+    exec_ok(db, "DROP TABLE cache_probe; CREATE TABLE cache_probe(id INTEGER PRIMARY KEY, n INTEGER);"
+                "INSERT INTO cache_probe VALUES (2,99)");
+    expect(db, SQLITE_OK, sqlite3_bind_int(stmt, 1, 2));
+    expect(db, SQLITE_ROW, sqlite3_step(stmt));
+    assert(sqlite3_column_int(stmt, 0) == 99);
+    expect(db, SQLITE_DONE, sqlite3_step(stmt));
+    expect(db, SQLITE_OK, sqlite3_finalize(stmt));
+    expect(db, SQLITE_OK, sqlite3_close(db));
+}
+
 static void qualify(const char *path) {
     const unsigned char raw[] = {'a', 0, 255, 'z'};
     sqlite3 *db = open_database(path);
@@ -105,6 +131,7 @@ static void qualify(const char *path) {
 
 int main(int argc, char **argv) {
     assert(argc == 2);
+    prepared_reuse();
     qualify(":memory:");
     qualify(argv[1]);
     sqlite3 *reopened = open_database(argv[1]);

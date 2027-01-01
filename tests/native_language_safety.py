@@ -22,7 +22,8 @@ TEXT=r'''fn main():
     print("N\0Z")
 '''
 TEXT_OUT=('5 0 猫 1 2\n6100e78cab007a 6100e78cab007a\ntrue true true true\n4 5 false\n6100e78cab007a 4100e78cab005a\n6100e78cab007a00\n0078 5c30 00e78cab\nN\0Z').encode()
-ERRORS='''fn arrayRead(i: int) -> int:
+ERRORS='''import "native/concurrency"
+fn arrayRead(i: int) -> int:
     let a = []int{10, 20}
     let x: int = a[i]
     println("UNREACHABLE array")
@@ -72,7 +73,10 @@ fn main():
     println("done")
 '''
 ERROR_OUT=b'array index out of range\nmap key does not exist\narray index out of range\ninner\narray index out of range\ndone\n'
-FILE=r'''fn main():
+FILE=r'''import "native/filesystem"
+import "native/network"
+import "native/process"
+fn main():
     let path = arg(0)
     let s = "A\0猫\0Z"
     writeFile(path,s)
@@ -102,6 +106,7 @@ FILE_OUT=b'4100e78cab005a\n'+b'embedded NUL in external text argument\n'*4
 samples={'int':'1','float64':'1.5','[]float64':'[]float64{1.5}','string':'"x"','bool':'true','bytes':'bytes.fromhex("00")','bytearray':'bytearray(1)','any':'1','[]int':'[]int{1}','[]string':'[]string{"x"}','map[string]any':'map[string]any{"x": 1}'}
 # map type literals are inferred, not a separate syntax; declare it once.
 samples['map[string]any']='m'
+samples['[]any']='[]any{1}'
 samples['Task']='task'
 samples['Error']='problem'
 for x in ['bytes|bytearray','any|bytes','any|bytearray']:samples[x]=samples[x.split('|')[-1]]
@@ -113,7 +118,8 @@ with tempfile.TemporaryDirectory(prefix='tj-safety-') as td:
     d=Path(td);src=d/'case.tj';exe=d/'case';file=d/'text.bin'
     for c in sys.argv[1:] or ['./tjc','./tjc-stage2-rebuilt']:
         # Run all fixed arity checks in one valid program, then independently reject each bad arity.
-        prefix=('fn worker(value: int) -> int:\n    return value\nfn signatures(problem: Error):\n'
+        prefix=('import "native/archive"\nimport "native/bittorrent"\nimport "native/gui"\nimport "native/sqlite"\nimport "native/ffi"\nimport "native/concurrency"\nimport "native/compression"\nimport "native/crypto"\nimport "native/filesystem"\nimport "native/math"\nimport "native/network"\nimport "native/process"\nimport "native/tls"\n'
+                'fn worker(value: int) -> int:\n    return value\nfn signatures(problem: Error):\n'
                 '    let m: map[string]any = {"x": 1, "y": "y"}\n'
                 '    let task = spawn(worker, 1)\n')
         pos=prefix+''.join('    '+r['name']+'('+', '.join(samples[t] for t in r['params'])+')\n' for r in fixed)

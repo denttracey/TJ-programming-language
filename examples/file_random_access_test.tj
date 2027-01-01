@@ -1,3 +1,4 @@
+import "native/filesystem"
 fn main():
     let path = "/tmp/tj-random-access-write-test.bin"
     writeFileHex(path, "")

@@ -1,3 +1,4 @@
+import "native/concurrency"
 # More simultaneous synchronization handles than the old fixed table.
 fn handleAt(values: []int, i: int) -> int:
     return values[i]

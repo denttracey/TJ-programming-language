@@ -1,3 +1,4 @@
+import "native/concurrency"
 import "lib/web"
 import "lib/http"
 import "lib/tcp"

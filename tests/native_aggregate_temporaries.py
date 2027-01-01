@@ -36,7 +36,8 @@ fn main():
         sum+=readPair(i%2,i)
     println(sum,localWork(n,bytes.fromhex("01")))
 '''
-SEMANTICS = PAIR + '''fn makePair(n:int)->Pair:
+SEMANTICS = PAIR + '''import "native/concurrency"
+fn makePair(n:int)->Pair:
     return Pair{a:n,b:n+1,f:1.5,yes:true}
 fn mutate(p:Pair,n:int):
     p.a=n

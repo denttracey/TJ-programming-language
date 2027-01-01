@@ -1,3 +1,4 @@
+import "native/concurrency"
 # Direct runtime operations, embedded NUL and UTF-8 literals, dynamic equality,
 # task ABI and exceptional managed returns; no source-body fallback permitted.
 fn step(n:int)->int:

@@ -1,3 +1,4 @@
+import "native/archive"
 # RFC 1952 members with checksum and original-size validation.
 namespace gzip
 

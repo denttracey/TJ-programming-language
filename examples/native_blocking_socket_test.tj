@@ -1,3 +1,5 @@
+import "native/concurrency"
+import "native/network"
 # A blocking receive must not prevent a second fiber on the same worker
 # from writing the matching payload. Use inherited, blocking socketpairs.
 fn receiver(fd: int) -> int:

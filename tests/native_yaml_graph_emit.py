@@ -7,7 +7,8 @@ import argparse,json,re,subprocess,tempfile
 from pathlib import Path
 from native_strict_cfg_regression import ROOT,STRICT,BASE
 from native_yaml_graph import expected
-PROBE=r'''import "lib/yaml"
+PROBE=r'''import "native/filesystem"
+import "lib/yaml"
 fn main():
     let graphs=yaml::compose_all(readBytes(args()[0]))
     for g in graphs:

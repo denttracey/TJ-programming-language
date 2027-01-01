@@ -1,3 +1,4 @@
+import "native/tls"
 # OpenSSL 3 provider loaded only when requested; verified client identity.
 import "lib/tcp"
 namespace tls

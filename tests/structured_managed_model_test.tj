@@ -1,3 +1,4 @@
+import "native/concurrency"
 import "../selfhost/ir/model"
 fn verifyManaged(kind: string) -> bool:
     let f = sirNew("managed", ["array.i64", "i64"], "i64", sirEmptyRegistry())

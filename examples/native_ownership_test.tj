@@ -1,3 +1,4 @@
+import "native/concurrency"
 # Private nested objects are published transitively at spawn, channel send,
 # and writes into shared arrays, maps and structs.
 struct Payload:

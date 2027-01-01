@@ -1,3 +1,4 @@
+import "native/concurrency"
 import "lib/math"
 fn worker(values: []float64) -> int:
     var i=0

@@ -1,3 +1,8 @@
+import "native/concurrency"
+import "native/crypto"
+import "native/filesystem"
+import "native/archive"
+import "native/sqlite"
 # File-oriented archive actions shared by the desktop example and its fixtures.
 namespace archivemanager
 

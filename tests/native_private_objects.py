@@ -22,12 +22,13 @@ def check(ir,enabled):
         assert '@tj_fn_privateRead(' not in body(ir,'localCalls') and '@tj_fn_privateWrite(' not in body(ir,'localCalls')
         assert '@tj_method_PrivateCounter_' not in body(ir,'localClass')
         assert '@tj_fn_readPrivateMap(' not in body(ir,'localMap')
-        # Raw private entry arrays use checked native stack slots. Escaping
+        # Raw private entry arrays use native stack slots. Only dynamic
+        # or unproven indices need a bounds guard. Escaping
         # calls keep the heap constructor and original root lifetime.
         typed_arrays=[
-            ('localArray','[4 x i64]',4),
+            ('localArray','[4 x i64]',0),
             ('dynamicArray','[3 x i64]',1),
-            ('dynamicMutation','[3 x i64]',5),
+            ('dynamicMutation','[3 x i64]',2),
             ('dynamicBool','[3 x i1]',1),
             ('dynamicFloat','[3 x double]',2),
         ]

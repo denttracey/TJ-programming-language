@@ -1,4 +1,4 @@
-/* Verify SipHash reference vectors and deletion/retained capacity invariants. */
+/* Verify SipHash reference vectors and deletion, ordered compaction and capacity reclamation. */
 #include "../runtime/tj_runtime.c"
 static void require(int yes, const char *why) {
     if (!yes) {
@@ -44,6 +44,35 @@ int main(void) {
         require(!m->x.m.k[i + 500] && !m->x.m.v[i + 500], "cleared backing slots");
     }
     require(snapshot->x.a.n == 1000, "snapshot retained");
+    /* A partial compaction interval must still produce a dense snapshot. */
+    key.x.i = 3;
+    require(tj_truth(tj_map_delete(m, &key)), "delete within interval");
+    V *current = tj_map_keys(m);
+    require(current->x.a.n == 499, "holes omitted from snapshot");
+    for (int i = 0; i < 499; ++i) {
+        V scratch = {0};
+        V *entry = tj_array_view(&current->x.a, i, &scratch);
+        require(entry->x.i == (i == 0 ? 1 : i * 2 + 3), "snapshot order");
+    }
+    for (int i = 5; i < 1000; i += 2) {
+        key.x.i = i;
+        require(tj_truth(tj_map_delete(m, &key)), "shrink delete");
+    }
+    require(m->x.m.n == 1 && m->x.m.cap < cap && m->x.m.slots_cap < slots_cap,
+            "sparse capacity reclaimed");
+    for (int i = 0; i < 2000; i++) {
+        roots[1] = tj_int(i + 1000);
+        roots[2] = tj_int(i);
+        require(map_put(&m->x.m, roots[1], roots[2]), "churn insert");
+        require(tj_truth(tj_map_delete(m, roots[1])), "churn delete");
+    }
+    require(m->x.m.used <= 2 && m->x.m.cap <= 16 && m->x.m.slots_cap <= 16,
+            "bounded churn backing");
+    key.x.i = 1;
+    require(tj_truth(tj_map_delete(m, &key)), "last delete");
+    require(!m->x.m.n && !m->x.m.used && !m->x.m.cap && !m->x.m.slots_cap &&
+            !m->x.m.k && !m->x.m.v && !m->x.m.slots, "empty releases backing");
+    require(snapshot->x.a.n == 1000, "old snapshot unchanged");
     require(map_hash(tj_string("test")) == map_hash(tj_string("test")), "consistent keyed hash");
     require(map_hash(tj_float(0.0)) == map_hash(tj_float(-0.0)), "signed zero hash");
     tj_gc_leave(&frame);

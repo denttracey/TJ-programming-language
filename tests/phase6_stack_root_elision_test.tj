@@ -1,3 +1,4 @@
+import "native/concurrency"
 var count: int = 0
 var payload: []string = ["initial"]
 fn worker(lock: int) -> int:

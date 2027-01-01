@@ -43,6 +43,17 @@ lines.append('}')
 lines.append('func compilerInternalName(name string) bool { switch name {')
 lines.append('case '+', '.join(map(q,sorted(compiler_names)))+': return true')
 lines.append('}; return false }')
+# All public service modules require direct source-local imports. Core
+# primitives remain implicit; compiler internals have their separate gate.
+required_modules=set(modules)-{"core","compiler"}
+lines.append('func nativeModuleKnown(name string) bool { switch name {')
+lines.append('case '+', '.join(map(q,sorted(modules)))+': return true')
+lines.append('}; return false }')
+lines.append('func nativeRequiredModule(name string) string { switch name {')
+for module in sorted(required_modules):
+ names=sorted(r['name'] for r in modules[module] if not r.get('receiver'))
+ if names:lines.append('case '+', '.join(map(q,names))+': return '+q(module))
+lines.append('}; return "" }')
 go=subprocess.run(['gofmt'],input='\n'.join(lines)+'\n',text=True,check=True,stdout=subprocess.PIPE).stdout
 native=['# Generated from runtime/native_modules/. Do not edit.','# Return [native symbol, result type, parameter types...].','fn fixedBuiltinSpec(name: string) -> []string:']
 # Exact comparisons within length buckets: never accept a hash collision,
@@ -78,6 +89,18 @@ native.extend(['','fn compilerInternalName(name:string)->bool:'])
 for name in sorted(compiler_names):
  native.extend(['    if name == '+q(name)+':','        return true'])
 native.append('    return false')
+native.extend(['','fn nativeModuleKnown(name:string)->bool:'])
+for name in sorted(modules):native.extend(['    if name=='+q(name)+':','        return true'])
+native.append('    return false')
+native.extend(['','fn nativeRequiredModule(name:string)->string:','    let size=len(name)'])
+groups={}
+for module in sorted(required_modules):
+ for r in modules[module]:
+  if not r.get('receiver'):groups.setdefault(len(r['name']),[]).append((r['name'],module))
+for size,group in sorted(groups.items()):
+ native.append(f'    if size=={size}:')
+ for name,module in group:native.extend(['        if name=='+q(name)+':','            return '+q(module)])
+native.append('    return ""')
 # Typed runtime lowering uses the same manifest. Only these entries have a
 # fixed all-ptr ABI; special call shapes are explicitly modeled separately.
 typed_rows=[r for r in rows if not r.get('special') and not r.get('polymorphic')]

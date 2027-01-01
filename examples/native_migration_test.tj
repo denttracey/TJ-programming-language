@@ -1,3 +1,4 @@
+import "native/concurrency"
 # Explicit yields may migrate a started fiber. A logical mutex belongs to
 # the mutator, not a pthread. Keep live objects on the stack across yields.
 struct MigrationWork:

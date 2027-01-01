@@ -1,3 +1,4 @@
+import "native/concurrency"
 struct CFGPair:
     x: int
     y: int

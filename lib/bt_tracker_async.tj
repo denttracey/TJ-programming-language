@@ -1,3 +1,5 @@
+import "native/crypto"
+import "native/network"
 # Nonblocking tracker coordinator. Transport jobs borrow immutable rooted
 # managed bytes and publish replies; parsing and peer-list mutation stay on the mutator.
 import "bt_discovery"

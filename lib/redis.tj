@@ -1,3 +1,4 @@
+import "native/filesystem"
 # Experimental Redis-compatible in-memory engine and RESP2 framing.
 # Single-owner database. Keys and values are binary safe.
 namespace redis
@@ -1070,7 +1071,7 @@ private fn resp3Part(reply:bytes,start:int,depth:int)->[]bytes:
             throw "Invalid internal Redis bulk reply"
         return [bytesSlice(reply,start,next+count+2-start),toString(next+count+2).encode()]
     let out=bytearray()
-    out.extend(bytesSlice(reply,start,next-start))
+    out.extendRange(reply,start,next-start)
     var pos=next
     var i=0
     while i<count:

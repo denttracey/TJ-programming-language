@@ -1,3 +1,4 @@
+import "native/concurrency"
 # Reuse native workers across waves and support nested joins.
 fn leaf(n: int) -> int:
     let a: []int = []int{n, n + 1}

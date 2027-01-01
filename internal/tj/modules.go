@@ -63,6 +63,7 @@ func LoadProgram(filename string) (*Program, error) {
 		visible := map[string]bool{ownNS: true}
 		depth := 0
 		aliases := map[string]string{}
+		nativeImports := map[string]bool{}
 		for i, t := range tokens {
 			if t.Kind == "INDENT" {
 				depth++
@@ -79,6 +80,17 @@ func LoadProgram(filename string) (*Program, error) {
 			imp, e := strconv.Unquote(tokens[i+1].Text)
 			if e != nil {
 				return e
+			}
+			if strings.HasPrefix(imp, "native/") {
+				name := strings.TrimPrefix(imp, "native/")
+				if !nativeModuleKnown(name) {
+					return diag(t.Pos, "unknown native module %s", name)
+				}
+				if i+2 >= len(tokens) || tokens[i+2].Kind != "NEWLINE" {
+					return diag(t.Pos, "native import does not accept an alias")
+				}
+				nativeImports[name] = true
+				continue
 			}
 			target, e := resolveModule(filepath.Dir(path), imp)
 			if e != nil {
@@ -110,6 +122,9 @@ func LoadProgram(filename string) (*Program, error) {
 				aliases[alias] = ns
 			}
 
+		}
+		if err := validateNativeImports(tokens, nativeImports); err != nil {
+			return err
 		}
 		rewritten := rewriteImportAliases(tokens, aliases)
 		if e := checkPublicModuleTypes(rewritten, ownNS, private); e != nil {

@@ -1,3 +1,6 @@
+import "native/concurrency"
+import "native/filesystem"
+import "native/sqlite"
 import "lib/sqlite"
 import "lib/sqlite_rollback"
 import "lib/sqlite_wal"

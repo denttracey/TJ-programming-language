@@ -1,6 +1,6 @@
 # TJ testing and release qualification — R56.1 development preview
 
-Run from a clean source root. Go 1.22+, Python 3 and Clang are required for native qualification; install the appropriate C/desktop development dependencies for optional GUI tests. Use the clang-format 17 or clangd 17 baseline (`CLANG_FORMAT` may name the engine). Do not modify runtime fragments to bypass an unrelated gate. See [compiler setup](COMPILER.md).
+Run from a clean source root. Go 1.22+, Python 3, Clang and libffi development headers are required for native qualification; install the appropriate C/desktop development dependencies for optional GUI tests. Use the clang-format 17 or clangd 17 baseline (`CLANG_FORMAT` may name the engine). Do not modify runtime fragments to bypass an unrelated gate. See [compiler setup](COMPILER.md).
 
 ## Entry points and scope
 
@@ -238,3 +238,33 @@ python3 scripts/release/package-source.py --evidence /path/to/linux /path/to/dar
 ```
 
 A preview archive is source-only and verifies exact manifest identity and embedded runtime parity; it does not assert the full release policy succeeded. This checkpoint records the verified R56.1 maintenance fixes, the full rebuilt Stage 2 strict-emission gate and documentation/integrity checks; it is not a fully qualified release. Preserve all independent correctness and security gates for future release qualification.
+
+The Phase 5 native boundary gate (`tests/native_phase5.py`) checks trusted
+scalar C calls and explicit native imports, GC/scheduler behavior,
+checked byte-buffer spans and allocation-request equality across short
+and long preallocated append/consume workloads. Collection and dispatch
+tests additionally cover ordered deletion, shrinking, stable comparator
+sorting, shadowed builtins, and protected overrides.
+
+The automatic-buffer follow-up adds
+`python3 tests/native_automatic_buffers.py ./tjc ./tjc-stage2-rebuilt`.
+It compares `-O0` and `-O3` output, raw call emission, source-order
+evaluation and slice exceptions in every selfhost lexer, both GC modes,
+and shared append with fibers on/off. Check zero allocation growth against
+the explicit span API, constant/private versus dynamic array index guards,
+and NUL/Unicode/empty string and byte values. Existing array mutation,
+private object and private CFG fixtures assert exact remaining dynamic and
+invalid bounds guards rather than a guard at every proven constant access.
+The parallel sanitizer fixture
+also checks exact compact allocations and survival after collection.
+The R44 C SQLite API fixture repeats bound queries and changes the schema
+between executions of an existing prepared statement.
+
+Phase 6 extends the ABI tests with `python3 tests/native_phase6_ffi.py ./tjc ./tjc-stage2-rebuilt`: platform C structs, variadic calls, pointer tokens, synchronous callbacks, failure diagnostics and all 13 public native import boundaries, including the three selfhost lexer paths. The MVT test runs every optimization profile in both GC modes, with fibers on/off; `bench/native_mvt_revision.py` compares identical verified output and independently profiles allocation requests and payload bytes. The rotation-sort variant and buffered default are both included in collection tests.
+
+The standalone allocator ownership linter still identifies the pre-existing
+`grown = realloc(tj_db_slots, cap * sizeof(*grown))` in
+`runtime/source/30_files_compiler.inc:3112`; this reproduces on the Phase 5
+checkpoint and is outside the MVT/FFI scope. Do not treat this as a passing
+lint gate. Full cross-platform nightly and isolated performance qualification
+remain separate from the development preview.

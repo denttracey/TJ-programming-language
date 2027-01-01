@@ -1,3 +1,5 @@
+import "native/concurrency"
+import "native/network"
 # A multi-fd poll must release the managed runtime gate before waiting.
 # On a single lightweight worker, the task can cancel its suspended peer.
 struct PollJob:

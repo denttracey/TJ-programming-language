@@ -6,7 +6,8 @@ import argparse, json, subprocess, tempfile
 from pathlib import Path
 from native_strict_cfg_regression import BASE, STRICT, ROOT
 
-PROBE = '''import "lib/yaml"
+PROBE = '''import "native/filesystem"
+import "lib/yaml"
 import "lib/json"
 fn main():
     var docs:[]json::Document=[]json::Document{}

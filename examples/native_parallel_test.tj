@@ -1,3 +1,4 @@
+import "native/concurrency"
 # Pure typed leaf code can run outside the managed-code token. This function
 # deliberately has no heap accesses, calls or pointer-typed arguments.
 fn scalarWork(n: int) -> int:

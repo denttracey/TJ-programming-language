@@ -3,7 +3,7 @@
 import os,pathlib,re,subprocess,sys,tempfile
 os.chdir(pathlib.Path(__file__).resolve().parents[1])
 base={k:v for k,v in os.environ.items() if k in ("TJ_CACHE_DIR", "TJ_BUILD_SCRIPTS_ROOT") or not k.startswith('TJ_')}
-source=pathlib.Path('examples/native_private_cfg_test.tj').read_text().split('fn main():')[0]
+source='import "native/concurrency"\n'+pathlib.Path('examples/native_private_cfg_test.tj').read_text().split('fn main():')[0]
 source+='''fn changingChild(p: CFGPair, n: int, rounds: int) -> int:
     let h = CFGHolder{child: p, label: n}
     var i = 0

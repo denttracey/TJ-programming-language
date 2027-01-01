@@ -1,3 +1,4 @@
+import "native/archive"
 # bzip2 block sorting, move-to-front coding, run coding and canonical Huffman.
 namespace bzip
 

@@ -30,6 +30,7 @@ const builtinLLVMDeclarations = "declare ptr @tj_archive_byte_sum(ptr, ptr, ptr)
 	"declare ptr @tj_buffer_clear(ptr)\n" +
 	"declare ptr @tj_buffer_consume(ptr, ptr)\n" +
 	"declare ptr @tj_buffer_extend(ptr, ptr)\n" +
+	"declare ptr @tj_buffer_extend_range(ptr, ptr, ptr, ptr)\n" +
 	"declare ptr @tj_buffer_freeze(ptr)\n" +
 	"declare ptr @tj_buffer_length(ptr)\n" +
 	"declare ptr @tj_buffer_readAt(ptr, ptr, ptr)\n" +
@@ -119,6 +120,15 @@ const builtinLLVMDeclarations = "declare ptr @tj_archive_byte_sum(ptr, ptr, ptr)
 	"declare ptr @tj_error_message(ptr)\n" +
 	"declare ptr @tj_executable_path()\n" +
 	"declare ptr @tj_exit(ptr)\n" +
+	"declare ptr @tj_ffi_alloc(ptr)\n" +
+	"declare ptr @tj_ffi_call(ptr, ptr, ptr, ptr)\n" +
+	"declare ptr @tj_ffi_call_ptr(ptr, ptr, ptr)\n" +
+	"declare ptr @tj_ffi_field(ptr, ptr)\n" +
+	"declare ptr @tj_ffi_free(ptr)\n" +
+	"declare ptr @tj_ffi_is_null(ptr)\n" +
+	"declare ptr @tj_ffi_read(ptr, ptr, ptr)\n" +
+	"declare ptr @tj_ffi_symbol(ptr, ptr)\n" +
+	"declare ptr @tj_ffi_write(ptr, ptr, ptr)\n" +
 	"declare ptr @tj_file_exists(ptr)\n" +
 	"declare ptr @tj_get_env(ptr)\n" +
 	"declare ptr @tj_gui_add(ptr, ptr, ptr, ptr, ptr, ptr)\n" +
@@ -322,6 +332,7 @@ var builtinLLVMDeclarationRecords = [][]string{
 	{"tj_buffer_clear", "ptr", "ptr"},
 	{"tj_buffer_consume", "ptr", "ptr", "ptr"},
 	{"tj_buffer_extend", "ptr", "ptr", "ptr"},
+	{"tj_buffer_extend_range", "ptr", "ptr", "ptr", "ptr", "ptr"},
 	{"tj_buffer_freeze", "ptr", "ptr"},
 	{"tj_buffer_length", "ptr", "ptr"},
 	{"tj_buffer_readAt", "ptr", "ptr", "ptr", "ptr"},
@@ -411,6 +422,15 @@ var builtinLLVMDeclarationRecords = [][]string{
 	{"tj_error_message", "ptr", "ptr"},
 	{"tj_executable_path", "ptr"},
 	{"tj_exit", "ptr", "ptr"},
+	{"tj_ffi_alloc", "ptr", "ptr"},
+	{"tj_ffi_call", "ptr", "ptr", "ptr", "ptr", "ptr"},
+	{"tj_ffi_call_ptr", "ptr", "ptr", "ptr", "ptr"},
+	{"tj_ffi_field", "ptr", "ptr", "ptr"},
+	{"tj_ffi_free", "ptr", "ptr"},
+	{"tj_ffi_is_null", "ptr", "ptr"},
+	{"tj_ffi_read", "ptr", "ptr", "ptr", "ptr"},
+	{"tj_ffi_symbol", "ptr", "ptr", "ptr"},
+	{"tj_ffi_write", "ptr", "ptr", "ptr", "ptr"},
 	{"tj_file_exists", "ptr", "ptr"},
 	{"tj_get_env", "ptr", "ptr"},
 	{"tj_gui_add", "ptr", "ptr", "ptr", "ptr", "ptr", "ptr", "ptr"},

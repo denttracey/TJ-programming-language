@@ -1,3 +1,4 @@
+import "native/filesystem"
 # Trusted templates compile during registration. Rendering only visits the
 # selected instructions and resolves values from the request's JSON model.
 namespace webmvt
@@ -22,6 +23,7 @@ struct Program:
 # without emitting close tags into the instruction array.
 struct Instruction:
     kind: string
+    code: int
     text: bytes
     name: string
     path: []string
@@ -50,7 +52,24 @@ private fn modelPath(raw: string) -> []string:
 private fn instruction(ops: []webmvt::Instruction, kind: string, text: bytes, name: string, path: []string):
     if len(ops) >= 4096:
         throw "MVT instruction limit"
-    push(ops, webmvt::Instruction{kind: kind, text: text, name: name, path: path, alternate: -1, end: -1})
+    var code=0
+    if kind=="value":
+        code=1
+    elif kind=="partial":
+        code=2
+    elif kind=="body":
+        code=3
+    elif kind=="yield":
+        code=4
+    elif kind=="section":
+        code=5
+    elif kind=="each":
+        code=6
+    elif kind=="if":
+        code=7
+    elif kind=="unless":
+        code=8
+    push(ops, webmvt::Instruction{kind: kind, code: code, text: text, name: name, path: path, alternate: -1, end: -1})
 
 # The stack stores indices of open blocks; closing a block fills its end
 # offset in the original instruction, without copying the enclosed text.
@@ -184,25 +203,50 @@ fn validate(engine: webmvt::Templates):
         webmvt::includeHeight(engine, name, heights, 0)
 
 private struct Scope:
-    document: json::Document
+    document: json::View
+    rawFields: map[string]json::View
     fields: map[string]webmvt::Scope
     loaded: bool
+    arrayLoaded: bool
+    items: []json::View
+    textLoaded: bool
+    displayText: string
+    rootValue: bool
     index: int
     count: int
 
-private fn scope(doc: json::Document, index: int, count: int) -> webmvt::Scope:
-    return webmvt::Scope{document: doc, fields: {}, loaded: false, index: index, count: count}
+private fn scope(doc: json::View, index: int, count: int) -> webmvt::Scope:
+    return webmvt::Scope{document:doc,rawFields:{},fields:{},loaded:false,arrayLoaded:false,items:[],textLoaded:false,displayText:"",rootValue:false,index:index,count:count}
 
-# Decode object members once per scope and reuse them across interpolations.
-private fn field(scope: webmvt::Scope, name: string) -> webmvt::Scope:
+# The validated immutable JSON source is shared. Decode object keys once;
+# allocate child scopes only for actually referenced fields.
+private fn loadFields(scope: webmvt::Scope):
     if !scope.loaded:
-        if json::kind(scope.document) == "object":
-            for item in json::members(scope.document):
-                scope.fields[item.key] = webmvt::scope(item.value, scope.index, scope.count)
-        scope.loaded = true
-    if !mapHas(scope.fields, name):
+        if json::viewKind(scope.document)=="object":
+            scope.rawFields=json::viewFields(scope.document)
+        scope.loaded=true
+
+private fn field(scope: webmvt::Scope, name: string) -> webmvt::Scope:
+    webmvt::loadFields(scope)
+    if mapHas(scope.fields,name):
+        return scope.fields[name]
+    if !mapHas(scope.rawFields,name):
         throw "MVT missing model field: "+name
-    return scope.fields[name]
+    let child=webmvt::scope(scope.rawFields[name],scope.index,scope.count)
+    scope.fields[name]=child
+    return child
+
+private fn arrayItems(scope:webmvt::Scope)->[]json::View:
+    if !scope.arrayLoaded:
+        scope.items=json::viewItems(scope.document)
+        scope.arrayLoaded=true
+    return scope.items
+
+private fn stringValue(scope:webmvt::Scope)->string:
+    if !scope.textLoaded:
+        scope.displayText=json::viewString(scope.document)
+        scope.textLoaded=true
+    return scope.displayText
 
 private struct RenderState:
     engine: webmvt::Templates
@@ -233,32 +277,22 @@ private fn condition(state: webmvt::RenderState, scope: webmvt::Scope, path: []s
             return scope.index == 0
         if path[0] == "@last":
             return scope.index == scope.count - 1
-    let doc = webmvt::resolve(state, scope, path).document
-    let kind = json::kind(doc)
+    let selected = webmvt::resolve(state, scope, path)
+    let doc = selected.document
+    let kind = json::viewKind(doc)
     if kind == "null":
         return false
     if kind == "bool":
-        return json::boolValue(doc)
+        return json::viewBool(doc)
     if kind == "array":
-        return len(json::items(doc)) > 0
+        return len(webmvt::arrayItems(selected)) > 0
     if kind == "object":
-        return len(json::members(doc)) > 0
+        webmvt::loadFields(selected)
+        return len(selected.rawFields) > 0
     if kind == "string":
-        return json::stringValue(doc) != ""
+        return webmvt::stringValue(selected) != ""
     throw "MVT numeric condition requires explicit boolean"
     return false
-
-private fn display(scope: webmvt::Scope) -> string:
-    let doc = scope.document
-    let kind = json::kind(doc)
-    if kind == "string":
-        return json::stringValue(doc)
-    if kind == "null":
-        return ""
-    if kind == "bool" || kind == "number":
-        return doc.source.decode()
-    throw "MVT cannot interpolate a collection"
-    return ""
 
 private fn write(state: webmvt::RenderState, data: bytes):
     if len(data) > 1048576 - len(state.out) || len(data) > state.remaining:
@@ -277,7 +311,27 @@ private fn renderValue(state: webmvt::RenderState, scope: webmvt::Scope, path: [
             else:
                 webmvt::write(state, "false".encode())
             return
-    let value = webmvt::display(webmvt::resolve(state, scope, path))
+    let selected=webmvt::resolve(state,scope,path)
+    let doc=selected.document
+    let kind=json::viewKind(doc)
+    if kind=="null":
+        return
+    # Number and boolean lexemes contain no HTML markup. Copy the exact
+    # original span straight into the bounded output buffer.
+    if kind=="number" || kind=="bool":
+        var start=doc.start
+        var n=doc.end-doc.start
+        if selected.rootValue:
+            start=0
+            n=len(doc.source)
+        if n>1048576-len(state.out) || n>state.remaining:
+            throw "MVT output limit"
+        state.out.extendRange(doc.source,start,n)
+        state.remaining-=n
+        return
+    if kind!="string":
+        throw "MVT cannot interpolate a collection"
+    let value=webmvt::stringValue(selected)
     let before = len(state.out)
     var limit = 1048576
     if state.remaining < limit - before:
@@ -298,19 +352,19 @@ private fn run(state: webmvt::RenderState, program: webmvt::Program, first: int,
     while i < last:
         webmvt::spendStep(state)
         let op = program.ops[i]
-        if op.kind == "text":
+        if op.code == 0:
             webmvt::write(state, op.text)
-        elif op.kind == "value":
+        elif op.code == 1:
             webmvt::renderValue(state, scope, op.path)
-        elif op.kind == "partial":
+        elif op.code == 2:
             if !mapHas(state.engine.programs, op.name):
                 throw "MVT unknown partial"
             let partial = state.engine.programs[op.name]
             webmvt::run(state, partial, 0, len(partial.ops), webmvt::resolve(state, scope, op.path), depth + 1)
-        elif op.kind == "body" || op.kind == "yield":
+        elif op.code == 3 || op.code == 4:
             if !state.layout:
                 throw "MVT layout slot outside layout"
-            if op.kind == "body":
+            if op.code == 3:
                 webmvt::write(state, state.body)
             elif mapHas(state.sections, op.name):
                 webmvt::write(state, state.sections[op.name])
@@ -318,7 +372,7 @@ private fn run(state: webmvt::RenderState, program: webmvt::Program, first: int,
             var end = op.end
             if op.alternate >= 0:
                 end = op.alternate
-            if op.kind == "section":
+            if op.code == 5:
                 if state.layout || depth != 0 || mapHas(state.sections, op.name):
                     throw "MVT invalid or duplicate page section"
                 let previous = state.out
@@ -327,9 +381,9 @@ private fn run(state: webmvt::RenderState, program: webmvt::Program, first: int,
                 state.sections[op.name] = state.out.freeze()
                 state.out = previous
             else:
-                if op.kind == "each":
+                if op.code == 6:
                     let selected = webmvt::resolve(state, scope, op.path)
-                    let items = json::items(selected.document)
+                    let items = webmvt::arrayItems(selected)
                     if len(items) == 0 && op.alternate >= 0:
                         webmvt::run(state, program, op.alternate, op.end, scope, depth + 1)
                     var index = 0
@@ -337,7 +391,7 @@ private fn run(state: webmvt::RenderState, program: webmvt::Program, first: int,
                         webmvt::spendStep(state)
                         webmvt::run(state, program, i + 1, end, webmvt::scope(item, index, len(items)), depth + 1)
                         index += 1
-                elif webmvt::condition(state, scope, op.path) == (op.kind == "if"):
+                elif webmvt::condition(state, scope, op.path) == (op.code == 7):
                     webmvt::run(state, program, i + 1, end, scope, depth + 1)
                 elif op.alternate >= 0:
                     webmvt::run(state, program, op.alternate, op.end, scope, depth + 1)
@@ -348,7 +402,8 @@ private fn run(state: webmvt::RenderState, program: webmvt::Program, first: int,
 fn render(engine: webmvt::Templates, page: webmvt::Page) -> http::Response:
     if !mapHas(engine.programs, page.template):
         throw "MVT unknown template"
-    let root = webmvt::scope(json::parse(page.model.source), -1, 0)
+    let root = webmvt::scope(json::view(page.model), -1, 0)
+    root.rootValue=true
     let state = webmvt::RenderState{engine: engine, root: root, out: bytearray(), steps: 0, remaining: 2097152, body: "".encode(), layout: false, sections: {}}
     let content = engine.programs[page.template]
     webmvt::run(state, content, 0, len(content.ops), root, 0)

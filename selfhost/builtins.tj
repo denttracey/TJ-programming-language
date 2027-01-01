@@ -61,6 +61,12 @@ fn fixedBuiltinSpec(name: string) -> []string:
             return []string{"tj_is_bytes", "bool", "!any"}
         if name == "sha1Hex":
             return []string{"tj_sha1_hex", "string", "!string"}
+        if name == "ffiCall":
+            return []string{"tj_ffi_call", "any", "!string", "!string", "![]string", "![]any"}
+        if name == "ffiFree":
+            return []string{"tj_ffi_free", "void", "!any"}
+        if name == "ffiRead":
+            return []string{"tj_ffi_read", "bytes", "!any", "!int", "!int"}
     if size == 8:
         if name == "bytesHex":
             return []string{"tj_bytes_hex", "string", "!bytes"}
@@ -74,6 +80,12 @@ fn fixedBuiltinSpec(name: string) -> []string:
             return []string{"tj_as_string", "string", "!any"}
         if name == "parseInt":
             return []string{"tj_parse_int_checked", "int", "!string"}
+        if name == "ffiAlloc":
+            return []string{"tj_ffi_alloc", "any", "!int"}
+        if name == "ffiWrite":
+            return []string{"tj_ffi_write", "void", "!any", "!int", "!bytes"}
+        if name == "ffiField":
+            return []string{"tj_ffi_field", "any", "!any", "!int"}
         if name == "readFile":
             return []string{"tj_read_file", "string", "!string"}
         if name == "makeDirs":
@@ -97,6 +109,10 @@ fn fixedBuiltinSpec(name: string) -> []string:
             return []string{"tj_error_code", "string", "!Error"}
         if name == "sha1Bytes":
             return []string{"tj_sha1_bytes", "string", "!bytes|bytearray"}
+        if name == "ffiSymbol":
+            return []string{"tj_ffi_symbol", "any", "!string", "!string"}
+        if name == "ffiIsNull":
+            return []string{"tj_ffi_is_null", "bool", "!any"}
         if name == "writeFile":
             return []string{"tj_write_file", "bool", "!string", "!string"}
         if name == "readBytes":
@@ -116,6 +132,8 @@ fn fixedBuiltinSpec(name: string) -> []string:
             return []string{"tj_raise_library_error", "void", "!string", "!string"}
         if name == "unixMillis":
             return []string{"tj_unix_millis", "int"}
+        if name == "ffiCallPtr":
+            return []string{"tj_ffi_call_ptr", "any", "!any", "![]string", "![]any"}
         if name == "fileExists":
             return []string{"tj_file_exists", "bool", "!string"}
         if name == "writeBytes":
@@ -538,6 +556,8 @@ fn builtinMethodSpec(receiver: string, method: string) -> []string:
         return []string{"tj_buffer_append", "bool", "int"}
     if receiver == "bytearray" && method == "extend":
         return []string{"tj_buffer_extend", "bool", "binary"}
+    if receiver == "bytearray" && method == "extendRange":
+        return []string{"tj_buffer_extend_range", "bool", "binary", "int", "int"}
     if receiver == "bytearray" && method == "writeAt":
         return []string{"tj_buffer_writeAt", "bool", "int", "binary"}
     if receiver == "bytearray" && method == "readAt":
@@ -795,3 +815,398 @@ fn compilerInternalName(name:string)->bool:
     if name == "compilerTrustedAsset":
         return true
     return false
+
+fn nativeModuleKnown(name:string)->bool:
+    if name=="archive":
+        return true
+    if name=="bittorrent":
+        return true
+    if name=="compiler":
+        return true
+    if name=="compression":
+        return true
+    if name=="concurrency":
+        return true
+    if name=="core":
+        return true
+    if name=="crypto":
+        return true
+    if name=="ffi":
+        return true
+    if name=="filesystem":
+        return true
+    if name=="gui":
+        return true
+    if name=="math":
+        return true
+    if name=="network":
+        return true
+    if name=="process":
+        return true
+    if name=="sqlite":
+        return true
+    if name=="tls":
+        return true
+    return false
+
+fn nativeRequiredModule(name:string)->string:
+    let size=len(name)
+    if size==4:
+        if name=="join":
+            return "concurrency"
+    if size==5:
+        if name=="spawn":
+            return "concurrency"
+    if size==7:
+        if name=="sha1Hex":
+            return "crypto"
+        if name=="ffiCall":
+            return "ffi"
+        if name=="ffiFree":
+            return "ffi"
+        if name=="ffiRead":
+            return "ffi"
+    if size==8:
+        if name=="ffiAlloc":
+            return "ffi"
+        if name=="ffiWrite":
+            return "ffi"
+        if name=="ffiField":
+            return "ffi"
+        if name=="readFile":
+            return "filesystem"
+        if name=="makeDirs":
+            return "filesystem"
+        if name=="tcpClose":
+            return "network"
+    if size==9:
+        if name=="mutexLock":
+            return "concurrency"
+        if name=="atomicInt":
+            return "concurrency"
+        if name=="atomicAdd":
+            return "concurrency"
+        if name=="taskYield":
+            return "concurrency"
+        if name=="sha1Bytes":
+            return "crypto"
+        if name=="ffiSymbol":
+            return "ffi"
+        if name=="ffiIsNull":
+            return "ffi"
+        if name=="writeFile":
+            return "filesystem"
+        if name=="readBytes":
+            return "filesystem"
+        if name=="dbWalLock":
+            return "sqlite"
+    if size==10:
+        if name=="taskCancel":
+            return "concurrency"
+        if name=="atomicLoad":
+            return "concurrency"
+        if name=="ffiCallPtr":
+            return "ffi"
+        if name=="ffiHandler":
+            return "ffi"
+        if name=="fileExists":
+            return "filesystem"
+        if name=="writeBytes":
+            return "filesystem"
+        if name=="tcpConnect":
+            return "network"
+        if name=="tcpSendHex":
+            return "network"
+        if name=="tcpRecvHex":
+            return "network"
+        if name=="netJobPoll":
+            return "network"
+        if name=="runProcess":
+            return "process"
+        if name=="dbFileOpen":
+            return "sqlite"
+        if name=="dbFileRead":
+            return "sqlite"
+        if name=="dbFileSync":
+            return "sqlite"
+        if name=="dbFileSize":
+            return "sqlite"
+        if name=="dbWalEnter":
+            return "sqlite"
+        if name=="dbWalLeave":
+            return "sqlite"
+        if name=="dbWalReset":
+            return "sqlite"
+    if size==11:
+        if name=="mutexCreate":
+            return "concurrency"
+        if name=="mutexUnlock":
+            return "concurrency"
+        if name=="atomicStore":
+            return "concurrency"
+        if name=="channelSend":
+            return "concurrency"
+        if name=="readFileHex":
+            return "filesystem"
+        if name=="tcpPollMany":
+            return "network"
+        if name=="httpsGetHex":
+            return "network"
+        if name=="httpsGetRaw":
+            return "network"
+        if name=="tcpRecvInto":
+            return "network"
+        if name=="netJobStart":
+            return "network"
+        if name=="dbFileWrite":
+            return "sqlite"
+        if name=="dbFileClose":
+            return "sqlite"
+    if size==12:
+        if name=="archiveCRC32":
+            return "archive"
+        if name=="archiveCRC64":
+            return "archive"
+        if name=="mutexDestroy":
+            return "concurrency"
+        if name=="channelClose":
+            return "concurrency"
+        if name=="secureRandom":
+            return "crypto"
+        if name=="secureEquals":
+            return "crypto"
+        if name=="writeFileHex":
+            return "filesystem"
+        if name=="guiNativeAdd":
+            return "gui"
+        if name=="guiNativeSet":
+            return "gui"
+        if name=="guiNativeGet":
+            return "gui"
+        if name=="tcpSendBytes":
+            return "network"
+        if name=="tcpRecvBytes":
+            return "network"
+        if name=="netJobCancel":
+            return "network"
+        if name=="tcpLocalPort":
+            return "network"
+        if name=="dbFileUnlink":
+            return "sqlite"
+        if name=="dbSyncParent":
+            return "sqlite"
+        if name=="dbWalPublish":
+            return "sqlite"
+    if size==13:
+        if name=="httpSeedPiece":
+            return "bittorrent"
+        if name=="httpSeedBatch":
+            return "bittorrent"
+        if name=="taskCancelled":
+            return "concurrency"
+        if name=="atomicDestroy":
+            return "concurrency"
+        if name=="channelCreate":
+            return "concurrency"
+        if name=="canonicalPath":
+            return "filesystem"
+        if name=="readFileHexAt":
+            return "filesystem"
+        if name=="guiNativeOpen":
+            return "gui"
+        if name=="guiNativePoll":
+            return "gui"
+        if name=="mathNativeFma":
+            return "math"
+        if name=="runProcessEnv":
+            return "process"
+        if name=="dbWalBackfill":
+            return "sqlite"
+        if name=="dbWalReadMark":
+            return "sqlite"
+        if name=="dbWalChecksum":
+            return "sqlite"
+        if name=="sqliteFtsFold":
+            return "sqlite"
+        if name=="tlsNativeOpen":
+            return "tls"
+        if name=="tlsNativeRead":
+            return "tls"
+    if size==14:
+        if name=="archivePathKey":
+            return "archive"
+        if name=="archivePublish":
+            return "archive"
+        if name=="archiveByteSum":
+            return "archive"
+        if name=="archiveBzipCRC":
+            return "archive"
+        if name=="channelReceive":
+            return "concurrency"
+        if name=="channelDestroy":
+            return "concurrency"
+        if name=="executablePath":
+            return "filesystem"
+        if name=="writeFileHexAt":
+            return "filesystem"
+        if name=="guiNativeClose":
+            return "gui"
+        if name=="guiNativeQuery":
+            return "gui"
+        if name=="mathNativeFsum":
+            return "math"
+        if name=="udpExchangeHex":
+            return "network"
+        if name=="tcpListenLocal":
+            return "network"
+        if name=="tcpAcceptReady":
+            return "network"
+        if name=="dbFileOpenRead":
+            return "sqlite"
+        if name=="dbFileTruncate":
+            return "sqlite"
+        if name=="dbWalFindFrame":
+            return "sqlite"
+        if name=="sqliteFloatInt":
+            return "sqlite"
+        if name=="sqliteHostCall":
+            return "sqlite"
+        if name=="tlsNativeWrite":
+            return "tls"
+        if name=="tlsNativeClose":
+            return "tls"
+    if size==15:
+        if name=="archivePathKind":
+            return "archive"
+        if name=="readFileBytesAt":
+            return "filesystem"
+        if name=="privateFileRead":
+            return "filesystem"
+        if name=="mathNativeUnary":
+            return "math"
+        if name=="mathNativeRound":
+            return "math"
+        if name=="mathNativeLdexp":
+            return "math"
+        if name=="tcpConnectStart":
+            return "network"
+        if name=="tcpPollReadable":
+            return "network"
+        if name=="childNativeRead":
+            return "process"
+        if name=="sqliteRealParse":
+            return "sqlite"
+        if name=="sqliteRealFloat":
+            return "sqlite"
+        if name=="sqliteFloatReal":
+            return "sqlite"
+        if name=="sqliteHostEvent":
+            return "sqlite"
+    if size==16:
+        if name=="archiveOpenInput":
+            return "archive"
+        if name=="archiveCopyMatch":
+            return "archive"
+        if name=="gzipNativeEncode":
+            return "compression"
+        if name=="writeFileBytesAt":
+            return "filesystem"
+        if name=="guiNativeCommand":
+            return "gui"
+        if name=="mathNativeBinary":
+            return "math"
+        if name=="tcpConnectStatus":
+            return "network"
+        if name=="tcpSendSomeBytes":
+            return "network"
+        if name=="childNativeStart":
+            return "process"
+        if name=="childNativeClose":
+            return "process"
+        if name=="dbFileLockShared":
+            return "sqlite"
+        if name=="sqliteRtreeFloat":
+            return "sqlite"
+        if name=="sqliteHostWindow":
+            return "sqlite"
+        if name=="tlsNativeResumed":
+            return "tls"
+    if size==17:
+        if name=="archiveMemberName":
+            return "archive"
+        if name=="archiveInputStamp":
+            return "archive"
+        if name=="httpSeedBatchPoll":
+            return "bittorrent"
+        if name=="channelReceiveInt":
+            return "concurrency"
+        if name=="mathNativeInteger":
+            return "math"
+        if name=="tcpConnectTimeout":
+            return "network"
+        if name=="childNativeStatus":
+            return "process"
+        if name=="childNativeSignal":
+            return "process"
+        if name=="dbWalNativeLittle":
+            return "sqlite"
+        if name=="sqliteRealInteger":
+            return "sqlite"
+        if name=="sqliteHostCompare":
+            return "sqlite"
+    if size==18:
+        if name=="archiveMatchLength":
+            return "archive"
+        if name=="archiveMoveToFront":
+            return "archive"
+        if name=="httpSeedBatchStart":
+            return "bittorrent"
+        if name=="privateFileReplace":
+            return "filesystem"
+        if name=="sqliteHostFunction":
+            return "sqlite"
+        if name=="tlsNativeAvailable":
+            return "tls"
+        if name=="tlsNativeHandshake":
+            return "tls"
+    if size==19:
+        if name=="httpSeedBatchCancel":
+            return "bittorrent"
+        if name=="gzipNativeAvailable":
+            return "compression"
+        if name=="mathNativePredicate":
+            return "math"
+        if name=="sqliteHostCollation":
+            return "sqlite"
+        if name=="sqliteHostAggregate":
+            return "sqlite"
+    if size==20:
+        if name=="channelReceiveString":
+            return "concurrency"
+        if name=="makePrivateDirectory":
+            return "filesystem"
+        if name=="httpsGetHexWithAgent":
+            return "network"
+        if name=="sqliteNumericCompare":
+            return "sqlite"
+        if name=="sqliteCheckedInteger":
+            return "sqlite"
+        if name=="sqliteHostModuleRows":
+            return "sqlite"
+        if name=="tlsNativeContextOpen":
+            return "tls"
+    if size==21:
+        if name=="archiveDirectoryNames":
+            return "archive"
+        if name=="archiveSourceMetadata":
+            return "archive"
+        if name=="tlsNativeContextClose":
+            return "tls"
+    if size==22:
+        if name=="archiveRemoveDirectory":
+            return "archive"
+        if name=="sqliteHostModuleSchema":
+            return "sqlite"
+        if name=="tlsNativeContextCreate":
+            return "tls"
+    return ""

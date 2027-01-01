@@ -7,6 +7,7 @@ source/30_files_compiler.inc
 generated/archive_unicode.inc
 source/31_archive.inc
 source/40_network.inc
+source/42_ffi.inc
 source/50_sync.inc
 source/60_tasks.inc
 source/70_string_methods.inc

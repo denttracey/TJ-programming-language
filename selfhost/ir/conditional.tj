@@ -1,3 +1,4 @@
+import "native/concurrency"
 # Three-point SSA lattice on executable edges. 0=bottom, -1=overdefined,
 # positive=sirCallConstantKind. No rewrite on convergence or verifier failure.
 fn sirConditionalEdge(p: int, b: int) -> string:

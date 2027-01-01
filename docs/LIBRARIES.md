@@ -33,13 +33,109 @@ out-of-range index as well as for a present empty argument.
 Collections use free functions such as `len(items)`, `push(items, value)`,
 `mapGet(map, key, fallback)`, `mapHas(map, key)`, and `mapDelete(map, key)`
 (boolean success). `pop(items)` and `removeAt(items, index)` remove and return
-an element, throwing for an invalid index or empty pop. Deletion preserves
-map insertion order and does not shrink capacity. Import `lib/sort` and call
-`sort::ascending[int](items)` (or another ordered type, such as `string` or
-`float64` without NaNs) for an in-place ascending heapsort, O(n log n)
-comparisons with no auxiliary array. It is not stable. Text supports
+an element, throwing for an invalid index or empty pop. Array methods
+`items.pop()` and `items.removeAt(index)` select the builtin even when a
+user function shadows the free name. Map deletion preserves order, clears
+removed references, compacts periodically and shrinks sparse backing
+storage. Its expected amortized cost is O(1), not a worst-case guarantee.
+Import `lib/sort` for `sort::ascending[int](items)` (or another ordered type,
+such as `string` or `float64` without NaNs) and
+`sort::ascendingBy[Record](items, fnref[Record,Record,bool](less))`.
+The default is stable bottom-up buffered merge sort: O(n log n) worst-case
+time, O(n) auxiliary element slots in one scratch array reused for every
+merge, and constant algorithm call depth. Already ordered runs skip
+merging. For memory-bound workloads, use `sort::ascendingInPlace[T](items)`
+or `sort::ascendingByInPlace[T](items, comparator)`: stable rotation merge
+sort, no auxiliary array, O(log n) call stack, O(n log² n) worst-case
+time. Both variants mutate the original sequence without cloning the
+referenced elements. The comparator must define a consistent strict weak
+order and must not mutate the array being sorted. Equal keys retain their
+original order. Text supports
 `text.slice(start, count)`, with the same Unicode scalar positions and
 clamping as `substr(text, start, count)`.
+
+## Native imports and FFI
+
+Every public service module requires a direct source-local native import:
+`native/archive`, `native/bittorrent`, `native/compression`,
+`native/concurrency`, `native/crypto`, `native/filesystem`,
+`native/ffi`, `native/gui`, `native/math`, `native/network`,
+`native/process`, `native/sqlite`, and `native/tls`. Imports grant access
+to unqualified registry-owned names, cannot be aliased and are not
+transitive. Core primitives (including CLI arguments, environment,
+clocks, printing, collections and byte methods) remain implicit.
+Compiler-only operations retain their independent internal access gate.
+
+`ffiCall(library, symbol, signature, args)` calls the actual platform C
+ABI using libffi. Use an absolute path to a trusted shared library and
+the exact exported C prototype. The signature is a `[]string` with
+result first; arguments are `[]any`. The result is `any`.
+Supported descriptors:
+
+| Descriptor | TJ representation |
+|---|---|
+| `i8/u8/i16/u16/i32/u32/i64/u64` | boxed integer, narrow ranges checked; u64 uses the 64-bit integer bit pattern |
+| `f32/f64` | float64, converted to the specified ABI width |
+| `void` | return only, no result |
+| `cstring` | copied NUL-terminated UTF-8, maximum 1 MiB; embedded NUL rejected; returned strings are copied |
+| `ptr` | opaque native address token, including null |
+| `struct(i32,f64,...)` | natural C layout, fields in order as `[]any` (recursively for nested structs); `ffiField(value,index)` reads a returned field |
+| `callback(i32,i32,i32)` | first descriptor is callback return, then arguments; pass a handler from `ffiHandler(fn)` |
+
+Natural-layout structs are passed and returned by value. Up to 64
+arguments, 512 type nodes and eight levels of nesting are supported.
+For variadic calls, insert a separate `"..."` entry after at least one
+fixed argument; apply C default promotions (`f64`, `i32`/appropriate
+promoted integer rather than `f32` or narrow integers). Do not describe
+unions, packed structs, bitfields or target-specific calling conventions
+as natural structs.
+
+`ffiSymbol(library, symbol)` resolves an opaque address; call a function
+address with `ffiCallPtr(pointer, signature, args)`. Libraries (up to 128
+paths) stay loaded for the process lifetime to preserve foreign addresses.
+`ffiIsNull(pointer)` checks null. `ffiAlloc(size)` creates an unmanaged
+owned buffer (up to 64 MiB); `ffiRead(pointer,offset,count)` and
+`ffiWrite(pointer,offset,bytes)` accept only live owned buffers and check
+bounds. Call `ffiFree(pointer)` exactly once, preferably in `finally`.
+A call pins owned buffers until it returns; do not free, read or write them
+concurrently during that call. Borrowed foreign addresses have no TJ
+dereference API and their lifetime is the caller's responsibility.
+A foreign address alias is not an ownership token.
+
+`ffiHandler(namedFunction)` requires a named `fn(values:[]any)->any`
+with the indicated native ABI. The callback receives copied arguments;
+its result is marshaled using the descriptor. Callback trampolines are
+valid only during the enclosing call, must run synchronously on its
+calling thread and cannot be retained. Callback-bearing calls from a
+running fiber are rejected. Handler exceptions propagate after the C
+call returns; foreign-thread callbacks fail. C-string and owned-buffer
+callback returns are rejected. Persistent, asynchronous callbacks and
+arbitrary C aggregate layouts remain unsupported.
+
+Foreign code is trusted native code, not sandboxed. Exact prototypes
+and pointer lifetimes are the caller's responsibility; an incorrect ABI
+or an invalid foreign pointer may crash or corrupt the process.
+Development headers are required to build the runtime; libffi is
+resolved at runtime only when used. A missing library or unsupported ABI
+throws rather than guessing a calling convention.
+
+```tj
+import "native/ffi"
+
+fn main():
+    # A trusted library exporting int64_t add(int64_t, int64_t).
+    println(asInt(ffiCall(arg(0), "add", ["i64","i64","i64"], []any{2,3})))
+```
+
+For binary builders, `buffer.extendRange(source, offset, count)` appends
+a checked span of bytes or bytearray directly, including self-append.
+It avoids an intermediate bytes object and does not modify the output
+on invalid bounds.
+Optimized native builds also fuse the idiomatic
+`buffer.extend(bytesSlice(source, offset, count))` for an immutable
+bytes source, preserving the original `bytes slice out of range` error.
+No source migration is needed for this pattern. The explicit span API
+remains useful for mutable sources and unoptimized builds.
 
 ## Tasks and typed mailboxes
 
@@ -97,6 +193,11 @@ fn main():
 `lib/child` exposes `start(executable,args)`, `read`, `status`, `terminate`, `kill`, and `close`. Use a trusted absolute executable path; there is no shell or PATH search. The main task owns the handle, read is nonblocking (8192 bytes maximum), status is -1 while running, and close releases an exited child, discarding unread output. Manage the child handle explicitly; see [runtime resource boundaries](RUNTIME.md).
 
 ## JSON and YAML
+
+Ordinary unescaped JSON strings (including MVT fields) decode directly from
+validated source spans in optimized builds. Escaped strings use bulk ordinary
+runs and the existing Unicode escape handling.
+
 
 `lib/json` validates bounded JSON bytes and keeps numeric text; `parse`, `valid`, `kind`, `stringValue`, `numberText`, `boolValue`, `items`, `members`, `orderedMembers`, `array`, object-building and quoting functions operate on the native document model. Construct documents with `fromString`, `fromInt`, `fromFloat`, `fromBool`, `nullValue` and `object`. Incremental input uses `incremental/feed/finish`; NDJSON uses `lineReader/feedLines/finishLines/encodeLine`. Limits: 1 MiB per document, depth 64, 4096 members/items and at most 4096 records per feed. Use its typed accessors rather than parsing text with regular expressions. `python3 scripts/build/derive-json.py` derives the supported typed JSON adapters.
 
@@ -172,6 +273,17 @@ MD5/SHA256 return raw digest bytes; MD5 is legacy only. Phase 2 uses native `uin
 
 ## SQLite and Redis
 
+The serialized SQLite C compatibility bridge keeps a single bounded exact-SQL
+lexical cache per connection (at most 65,536 source bytes and 4,096 tokens).
+Repeated statements get a fresh cursor over the cached tokens.
+`sqlite::queryParsedSessionResult` and `sqlite::queryParsedPagerResult`
+accept a cursor returned by `sqlite::parseStatement` for the exact SQL
+provided, like `executeParsed`. They rebind parameters, resolve current
+schema and query against current tables or pager state; no schema-dependent
+plans or result rows are cached. Existing prepared statements and
+`sqlite3_reset` semantics are unchanged.
+
+
 The TJ SQLite and Redis engines run without linking upstream database engines. Upstream SQLite/Python are interoperability oracles. PostgreSQL is outside this project. They are previews, not drop-in production replacements.
 
 `lib/sqlite`: typed Value, Row, session/workspace operations (`newSession`, `execute`, `querySession`, `integerValue`, `textValue`); `lib/sqlite_rollback` (namespace rollback) and `lib/sqlite_wal` (wal) provide file pagers and transactions. C callers can build the static sqlite3 adapter, not a full upstream ABI.
@@ -232,7 +344,7 @@ The demo binds IPv4 loopback only. Args: port, optional connection count (0 unli
 
 Sessions: `sessions/createSession/findSession/revoke/closeSessions`, `sessionFromRequest/setSessionCookie/clearSessionCookie`, `authorizeSession/csrfAllowed`, `checkpointSessions/restoreSessions`. Capacity 1–4096, independent 256-bit session and CSRF tokens, monotonic TTL at most 24 hours. Callers validate credentials and authorize principals; malformed/duplicate target cookies are anonymous, strict public cookie parsing is unchanged. Session cookies are HttpOnly and SameSite=Strict; use Secure outside local development and verified TLS for secrets. Mutating requests require matching Origin and X-CSRF-Token when using the CSRF guard; authority checking alone is not CSRF protection. Checkpoints use private atomic file replacement in a trusted directory, single owner, no encryption; join request tasks before destroying the store.
 
-`lib/web_mvt` compiles trusted templates through `templates/add/addFile/validate/render/addView` with typed `Page{status, template, layout, model}` and escaped inserted JSON values. Template syntax supports substitutions, conditions, loops, partials, layout and named sections; no arbitrary code execution or raw untrusted templates. Limits: 128 templates, 128 KiB source, 4096 instructions per template, nesting 24, 32768 render steps, 1 MiB per output buffer and 2 MiB total render budget.
+`lib/web_mvt` compiles trusted templates through `templates/add/addFile/validate/render/addView` with typed `Page{status, template, layout, model}` and escaped inserted JSON values. Template syntax supports substitutions, conditions, loops, partials, layout and named sections; no arbitrary code execution or raw untrusted templates. Compiled instructions use numeric dispatch; rendering uses shared immutable JSON source spans, lazy field scopes, cached decoded strings and array views, and direct checked buffer appends for number/boolean lexemes. HTML escaping and the original limits remain enforced. Limits: 128 templates, 128 KiB source, 4096 instructions per template, nesting 24, 32768 render steps, 1 MiB per output buffer and 2 MiB total render budget.
 
 `lib/ws` exposes `upgrade/read/send/sendClose`: validate origin, require masked client frames, max 128 KiB messages and 1024 fragments/frames per read. `lib/sse` exposes `start/event/finish`. Explicitly authorize stream upgrades and maintain deadlines, connection ownership and checked framing. See shipped demo/test fixtures for signatures and allowed request shapes.
 
@@ -263,6 +375,7 @@ sh dist/scripts/package-gui-app.sh ./tj-native-gui TJNative.app
 On Linux the packager accepts a directory destination; on macOS it creates and locally signs an app bundle. `--companion` includes a sibling executable; the packaged executable is `app` on Linux. See the packager for platform-specific signing requirements.
 
 ```tj
+import "native/concurrency"
 import "lib/gui"
 
 fn main():

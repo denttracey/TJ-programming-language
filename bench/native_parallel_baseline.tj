@@ -1,3 +1,4 @@
+import "native/concurrency"
 # Independent CPU work with a bounded checksum (no overflow).
 fn compute(n: int) -> int:
     var i: int = 0

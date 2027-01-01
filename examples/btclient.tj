@@ -1,3 +1,4 @@
+import "native/network"
 # Minimal BitTorrent v1 peer-wire client.
 # Usage: ./btclient HOST PORT INFO_HASH_HEX PEER_ID_HEX
 # This connects to one known peer, performs the 68-byte handshake, sends

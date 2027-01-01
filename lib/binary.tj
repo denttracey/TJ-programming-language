@@ -1,3 +1,4 @@
+import "native/archive"
 # Shared byte order, bit streams and CRC helpers for the native formats.
 namespace binary
 

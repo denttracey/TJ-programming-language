@@ -1,8 +1,12 @@
+import "native/filesystem"
+import "native/sqlite"
 import "lib/sqlite"
 import "lib/sqlite_wal"
 import "lib/sqlite_rollback"
 
 struct Connection:
+    cachedSQL: string
+    cachedTokens: []sqlite::Token
     path: string
     state: sqlite::TreeState
     pages: []bytes
@@ -171,7 +175,7 @@ fn diskSnapshot(conn:Connection)->sqlite::TreeState:
 fn newConnection(connections:Connections,id:int,name:string,create:bool,readOnly:bool)->bytes:
     let state=emptyState()
     let tx=wal::beginWorkspace(state,bytesFromHex(""),0)
-    let conn=Connection{path:name,state:state,pages:[]bytes{},loaded:true,pageSize:4096,capacity:0,transaction:tx,store:emptyStore(),detached:wal::Detached{baseline:state,tx:tx,path:name},mode:"memory",readOnly:readOnly,outerSavepoint:false,attached:{},attachmentOrder:[]string{},inTransaction:false}
+    let conn=Connection{cachedSQL:"",cachedTokens:[]sqlite::Token{},path:name,state:state,pages:[]bytes{},loaded:true,pageSize:4096,capacity:0,transaction:tx,store:emptyStore(),detached:wal::Detached{baseline:state,tx:tx,path:name},mode:"memory",readOnly:readOnly,outerSavepoint:false,attached:{},attachmentOrder:[]string{},inTransaction:false}
     if name!="":
         checkPath(connections,name)
         if fileExists(name):
@@ -526,9 +530,23 @@ fn applyConnectionSavepoint(connections:Connections,conn:Connection,statement:sq
             throw err
     return writeReply(conn,-1)
 
+# The bridge serializes access to a connection. Retain only a bounded
+# token list for identical SQL; always create a fresh cursor and rebind.
+fn cachedStatement(conn:Connection,sql:string)->sqlite::Cursor:
+    if sql!="" && sql==conn.cachedSQL:
+        return sqlite::Cursor{tokens:conn.cachedTokens,pos:0}
+    let statement=sqlite::parseStatement(sql)
+    if len(sql)<=65536 && len(statement.tokens)<=4096:
+        conn.cachedTokens=statement.tokens
+        conn.cachedSQL=sql
+    else:
+        conn.cachedSQL=""
+        conn.cachedTokens=[]sqlite::Token{}
+    return statement
+
 fn selectState(conn:Connection,state:sqlite::TreeState,sql:string,params:[]sqlite::Value)->bytes:
     let session=sqlite::Session{tables:state.tables,backup:[]sqlite::SnapshotTable{},transaction:false}
-    return rowReply(conn,sqlite::querySessionResult(session,sql,params))
+    return rowReply(conn,sqlite::queryParsedSessionResult(session,cachedStatement(conn,sql),sql,params,false))
 
 fn changeCount(sql:string,count:int)->int:
     let tokens=sqlite::parseStatement(sql).tokens
@@ -551,13 +569,13 @@ fn runFileStatement(conn:Connection,command:string,sql:string,params:[]sqlite::V
     if conn.readOnly:
         let db=openReadOnlyPager(conn.path)
         try:
-            return rowReply(conn,sqlite::queryPagerResult(db,sql,params))
+            return rowReply(conn,sqlite::queryParsedPagerResult(db,cachedStatement(conn,sql),sql,params,false))
         finally:
             dbFileClose(db.handle)
     let store=rollback::open(conn.path)
     try:
         if command=="query":
-            return rowReply(conn,sqlite::queryPagerResult(sqlite::openRollbackPager(store.main),sql,params))
+            return rowReply(conn,sqlite::queryParsedPagerResult(sqlite::openRollbackPager(store.main),cachedStatement(conn,sql),sql,params,false))
         let tx=rollback::begin(store)
         let changes=wal::execute(tx,sql,params)
         if !sqlite::sameTreeState(store.state,transactionState(tx)):
@@ -654,7 +672,7 @@ fn executePragma(connections:Connections,conn:Connection,pragma:sqlite::Pragma,d
         if conn.inTransaction:
             autocommit=0
         bytes.append(autocommit)
-        bytes.extend(bytesSlice(result,1,len(result)-1))
+        bytes.extendRange(result,1,len(result)-1)
         return bytes.freeze()
     if name=="journal_mode":
         return journalPragma(connections,conn,pragma,describe)
@@ -703,7 +721,7 @@ fn executePragma(connections:Connections,conn:Connection,pragma:sqlite::Pragma,d
     return pragmaResult(conn,[name],[value],false)
 
 fn executeSql(connections:Connections,conn:Connection,sql:string,params:[]sqlite::Value)->bytes:
-    let statement=sqlite::parseStatement(sql)
+    let statement=cachedStatement(conn,sql)
     let attachment=sqlite::attachmentCommand(statement,params)
     if attachment.operation!="":
         return attachCommand(connections,conn,attachment,false)
@@ -751,7 +769,7 @@ fn executeSql(connections:Connections,conn:Connection,sql:string,params:[]sqlite
         throw "SQLite attempt to write a read-only database"
     if conn.inTransaction:
         if command=="query":
-            return rowReply(conn,sqlite::querySessionResult(conn.transaction.session,sql,params))
+            return rowReply(conn,sqlite::queryParsedSessionResult(conn.transaction.session,statement,sql,params,false))
         return writeReply(conn,changeCount(sql,wal::execute(conn.transaction,sql,params)))
     if conn.mode!="memory":
         refreshMode(connections,conn)
@@ -790,7 +808,7 @@ fn prepareWrite(connections:Connections,conn:Connection,statement:sqlite::Cursor
         sqlite::describeWrite(stateOf(target),route.sql,params)
 
 fn describeSql(connections:Connections,conn:Connection,sql:string,params:[]sqlite::Value)->bytes:
-    let statement=sqlite::parseStatement(sql)
+    let statement=cachedStatement(conn,sql)
     let attachment=sqlite::attachmentCommand(statement,params)
     if attachment.operation!="":
         return attachCommand(connections,conn,attachment,true)
@@ -805,14 +823,14 @@ fn describeSql(connections:Connections,conn:Connection,sql:string,params:[]sqlit
     if len(conn.attachmentOrder)>0:
         return attachedQuery(connections,conn,sql,params,true)
     if conn.inTransaction:
-        return rowReply(conn,sqlite::describeSession(conn.transaction.session,sql,params))
+        return rowReply(conn,sqlite::queryParsedSessionResult(conn.transaction.session,statement,sql,params,true))
     var state=conn.state
     refreshMode(connections,conn)
     if conn.mode=="delete":
         # A prepared SELECT only needs a temporary read lock and the catalog.
         let db=openReadOnlyPager(conn.path)
         try:
-            return rowReply(conn,sqlite::describePager(db,sql,params))
+            return rowReply(conn,sqlite::queryParsedPagerResult(db,statement,sql,params,true))
         finally:
             dbFileClose(db.handle)
     if conn.mode=="wal":
@@ -820,7 +838,7 @@ fn describeSql(connections:Connections,conn:Connection,sql:string,params:[]sqlit
     elif conn.mode=="memory":
         state=memoryState(conn)
     let session=sqlite::Session{tables:state.tables,backup:[]sqlite::SnapshotTable{},transaction:false}
-    return rowReply(conn,sqlite::describeSession(session,sql,params))
+    return rowReply(conn,sqlite::queryParsedSessionResult(session,statement,sql,params,true))
 
 fn releaseBackupDestination(backup:Backup):
     if backup.walDestination.main>=0:

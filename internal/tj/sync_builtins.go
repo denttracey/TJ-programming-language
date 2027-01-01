@@ -158,6 +158,15 @@ var fixedBuiltins = map[string]syncBuiltinSpec{
 	"sha1Hex":                     {"tj_sha1_hex", "string", []string{"string"}, true},
 	"secureRandom":                {"tj_secure_random", "bytes", []string{"int"}, true},
 	"secureEquals":                {"tj_secure_equals", "bool", []string{"string", "string"}, true},
+	"ffiCall":                     {"tj_ffi_call", "any", []string{"string", "string", "[]string", "[]any"}, true},
+	"ffiCallPtr":                  {"tj_ffi_call_ptr", "any", []string{"any", "[]string", "[]any"}, true},
+	"ffiSymbol":                   {"tj_ffi_symbol", "any", []string{"string", "string"}, true},
+	"ffiAlloc":                    {"tj_ffi_alloc", "any", []string{"int"}, true},
+	"ffiFree":                     {"tj_ffi_free", "void", []string{"any"}, true},
+	"ffiRead":                     {"tj_ffi_read", "bytes", []string{"any", "int", "int"}, true},
+	"ffiWrite":                    {"tj_ffi_write", "void", []string{"any", "int", "bytes"}, true},
+	"ffiIsNull":                   {"tj_ffi_is_null", "bool", []string{"any"}, true},
+	"ffiField":                    {"tj_ffi_field", "any", []string{"any", "int"}, true},
 	"fileExists":                  {"tj_file_exists", "bool", []string{"string"}, true},
 	"canonicalPath":               {"tj_canonical_path", "string", []string{"string"}, true},
 	"executablePath":              {"tj_executable_path", "string", []string{}, true},
@@ -292,41 +301,42 @@ var syncBuiltins = map[string]syncBuiltinSpec{
 	"channelDestroy":       fixedBuiltins["channelDestroy"],
 }
 var builtinMethods = map[string]binaryMethod{
-	"bytearray.append":  {[]string{"int"}, "bool", "tj_buffer_append", "buffer_append"},
-	"bytearray.extend":  {[]string{"binary"}, "bool", "tj_buffer_extend", "buffer_extend"},
-	"bytearray.writeAt": {[]string{"int", "binary"}, "bool", "tj_buffer_writeAt", "buffer_writeAt"},
-	"bytearray.readAt":  {[]string{"int", "int"}, "bytes", "tj_buffer_readAt", "buffer_readAt"},
-	"bytearray.consume": {[]string{"int"}, "bool", "tj_buffer_consume", "buffer_consume"},
-	"bytearray.clear":   {[]string{}, "bool", "tj_buffer_clear", "buffer_clear"},
-	"bytearray.reserve": {[]string{"int"}, "bool", "tj_buffer_reserve_op", "buffer_reserve"},
-	"bytearray.length":  {[]string{}, "int", "tj_buffer_length", "buffer_length"},
-	"bytearray.freeze":  {[]string{}, "bytes", "tj_buffer_freeze", "buffer_freeze"},
-	"bytearray.hex":     {[]string{}, "string", "tj_bytes_hex", "buffer_hex"},
-	"string.encode":     {[]string{}, "bytes", "tj_bytes_encode", "bytesEncode"},
-	"bytes.hex":         {[]string{}, "string", "tj_bytes_hex", "bytesHex"},
-	"bytes.decode":      {[]string{}, "string", "tj_bytes_decode", "bytesDecode"},
-	"bytes.slice":       {[]string{"int", "int"}, "bytes", "tj_bytes_slice", "bytesSlice"},
-	"bytes.find":        {[]string{"bytes"}, "int", "tj_bytes_find", "bytesFind"},
-	"bytes.startswith":  {[]string{"bytes"}, "bool", "tj_bytes_startswith", "bytesStartswith"},
-	"bytes.endswith":    {[]string{"bytes"}, "bool", "tj_bytes_endswith", "bytesEndswith"},
-	"bytes.count":       {[]string{"bytes"}, "int", "tj_bytes_count", "bytesCount"},
-	"bytes.concat":      {[]string{"bytes"}, "bytes", "tj_bytes_concat", "bytesConcat"},
-	"string.slice":      {[]string{"int", "int"}, "string", "tj_substr", "substr"},
-	"string.strip":      {[]string{}, "string", "tj_str_strip", ""},
-	"string.lstrip":     {[]string{}, "string", "tj_str_lstrip", ""},
-	"string.rstrip":     {[]string{}, "string", "tj_str_rstrip", ""},
-	"string.lower":      {[]string{}, "string", "tj_str_lower", ""},
-	"string.upper":      {[]string{}, "string", "tj_str_upper", ""},
-	"string.capitalize": {[]string{}, "string", "tj_str_capitalize", ""},
-	"string.casefold":   {[]string{}, "string", "tj_str_casefold", ""},
-	"string.startswith": {[]string{"string"}, "bool", "tj_str_startswith", ""},
-	"string.endswith":   {[]string{"string"}, "bool", "tj_str_endswith", ""},
-	"string.count":      {[]string{"string"}, "int", "tj_str_count", ""},
-	"string.find":       {[]string{"string"}, "int", "tj_str_find", ""},
-	"string.isdigit":    {[]string{}, "bool", "tj_str_isdigit", ""},
-	"string.isalpha":    {[]string{}, "bool", "tj_str_isalpha", ""},
-	"string.isalnum":    {[]string{}, "bool", "tj_str_isalnum", ""},
-	"string.isspace":    {[]string{}, "bool", "tj_str_isspace", ""},
+	"bytearray.append":      {[]string{"int"}, "bool", "tj_buffer_append", "buffer_append"},
+	"bytearray.extend":      {[]string{"binary"}, "bool", "tj_buffer_extend", "buffer_extend"},
+	"bytearray.extendRange": {[]string{"binary", "int", "int"}, "bool", "tj_buffer_extend_range", "buffer_extend_range"},
+	"bytearray.writeAt":     {[]string{"int", "binary"}, "bool", "tj_buffer_writeAt", "buffer_writeAt"},
+	"bytearray.readAt":      {[]string{"int", "int"}, "bytes", "tj_buffer_readAt", "buffer_readAt"},
+	"bytearray.consume":     {[]string{"int"}, "bool", "tj_buffer_consume", "buffer_consume"},
+	"bytearray.clear":       {[]string{}, "bool", "tj_buffer_clear", "buffer_clear"},
+	"bytearray.reserve":     {[]string{"int"}, "bool", "tj_buffer_reserve_op", "buffer_reserve"},
+	"bytearray.length":      {[]string{}, "int", "tj_buffer_length", "buffer_length"},
+	"bytearray.freeze":      {[]string{}, "bytes", "tj_buffer_freeze", "buffer_freeze"},
+	"bytearray.hex":         {[]string{}, "string", "tj_bytes_hex", "buffer_hex"},
+	"string.encode":         {[]string{}, "bytes", "tj_bytes_encode", "bytesEncode"},
+	"bytes.hex":             {[]string{}, "string", "tj_bytes_hex", "bytesHex"},
+	"bytes.decode":          {[]string{}, "string", "tj_bytes_decode", "bytesDecode"},
+	"bytes.slice":           {[]string{"int", "int"}, "bytes", "tj_bytes_slice", "bytesSlice"},
+	"bytes.find":            {[]string{"bytes"}, "int", "tj_bytes_find", "bytesFind"},
+	"bytes.startswith":      {[]string{"bytes"}, "bool", "tj_bytes_startswith", "bytesStartswith"},
+	"bytes.endswith":        {[]string{"bytes"}, "bool", "tj_bytes_endswith", "bytesEndswith"},
+	"bytes.count":           {[]string{"bytes"}, "int", "tj_bytes_count", "bytesCount"},
+	"bytes.concat":          {[]string{"bytes"}, "bytes", "tj_bytes_concat", "bytesConcat"},
+	"string.slice":          {[]string{"int", "int"}, "string", "tj_substr", "substr"},
+	"string.strip":          {[]string{}, "string", "tj_str_strip", ""},
+	"string.lstrip":         {[]string{}, "string", "tj_str_lstrip", ""},
+	"string.rstrip":         {[]string{}, "string", "tj_str_rstrip", ""},
+	"string.lower":          {[]string{}, "string", "tj_str_lower", ""},
+	"string.upper":          {[]string{}, "string", "tj_str_upper", ""},
+	"string.capitalize":     {[]string{}, "string", "tj_str_capitalize", ""},
+	"string.casefold":       {[]string{}, "string", "tj_str_casefold", ""},
+	"string.startswith":     {[]string{"string"}, "bool", "tj_str_startswith", ""},
+	"string.endswith":       {[]string{"string"}, "bool", "tj_str_endswith", ""},
+	"string.count":          {[]string{"string"}, "int", "tj_str_count", ""},
+	"string.find":           {[]string{"string"}, "int", "tj_str_find", ""},
+	"string.isdigit":        {[]string{}, "bool", "tj_str_isdigit", ""},
+	"string.isalpha":        {[]string{}, "bool", "tj_str_isalpha", ""},
+	"string.isalnum":        {[]string{}, "bool", "tj_str_isalnum", ""},
+	"string.isspace":        {[]string{}, "bool", "tj_str_isspace", ""},
 }
 
 func lookupBinaryMethod(receiver, method string) (binaryMethod, bool) {
@@ -365,6 +375,7 @@ var builtinFallibility = map[string]bool{
 	"tj_buffer_clear":                      true,
 	"tj_buffer_consume":                    true,
 	"tj_buffer_extend":                     true,
+	"tj_buffer_extend_range":               true,
 	"tj_buffer_freeze":                     true,
 	"tj_buffer_length":                     true,
 	"tj_buffer_readAt":                     true,
@@ -466,6 +477,16 @@ var builtinFallibility = map[string]bool{
 	"tj_error_message":                     true,
 	"tj_executable_path":                   true,
 	"tj_exit":                              true,
+	"tj_ffi_alloc":                         true,
+	"tj_ffi_call":                          true,
+	"tj_ffi_call_ptr":                      true,
+	"tj_ffi_field":                         true,
+	"tj_ffi_free":                          true,
+	"tj_ffi_handler":                       true,
+	"tj_ffi_is_null":                       true,
+	"tj_ffi_read":                          true,
+	"tj_ffi_symbol":                        true,
+	"tj_ffi_write":                         true,
 	"tj_file_exists":                       true,
 	"tj_float":                             false,
 	"tj_gc_enter":                          false,
@@ -680,4 +701,42 @@ func compilerInternalName(name string) bool {
 		return true
 	}
 	return false
+}
+func nativeModuleKnown(name string) bool {
+	switch name {
+	case "archive", "bittorrent", "compiler", "compression", "concurrency", "core", "crypto", "ffi", "filesystem", "gui", "math", "network", "process", "sqlite", "tls":
+		return true
+	}
+	return false
+}
+func nativeRequiredModule(name string) string {
+	switch name {
+	case "archiveByteSum", "archiveBzipCRC", "archiveCRC32", "archiveCRC64", "archiveCopyMatch", "archiveDirectoryNames", "archiveInputStamp", "archiveMatchLength", "archiveMemberName", "archiveMoveToFront", "archiveOpenInput", "archivePathKey", "archivePathKind", "archivePublish", "archiveRemoveDirectory", "archiveSourceMetadata":
+		return "archive"
+	case "httpSeedBatch", "httpSeedBatchCancel", "httpSeedBatchPoll", "httpSeedBatchStart", "httpSeedPiece":
+		return "bittorrent"
+	case "gzipNativeAvailable", "gzipNativeEncode":
+		return "compression"
+	case "atomicAdd", "atomicDestroy", "atomicInt", "atomicLoad", "atomicStore", "channelClose", "channelCreate", "channelDestroy", "channelReceive", "channelReceiveInt", "channelReceiveString", "channelSend", "join", "mutexCreate", "mutexDestroy", "mutexLock", "mutexUnlock", "spawn", "taskCancel", "taskCancelled", "taskYield":
+		return "concurrency"
+	case "secureEquals", "secureRandom", "sha1Bytes", "sha1Hex":
+		return "crypto"
+	case "ffiAlloc", "ffiCall", "ffiCallPtr", "ffiField", "ffiFree", "ffiHandler", "ffiIsNull", "ffiRead", "ffiSymbol", "ffiWrite":
+		return "ffi"
+	case "canonicalPath", "executablePath", "fileExists", "makeDirs", "makePrivateDirectory", "privateFileRead", "privateFileReplace", "readBytes", "readFile", "readFileBytesAt", "readFileHex", "readFileHexAt", "writeBytes", "writeFile", "writeFileBytesAt", "writeFileHex", "writeFileHexAt":
+		return "filesystem"
+	case "guiNativeAdd", "guiNativeClose", "guiNativeCommand", "guiNativeGet", "guiNativeOpen", "guiNativePoll", "guiNativeQuery", "guiNativeSet":
+		return "gui"
+	case "mathNativeBinary", "mathNativeFma", "mathNativeFsum", "mathNativeInteger", "mathNativeLdexp", "mathNativePredicate", "mathNativeRound", "mathNativeUnary":
+		return "math"
+	case "httpsGetHex", "httpsGetHexWithAgent", "httpsGetRaw", "netJobCancel", "netJobPoll", "netJobStart", "tcpAcceptReady", "tcpClose", "tcpConnect", "tcpConnectStart", "tcpConnectStatus", "tcpConnectTimeout", "tcpListenLocal", "tcpLocalPort", "tcpPollMany", "tcpPollReadable", "tcpRecvBytes", "tcpRecvHex", "tcpRecvInto", "tcpSendBytes", "tcpSendHex", "tcpSendSomeBytes", "udpExchangeHex":
+		return "network"
+	case "childNativeClose", "childNativeRead", "childNativeSignal", "childNativeStart", "childNativeStatus", "runProcess", "runProcessEnv":
+		return "process"
+	case "dbFileClose", "dbFileLockShared", "dbFileOpen", "dbFileOpenRead", "dbFileRead", "dbFileSize", "dbFileSync", "dbFileTruncate", "dbFileUnlink", "dbFileWrite", "dbSyncParent", "dbWalBackfill", "dbWalChecksum", "dbWalEnter", "dbWalFindFrame", "dbWalLeave", "dbWalLock", "dbWalNativeLittle", "dbWalPublish", "dbWalReadMark", "dbWalReset", "sqliteCheckedInteger", "sqliteFloatInt", "sqliteFloatReal", "sqliteFtsFold", "sqliteHostAggregate", "sqliteHostCall", "sqliteHostCollation", "sqliteHostCompare", "sqliteHostEvent", "sqliteHostFunction", "sqliteHostModuleRows", "sqliteHostModuleSchema", "sqliteHostWindow", "sqliteNumericCompare", "sqliteRealFloat", "sqliteRealInteger", "sqliteRealParse", "sqliteRtreeFloat":
+		return "sqlite"
+	case "tlsNativeAvailable", "tlsNativeClose", "tlsNativeContextClose", "tlsNativeContextCreate", "tlsNativeContextOpen", "tlsNativeHandshake", "tlsNativeOpen", "tlsNativeRead", "tlsNativeResumed", "tlsNativeWrite":
+		return "tls"
+	}
+	return ""
 }

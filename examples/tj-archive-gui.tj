@@ -1,3 +1,7 @@
+import "native/concurrency"
+import "native/filesystem"
+import "native/archive"
+import "native/sqlite"
 # The main task owns the window. Workers own archive descriptors and codecs.
 import "lib/archive"
 import "lib/archive_io"

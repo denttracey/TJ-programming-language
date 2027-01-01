@@ -377,6 +377,7 @@ struct SIRObjectSchema:
     staticMethods: []SIRMethodSignature
 
 struct SIRRegistry:
+    fuse: bool
     profileAllocations: bool
     scopeReuse: bool
     runtimeCatalog: map[string][]string
@@ -395,7 +396,7 @@ struct SIRRegistry:
     nativePlans: map[string]SIRNativeCallPlan
 
 fn sirEmptyRegistry() -> SIRRegistry:
-    return SIRRegistry{scopeReuse:getEnv("TJ_COMPILER_SCOPE_REUSE")!="0",runtimeCatalog:{},profileAllocations:getEnv("TJ_COMPILER_FUNCTION_ALLOC_TRACE")=="1",extended:true,rawArrays:getEnv("TJ_COMPILER_UNBOXED_ARRAYS")!="0",rawRefIndex:getEnv("TJ_COMPILER_RAW_REF_INDEX")!="0",baseEntries:[]SIRSignature{},baseByName:{},baseCount:0,entries: []SIRSignature{}, signatureArena:sirNewTypeArena(), byName: {"": 0}, objects: []SIRObjectSchema{}, objectByType: {"": 0},sourceTypes:[]string{},nativePlans:{}}
+    return SIRRegistry{fuse:false,scopeReuse:getEnv("TJ_COMPILER_SCOPE_REUSE")!="0",runtimeCatalog:{},profileAllocations:getEnv("TJ_COMPILER_FUNCTION_ALLOC_TRACE")=="1",extended:true,rawArrays:getEnv("TJ_COMPILER_UNBOXED_ARRAYS")!="0",rawRefIndex:getEnv("TJ_COMPILER_RAW_REF_INDEX")!="0",baseEntries:[]SIRSignature{},baseByName:{},baseCount:0,entries: []SIRSignature{}, signatureArena:sirNewTypeArena(), byName: {"": 0}, objects: []SIRObjectSchema{}, objectByType: {"": 0},sourceTypes:[]string{},nativePlans:{}}
 
 # All signatures share a single packed immutable operand table after registration.
 # Retire the builder-only trie and mutable word slab before worker publication.
@@ -788,6 +789,9 @@ fn sirOpTypeCast()->int:
 fn sirOpDynamicEq()->int:
     return 54
 
+fn sirOpFFIHandler()->int:
+    return 66
+
 fn sirOpTaskSpawn()->int:
     return 55
 
@@ -950,6 +954,8 @@ fn sirOpcodeID(op: string) -> int:
         return sirOpScalarObjectNew()
     if op=="field.write.scalar":
         return sirOpScalarFieldWrite()
+    if op=="ffi.handler":
+        return sirOpFFIHandler()
     if op=="task.spawn":
         return sirOpTaskSpawn()
     return 0
@@ -1083,6 +1089,8 @@ fn sirOpcodeName(op: int) -> string:
         return "object.new.scalar"
     if op==sirOpScalarFieldWrite():
         return "field.write.scalar"
+    if op==sirOpFFIHandler():
+        return "ffi.handler"
     if op==sirOpTaskSpawn():
         return "task.spawn"
     return ""
@@ -1091,7 +1099,7 @@ fn sirManagedOperation(op:int)->bool:
     return op==sirOpObjectNew() || op==sirOpScalarObjectNew() || op==sirOpClassNew() || op==sirOpClassInit() || op==sirOpMethodCall() || op==sirOpFieldRead() || op==sirOpFieldWrite() || op==sirOpScalarFieldWrite() || op==sirOpArrayNew() || op==sirOpArrayRead() || op==sirOpArrayWrite() || op==sirOpMapNew() || op==sirOpMapRead() || op==sirOpMapWrite()
 
 fn sirRuntimeOperation(op:int)->bool:
-    return op==sirOpRuntimeCall() || op==sirOpUnbox() || op==sirOpWiden() || op==sirOpPackedRaw() || op==sirOpStringBinary() || op==sirOpErrorPending() || op==sirOpErrorTake() || op==sirOpErrorRaise() || op==sirOpTypeCast() || op==sirOpDynamicEq() || op==sirOpTaskSpawn()
+    return op==sirOpRuntimeCall() || op==sirOpUnbox() || op==sirOpWiden() || op==sirOpPackedRaw() || op==sirOpStringBinary() || op==sirOpErrorPending() || op==sirOpErrorTake() || op==sirOpErrorRaise() || op==sirOpTypeCast() || op==sirOpDynamicEq() || op==sirOpTaskSpawn() || op==sirOpFFIHandler()
 
 fn sirBitwiseOperation(op:int)->bool:
     return op==sirOpBitAnd() || op==sirOpBitOr() || op==sirOpBitXor() || op==sirOpShl() || op==sirOpAShr()
@@ -1373,6 +1381,12 @@ fn sirRuntimeSpec(name:string)->[]string:
             return ["tj_is_bytes", "bool", "any"]
         if name=="sha1Hex":
             return ["tj_sha1_hex", "string", "string"]
+        if name=="ffiCall":
+            return ["tj_ffi_call", "any", "string", "string", "[]string", "[]any"]
+        if name=="ffiFree":
+            return ["tj_ffi_free", "void", "any"]
+        if name=="ffiRead":
+            return ["tj_ffi_read", "bytes", "any", "int", "int"]
         if name=="mapKeys":
             return ["tj_map_keys", "any", "any"]
         if name=="println":
@@ -1390,6 +1404,12 @@ fn sirRuntimeSpec(name:string)->[]string:
             return ["tj_as_string", "string", "any"]
         if name=="parseInt":
             return ["tj_parse_int_checked", "int", "string"]
+        if name=="ffiAlloc":
+            return ["tj_ffi_alloc", "any", "int"]
+        if name=="ffiWrite":
+            return ["tj_ffi_write", "void", "any", "int", "bytes"]
+        if name=="ffiField":
+            return ["tj_ffi_field", "any", "any", "int"]
         if name=="readFile":
             return ["tj_read_file", "string", "string"]
         if name=="makeDirs":
@@ -1417,6 +1437,10 @@ fn sirRuntimeSpec(name:string)->[]string:
             return ["tj_error_code", "string", "Error"]
         if name=="sha1Bytes":
             return ["tj_sha1_bytes", "string", "bytes|bytearray"]
+        if name=="ffiSymbol":
+            return ["tj_ffi_symbol", "any", "string", "string"]
+        if name=="ffiIsNull":
+            return ["tj_ffi_is_null", "bool", "any"]
         if name=="writeFile":
             return ["tj_write_file", "bool", "string", "string"]
         if name=="readBytes":
@@ -1442,6 +1466,8 @@ fn sirRuntimeSpec(name:string)->[]string:
             return ["tj_raise_library_error", "void", "string", "string"]
         if name=="unixMillis":
             return ["tj_unix_millis", "int"]
+        if name=="ffiCallPtr":
+            return ["tj_ffi_call_ptr", "any", "any", "[]string", "[]any"]
         if name=="fileExists":
             return ["tj_file_exists", "bool", "string"]
         if name=="writeBytes":
@@ -1885,6 +1911,8 @@ fn sirRuntimeSpec(name:string)->[]string:
             return ["tj_compiler_array_truncate", "bool", "any", "int"]
         if name=="compilerPackedOperand":
             return ["tj_compiler_packed_operand", "int", "any", "any", "int", "int", "int"]
+        if name=="bytearray.extendRange":
+            return ["tj_buffer_extend_range", "bool", "bytearray", "binary", "int", "int"]
         if name=="tlsNativeContextClose":
             return ["tj_tls_context_close", "void", "int"]
     if size==22:
@@ -2067,6 +2095,7 @@ fn sirBuildRuntimeCatalog()->map[string][]string:
     catalog["isBytearray"]=["tj_is_bytearray", "bool", "any"]
     catalog["bytearray.append"]=["tj_buffer_append", "bool", "bytearray", "int"]
     catalog["bytearray.extend"]=["tj_buffer_extend", "bool", "bytearray", "binary"]
+    catalog["bytearray.extendRange"]=["tj_buffer_extend_range", "bool", "bytearray", "binary", "int", "int"]
     catalog["bytearray.writeAt"]=["tj_buffer_writeAt", "bool", "bytearray", "int", "binary"]
     catalog["bytearray.readAt"]=["tj_buffer_readAt", "bytes", "bytearray", "int", "int"]
     catalog["bytearray.consume"]=["tj_buffer_consume", "bool", "bytearray", "int"]
@@ -2109,6 +2138,15 @@ fn sirBuildRuntimeCatalog()->map[string][]string:
     catalog["sha1Hex"]=["tj_sha1_hex", "string", "string"]
     catalog["secureRandom"]=["tj_secure_random", "bytes", "int"]
     catalog["secureEquals"]=["tj_secure_equals", "bool", "string", "string"]
+    catalog["ffiCall"]=["tj_ffi_call", "any", "string", "string", "[]string", "[]any"]
+    catalog["ffiCallPtr"]=["tj_ffi_call_ptr", "any", "any", "[]string", "[]any"]
+    catalog["ffiSymbol"]=["tj_ffi_symbol", "any", "string", "string"]
+    catalog["ffiAlloc"]=["tj_ffi_alloc", "any", "int"]
+    catalog["ffiFree"]=["tj_ffi_free", "void", "any"]
+    catalog["ffiRead"]=["tj_ffi_read", "bytes", "any", "int", "int"]
+    catalog["ffiWrite"]=["tj_ffi_write", "void", "any", "int", "bytes"]
+    catalog["ffiIsNull"]=["tj_ffi_is_null", "bool", "any"]
+    catalog["ffiField"]=["tj_ffi_field", "any", "any", "int"]
     catalog["fileExists"]=["tj_file_exists", "bool", "string"]
     catalog["canonicalPath"]=["tj_canonical_path", "string", "string"]
     catalog["executablePath"]=["tj_executable_path", "string"]
@@ -2385,7 +2423,7 @@ fn sirRawMapCall(name:string,t:string)->string:
     return ""
 
 fn sirRawScalarCall(name:string)->bool:
-    return name=="bytearray.length" || name=="bytearray.reserve" || name=="bytearray.append" || name=="bytearray.consume" || name=="bytearray.readAt" || name=="bytearray.writeAt" || name=="mapInt"
+    return name=="bytearray.length" || name=="bytearray.reserve" || name=="bytearray.append" || name=="bytearray.consume" || name=="bytearray.readAt" || name=="bytearray.writeAt" || name=="bytearray.extendRange" || name=="mapInt"
 
 fn sirRawPackedSpec(name:string)->[]string:
     if name=="bytearray.length":
@@ -2400,6 +2438,16 @@ fn sirRawPackedSpec(name:string)->[]string:
         return ["tj_buffer_read_at_raw","bytes"]
     if name=="bytearray.writeAt":
         return ["tj_buffer_write_at_raw","box.i1"]
+    if name=="bytearray.extendRange":
+        return ["tj_buffer_extend_range_raw","box.i1"]
+    if name=="bufferExtendSlice":
+        return ["tj_buffer_extend_slice_raw","box.i1"]
+    if name=="sliceDecode":
+        return ["tj_bytes_slice_decode_raw","string"]
+    if name=="concat3String":
+        return ["tj_string_concat3","string"]
+    if name=="concat3Bytes":
+        return ["tj_bytes_concat3","bytes"]
     if name=="mapInt":
         return ["tj_map_int_i64","i64"]
     if name=="mapHasInt":
@@ -2464,6 +2512,13 @@ fn sirVerifyRawPacked(name:string,typ:string,args:[]string)->bool:
     return sirVerifyRawPackedSpec(name,typ,args,sirRuntimeSpec(name))
 
 fn sirVerifyRawPackedSpec(name:string,typ:string,args:[]string,spec:[]string)->bool:
+    if name=="bufferExtendSlice":
+        return typ=="box.i1" && len(args)==4 && args[0]=="bytearray" && args[1]=="bytes" && args[2]=="i64" && args[3]=="i64"
+    if name=="sliceDecode":
+        return typ=="string" && len(args)==3 && args[0]=="bytes" && args[1]=="i64" && args[2]=="i64"
+    if name=="concat3String" || name=="concat3Bytes":
+        let raw=sirRawPackedSpec(name)
+        return typ==raw[1] && len(args)==3 && args[0]==typ && args[1]==typ && args[2]==typ
     if name.startswith("arrayPushRaw_"):
         return len(args)==2 && typ=="unit" && sirScalarType(args[1]) && sirArrayElem(args[0])==args[1] && name=="arrayPushRaw_"+sirAccessor(args[1])
     if name=="monotonicMillis":
@@ -3820,6 +3875,13 @@ fn sirVerifyInternal(f: SIRFunction, countUses: bool) -> SIRVerification:
             elif op==sirOpPackedRaw():
                 if !sirVerifyRawPackedSpec(sirInstLiteral(f.typeArena,ins),resultType,args,sirRegistryRuntimeSpec(f.signatures,sirInstLiteral(f.typeArena,ins))):
                     return sirBad("invalid packed ABI operation")
+            elif op==sirOpFFIHandler():
+                let si=sirRegistryFind(f.signatures,sirInstLiteral(f.typeArena,ins))-1
+                if si<0 || si>=sirRegistryCount(f.signatures) || !sirValidSymbol(sirInstLiteral(f.typeArena,ins)):
+                    return sirBad("invalid FFI handler")
+                let sig=sirRegistryEntry(f.signatures,si)
+                if n!=0 || sirVectorLen(sig.paramIDs)!=1 || sirSignatureParam(sig,0)!="array.any" || sirSignatureResult(sig)!="any" || resultType!="any":
+                    return sirBad("invalid FFI handler signature")
             elif op==sirOpTaskSpawn():
                 let si=sirRegistryFind(f.signatures,sirInstLiteral(f.typeArena,ins))-1
                 if si<0 || si>=sirRegistryCount(f.signatures) || !sirValidSymbol(sirInstLiteral(f.typeArena,ins)):
@@ -5754,15 +5816,22 @@ fn sirLowerDirect(view:SIRPreparedEmission,plan:SIRDirectPlan)->string:
                     let count = sirStackArrayCount(handleType)
                     let prefix = "%sir.stack." + key
                     let index: string = values[compilerPackedGet(instArgs, instArgStart + 1)]
-                    sirTargetCall(plan,"tj_check_array_bounds","","void",["i64",index,"i64",intToString(count)])
-                    sirTargetEmit5(plan,7,prefix+".ok","icmp ult","i64",index,intToString(count))
-                    sirTargetEmit5(plan,8,prefix+".idx",prefix+".ok","i64",index,intToString(count))
-                    sirTargetEmit8(plan,6,prefix+".ptr","inbounds ","["+intToString(count+1)+" x "+elem+"]",values[handle],"i64","0","i64",prefix+".idx")
-                    if instOp == sirOpStackArrayRead():
-                        sirTargetEmit3(plan,4,name,elem,prefix+".ptr")
+                    if sirValidInt(index) && parseInt(index)>=0 && parseInt(index)<count:
+                        sirTargetEmit8(plan,6,prefix+".ptr","inbounds ","["+intToString(count+1)+" x "+elem+"]",values[handle],"i64","0","i64",index)
+                        if instOp == sirOpStackArrayRead():
+                            sirTargetEmit3(plan,4,name,elem,prefix+".ptr")
+                        else:
+                            sirTargetEmit3(plan,5,elem,values[compilerPackedGet(instArgs,instArgStart+2)],prefix+".ptr")
                     else:
-                        sirTargetEmit5(plan,8,prefix+".val",prefix+".ok",elem,values[compilerPackedGet(instArgs, instArgStart + 2)],"zeroinitializer")
-                        sirTargetEmit3(plan,5,elem,prefix+".val",prefix+".ptr")
+                        sirTargetCall(plan,"tj_check_array_bounds","","void",["i64",index,"i64",intToString(count)])
+                        sirTargetEmit5(plan,7,prefix+".ok","icmp ult","i64",index,intToString(count))
+                        sirTargetEmit5(plan,8,prefix+".idx",prefix+".ok","i64",index,intToString(count))
+                        sirTargetEmit8(plan,6,prefix+".ptr","inbounds ","["+intToString(count+1)+" x "+elem+"]",values[handle],"i64","0","i64",prefix+".idx")
+                        if instOp == sirOpStackArrayRead():
+                            sirTargetEmit3(plan,4,name,elem,prefix+".ptr")
+                        else:
+                            sirTargetEmit5(plan,8,prefix+".val",prefix+".ok",elem,values[compilerPackedGet(instArgs, instArgStart + 2)],"zeroinitializer")
+                            sirTargetEmit3(plan,5,elem,prefix+".val",prefix+".ptr")
                 elif instOp == sirOpRootClear():
                     let value=compilerPackedGet(instArgs,instArgStart)
                     if !omitRootsEnabled || compilerPackedGet(omittedRoots,value)==0:
@@ -5988,6 +6057,8 @@ fn sirLowerDirect(view:SIRPreparedEmission,plan:SIRDirectPlan)->string:
                     sirTargetCall(plan,sirDirectCallSymbol(instLiteral),name,sirLLVMType(instType),args)
                     if managed && !sirManagedType(instType):
                         sirTargetCall(plan,"tj_gc_poll","","void",[]string{})
+                elif instOp==sirOpFFIHandler():
+                    sirTargetCall(plan,"tj_ffi_handler",name,"ptr",["ptr","@tj_fn_"+instLiteral])
                 elif instOp==sirOpTaskSpawn():
                     let sig=sirRegistryEntry(view.signatures,sirRegistryFind(view.signatures,instLiteral)-1)
                     var abi="2"

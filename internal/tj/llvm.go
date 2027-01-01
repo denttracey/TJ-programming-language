@@ -491,6 +491,9 @@ func (g *llvmGen) inferValueType(e Expr) string {
 		return "map[" + kt + "]" + vt
 	case Call:
 		if n, ok := x.F.(Name); ok {
+			if f, exists := g.funcs[n.S]; exists && collectionCallName(n.S) {
+				return f.Ret
+			}
 			// Built-in string-producing functions are not user declarations, but
 			// their result types must survive in locals so instance methods lower
 			// to the string runtime instead of a user-function call.
@@ -551,6 +554,9 @@ func (g *llvmGen) inferValueType(e Expr) string {
 		if f, ok := x.F.(Field); ok {
 			if b, yes := f.X.(Name); yes && b.S == "bytes" && f.N == "fromhex" {
 				return "bytes"
+			}
+			if t := g.inferValueType(f.X); strings.HasPrefix(t, "[]") && (f.N == "pop" || f.N == "removeAt") {
+				return t[2:]
 			}
 			if m, ok := lookupBinaryMethod(g.inferValueType(f.X), f.N); ok {
 				return m.ret
@@ -1185,6 +1191,17 @@ func (g *llvmGen) expr(e Expr) (string, error) {
 				}
 				return g.call("tj_bytes_fromhex", "ptr "+v), nil
 			}
+			if t := g.inferValueType(f.X); strings.HasPrefix(t, "[]") && (f.N == "pop" || f.N == "removeAt") {
+				args := []string{}
+				for _, a := range append([]Expr{f.X}, x.Args...) {
+					v, e := g.expr(a)
+					if e != nil {
+						return "", e
+					}
+					args = append(args, "ptr "+v)
+				}
+				return g.call(fixedBuiltins[f.N].native, args...), nil
+			}
 			if m, ok := lookupBinaryMethod(g.inferValueType(f.X), f.N); ok {
 				r, e := g.expr(f.X)
 				if e != nil {
@@ -1342,6 +1359,16 @@ func (g *llvmGen) expr(e Expr) (string, error) {
 			}
 			return g.call(symbol, args...), nil
 		}
+		if name == "ffiHandler" {
+			if len(x.Args) != 1 {
+				return "", diag(x.At(), "invalid ffiHandler")
+			}
+			target, ok := x.Args[0].(Name)
+			if !ok {
+				return "", diag(x.At(), "ffiHandler requires named function")
+			}
+			return g.call("tj_ffi_handler", "ptr @tj_fn_"+target.S), nil
+		}
 		if name == "spawn" {
 			if len(x.Args) != 2 {
 				return "", diag(x.At(), "invalid spawn")
@@ -1402,6 +1429,9 @@ func (g *llvmGen) expr(e Expr) (string, error) {
 				}
 			}
 			args = append(args, "ptr "+v)
+		}
+		if userFn && collectionCallName(name) {
+			return g.call("tj_fn_"+name, args...), nil
 		}
 		if spec, ok := fixedBuiltins[name]; ok {
 			return g.call(spec.native, args...), nil
@@ -1999,7 +2029,7 @@ func LLVMIRWithConfig(p *Program, cfg CompilerConfig) (string, error) {
 		}
 	}
 	if !retain {
-		g.b.WriteString("; TJ native compiler output\nsource_filename = \"tj\"\ndeclare i64 @tj_int_div(i64, i64)\ndeclare i64 @tj_int_rem(i64, i64)\ndeclare ptr @tj_null()\ndeclare ptr @tj_int(i64)\ndeclare ptr @tj_float(double)\ndeclare ptr @tj_bool(i32)\ndeclare i64 @tj_unbox_int(ptr)\ndeclare double @tj_unbox_float(ptr)\ndeclare i1 @tj_unbox_bool(ptr)\ndeclare ptr @tj_string(ptr)\ndeclare ptr @tj_string_n(ptr, i64)\ndeclare ptr @tj_unary(ptr, ptr)\ndeclare ptr @tj_binary(ptr, ptr, ptr)\ndeclare ptr @tj_binary_opcode(i32, ptr, ptr)\ndeclare i1 @tj_truth(ptr)\ndeclare ptr @tj_array_fixed(i32, ptr)\ndeclare ptr @tj_map_fixed(i32, ptr)\ndeclare ptr @tj_map_fixed_fresh(i32, ptr)\ndeclare ptr @tj_struct_fixed(ptr, i32, ptr)\ndeclare i1 @tj_object_is(ptr, ptr)\ndeclare ptr @tj_index(ptr, ptr)\ndeclare ptr @tj_field(ptr, ptr)\ndeclare i64 @tj_field_int(ptr, ptr)\ndeclare double @tj_field_float(ptr, ptr)\ndeclare i1 @tj_field_bool(ptr, ptr)\ndeclare i64 @tj_index_int(ptr, ptr)\ndeclare double @tj_index_float(ptr, ptr)\ndeclare i1 @tj_index_bool(ptr, ptr)\ndeclare ptr @tj_setindex(ptr, ptr, ptr)\ndeclare ptr @tj_setfield(ptr, ptr, ptr)\ndeclare ptr @tj_print_fixed(i32, ptr)\ndeclare ptr @tj_print_fixed_no_newline(i32, ptr)\ndeclare ptr @tj_push(ptr, ptr)\ndeclare void @tj_drop(ptr)\ndeclare ptr @tj_throw(ptr)\ndeclare i1 @tj_has_error()\ndeclare ptr @tj_take_error()\ndeclare void @tj_report_error()\ndeclare void @tj_set_args(i32, ptr)\ndeclare ptr @tj_print_error_fixed(i32, ptr)\ndeclare ptr @tj_bytearray(ptr)\ndeclare i64 @tj_compiler_packed_get_i64(ptr, ptr)\ndeclare i64 @tj_compiler_packed_len_i64(ptr)\ndeclare ptr @tj_task_spawn(ptr, ptr, i32)\ndeclare i64 @tj_map_int_i64(ptr, ptr)\n")
+		g.b.WriteString("; TJ native compiler output\nsource_filename = \"tj\"\ndeclare i64 @tj_int_div(i64, i64)\ndeclare i64 @tj_int_rem(i64, i64)\ndeclare ptr @tj_null()\ndeclare ptr @tj_int(i64)\ndeclare ptr @tj_float(double)\ndeclare ptr @tj_bool(i32)\ndeclare i64 @tj_unbox_int(ptr)\ndeclare double @tj_unbox_float(ptr)\ndeclare i1 @tj_unbox_bool(ptr)\ndeclare ptr @tj_string(ptr)\ndeclare ptr @tj_string_n(ptr, i64)\ndeclare ptr @tj_unary(ptr, ptr)\ndeclare ptr @tj_binary(ptr, ptr, ptr)\ndeclare ptr @tj_binary_opcode(i32, ptr, ptr)\ndeclare i1 @tj_truth(ptr)\ndeclare ptr @tj_array_fixed(i32, ptr)\ndeclare ptr @tj_map_fixed(i32, ptr)\ndeclare ptr @tj_map_fixed_fresh(i32, ptr)\ndeclare ptr @tj_struct_fixed(ptr, i32, ptr)\ndeclare i1 @tj_object_is(ptr, ptr)\ndeclare ptr @tj_index(ptr, ptr)\ndeclare ptr @tj_field(ptr, ptr)\ndeclare i64 @tj_field_int(ptr, ptr)\ndeclare double @tj_field_float(ptr, ptr)\ndeclare i1 @tj_field_bool(ptr, ptr)\ndeclare i64 @tj_index_int(ptr, ptr)\ndeclare double @tj_index_float(ptr, ptr)\ndeclare i1 @tj_index_bool(ptr, ptr)\ndeclare ptr @tj_setindex(ptr, ptr, ptr)\ndeclare ptr @tj_setfield(ptr, ptr, ptr)\ndeclare ptr @tj_print_fixed(i32, ptr)\ndeclare ptr @tj_print_fixed_no_newline(i32, ptr)\ndeclare ptr @tj_push(ptr, ptr)\ndeclare void @tj_drop(ptr)\ndeclare ptr @tj_throw(ptr)\ndeclare i1 @tj_has_error()\ndeclare ptr @tj_take_error()\ndeclare void @tj_report_error()\ndeclare void @tj_set_args(i32, ptr)\ndeclare ptr @tj_print_error_fixed(i32, ptr)\ndeclare ptr @tj_bytearray(ptr)\ndeclare i64 @tj_compiler_packed_get_i64(ptr, ptr)\ndeclare i64 @tj_compiler_packed_len_i64(ptr)\ndeclare ptr @tj_task_spawn(ptr, ptr, i32)\ndeclare ptr @tj_ffi_handler(ptr)\ndeclare i64 @tj_map_int_i64(ptr, ptr)\n")
 		g.b.WriteString(builtinLLVMDeclarations)
 
 	}
@@ -2117,7 +2147,7 @@ func LLVMIRWithConfig(p *Program, cfg CompilerConfig) (string, error) {
 							schema.StaticMethods[mn] = sig
 						}
 					}
-					if mn == "init" || m.Static || m.Visibility != "public" || len(m.Fn.Params) < 1 {
+					if mn == "init" || m.Static || m.Visibility == "private" || len(m.Fn.Params) < 1 {
 						continue
 					}
 					sig := ir.MethodSignature{Symbol: current + "_" + mn}
@@ -2216,7 +2246,7 @@ func LLVMIRWithConfig(p *Program, cfg CompilerConfig) (string, error) {
 					continue
 				}
 				callAttempted[f.Name] = true
-				if sf, ok := structuredFunction(f, structuredSigs, cfg.ScalarReplace, structuredObjects, sourceTypes); ok {
+				if sf, ok := structuredFunction(f, structuredSigs, cfg.ScalarReplace, structuredObjects, sourceTypes, cfg.Optimize); ok {
 					callCandidates[f.Name] = sf
 					candidates = append(candidates, sf)
 				}
@@ -2253,7 +2283,7 @@ func LLVMIRWithConfig(p *Program, cfg CompilerConfig) (string, error) {
 					continue
 				}
 				callAttempted[f.Name] = true
-				if sf, ok := structuredFunction(f, structuredSigs, false, structuredObjects, sourceTypes); ok {
+				if sf, ok := structuredFunction(f, structuredSigs, false, structuredObjects, sourceTypes, cfg.Optimize); ok {
 					callCandidates[f.Name] = sf
 					managedCandidates = append(managedCandidates, sf)
 				}
@@ -2264,7 +2294,7 @@ func LLVMIRWithConfig(p *Program, cfg CompilerConfig) (string, error) {
 		for _, stmt := range p.Stmts {
 			if cl, ok := stmt.(ClassDecl); ok && cl.Flavor == "class" && cl.Parent == "" {
 				for _, m := range cl.Methods {
-					if sf, ok := structuredPrivateMethod(cl.Name, m, structuredSigs, structuredObjects, sourceTypes); ok {
+					if sf, ok := structuredPrivateMethod(cl.Name, m, structuredSigs, structuredObjects, sourceTypes, cfg.Optimize); ok {
 						managedCandidates = append(managedCandidates, sf)
 					}
 				}
@@ -2308,7 +2338,7 @@ func LLVMIRWithConfig(p *Program, cfg CompilerConfig) (string, error) {
 				sf := callCandidates[f.Name]
 				delete(callCandidates, f.Name)
 				if !callAttempted[f.Name] {
-					sf, _ = structuredFunction(f, structuredSigs, cfg.ScalarReplace, structuredObjects, sourceTypes)
+					sf, _ = structuredFunction(f, structuredSigs, cfg.ScalarReplace, structuredObjects, sourceTypes, cfg.Optimize)
 				}
 				if sf != nil {
 					if traceEffects {
@@ -2521,7 +2551,7 @@ func LLVMIRWithConfig(p *Program, cfg CompilerConfig) (string, error) {
 					fmt.Fprintf(&g.b, "define %s @tj_method_%s_%s(%s) {\nentry:\n", retLLVM, cl.Name, f.Name, strings.Join(args, ", "))
 				}
 				if strictGate(knob.CompilerExtendedTyped) && cfg.StructuredIR && (cfg.Optimize || strictTyped) && g.typedEnabled {
-					if sf, ok := structuredNativeMethod(cl.Name, m, structuredSigs, structuredObjects, sourceTypes); ok {
+					if sf, ok := structuredNativeMethod(cl.Name, m, structuredSigs, structuredObjects, sourceTypes, cfg.Optimize); ok {
 						if cfg.RootLiveness && sf.HasManagedRoots() {
 							sf = sf.ShortenRoots()
 						}
@@ -2619,7 +2649,7 @@ func LLVMIRWithConfig(p *Program, cfg CompilerConfig) (string, error) {
 				body = append([]Stmt{ExprStmt{X: Call{F: Name{S: "__tj_local_global_boot"}}}}, body...)
 			}
 			structuredSigs[name] = ir.NewSignature(nil, ir.Unit)
-			sf, ok := structuredFunction(FnDecl{Name: name, Ret: "void", Body: body}, structuredSigs, false, structuredObjects, sourceTypes)
+			sf, ok := structuredFunction(FnDecl{Name: name, Ret: "void", Body: body}, structuredSigs, false, structuredObjects, sourceTypes, cfg.Optimize)
 			if !ok {
 				return "", fmt.Errorf("typed lowering required: executable module statement")
 			}
@@ -2722,6 +2752,8 @@ func parallelRuntimeSymbol(name string) bool {
 		return false
 	}
 	switch name {
+	case "tj_buffer_extend_range", "tj_buffer_extend_range_raw", "tj_buffer_extend_slice_raw":
+		return false
 	case "tj_len_raw", "tj_sequence_len_raw", "tj_buffer_length_raw", "tj_buffer_reserve_raw", "tj_buffer_append_raw", "tj_buffer_consume_raw", "tj_buffer_read_at_raw", "tj_buffer_write_at_raw", "tj_map_has_int_raw", "tj_map_get_int_raw", "tj_map_get_string_int_raw", "tj_struct_direct", "tj_field_set_int_raw", "tj_field_set_float_raw", "tj_field_set_bool_raw", "tj_array_int_fixed", "tj_array_float_fixed", "tj_array_bool_fixed", "tj_array_index_ref_raw", "tj_array_set_ref_raw", "tj_array_index_int_raw", "tj_array_index_float_raw", "tj_array_index_bool_raw", "tj_array_set_int_raw", "tj_array_set_float_raw", "tj_array_set_bool_raw", "tj_array_push_int_raw", "tj_array_push_float_raw", "tj_array_push_bool_raw", "tj_check_array_bounds", "tj_map_get", "tj_map_has", "tj_map_keys", "tj_map_delete", "tj_pop", "tj_remove_at", "tj_iteration_sequence", "tj_sequence_len", "tj_map_int", "tj_map_int_i64", "tj_compiler_epoch", "tj_compiler_start_workers", "tj_sync_atomic_create", "tj_sync_atomic_load", "tj_sync_atomic_add", "tj_sync_atomic_store", "tj_sync_atomic_destroy", "tj_set_args", "tj_int", "tj_float", "tj_bool", "tj_null", "tj_string", "tj_array_fixed", "tj_struct_fixed", "tj_unbox_int", "tj_unbox_float", "tj_has_error", "tj_drop", "tj_map_fixed", "tj_map_fixed_fresh", "tj_object_is", "tj_int_string", "tj_monotonic_millis", "tj_monotonic_millis_raw", "tj_unix_seconds", "tj_to_int", "tj_parse_int_checked", "tj_throw", "tj_take_error", "tj_substr", "tj_ord", "tj_is_digit", "tj_is_letter", "tj_is_space", "tj_bytes_fromhex", "tj_bytes_encode", "tj_bytes_decode", "tj_bytes_slice", "tj_bytes_concat", "tj_bytes_find", "tj_bytes_startswith", "tj_bytes_endswith", "tj_bytes_count", "tj_hex_to_text", "tj_sha1_hex":
 		return false
 	}

@@ -1,3 +1,6 @@
+import "native/concurrency"
+import "native/network"
+import "native/tls"
 # Single-owner nonblocking TCP handles. Use absolute monotonic deadlines.
 namespace tcp
 

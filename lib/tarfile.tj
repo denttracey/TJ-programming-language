@@ -1,3 +1,5 @@
+import "native/filesystem"
+import "native/archive"
 # USTAR regular files and directories, including PAX paths and sizes.
 namespace tarfile
 

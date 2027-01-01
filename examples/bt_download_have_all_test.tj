@@ -1,3 +1,4 @@
+import "native/crypto"
 import "lib/bt_download"
 
 fn main():

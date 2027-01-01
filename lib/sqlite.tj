@@ -1,3 +1,6 @@
+import "native/filesystem"
+import "native/math"
+import "native/sqlite"
 # SQLite file, SQL workspace and B-tree support. Shared WAL coordination
 # and recovery live in lib/sqlite_wal.
 import "lib/json"
@@ -156,7 +159,7 @@ private fn payloadMode(db:sqlite::Database,b:bytes,p:int,size:int,index:bool)->b
         throw "SQLite invalid cell payload"
     let result=bytearray()
     if local>0:
-        result.extend(bytesSlice(b,p,local))
+        result.extendRange(b,p,local)
     if local==size:
         return result.freeze()
     var next=sqlite::u32(b,p+local)
@@ -169,7 +172,7 @@ private fn payloadMode(db:sqlite::Database,b:bytes,p:int,size:int,index:bool)->b
         var count=size-len(result)
         if count>db.usable-4:
             count=db.usable-4
-        result.extend(bytesSlice(overflow,4,count))
+        result.extendRange(overflow,4,count)
         next=sqlite::u32(overflow,0)
     if next!=0:
         throw "SQLite overlong overflow chain"
@@ -465,13 +468,13 @@ private fn lex(sql:string)->[]sqlite::Token:
             while i<len(b):
                 if b[i]==close:
                     if c!=91 && i+1<len(b) && b[i+1]==close:
-                        value.extend(bytesSlice(b,i,1))
+                        value.extendRange(b,i,1)
                         i+=2
                         continue
                     i+=1
                     closed=true
                     break
-                value.extend(bytesSlice(b,i,1))
+                value.extendRange(b,i,1)
                 i+=1
             if !closed:
                 throw "Unterminated SQLite SQL quote"
@@ -3455,7 +3458,11 @@ private fn valuesQuery(c:sqlite::Cursor,params:[]sqlite::Value,describe:bool)->s
 private fn selectSqlMode(db:sqlite::Database,sql:string,params:[]sqlite::Value,memory:[]sqlite::SnapshotTable,inMemory:bool,bindings:[]sqlite::ReadRelation,expansion:int,describe:bool)->sqlite::QueryResult:
     if expansion>32:
         throw "SQLite query expansion limit exceeded"
-    let tokens=sqlite::lex(sql)
+    return sqlite::selectSqlTokens(db,sql,sqlite::lex(sql),params,memory,inMemory,bindings,expansion,describe)
+
+# Only lexical tokens are reusable. Resolution, parameter binding, schema
+# checks and query planning are deliberately performed against current state.
+private fn selectSqlTokens(db:sqlite::Database,sql:string,tokens:[]sqlite::Token,params:[]sqlite::Value,memory:[]sqlite::SnapshotTable,inMemory:bool,bindings:[]sqlite::ReadRelation,expansion:int,describe:bool)->sqlite::QueryResult:
     let cursor=sqlite::Cursor{tokens:tokens,pos:0}
     if sqlite::peek(cursor,"values"):
         return sqlite::valuesQuery(cursor,params,describe)
@@ -5141,13 +5148,13 @@ private fn bindTriggerStatement(sql:string,cols:[]sqlite::Column,row:sqlite::Row
         if (first.kind=="word" || first.kind=="identifier") && (prefix=="old" || prefix=="new") && sqlite::tokenWord(tokens[i+1],".") && (name.kind=="word" || name.kind=="identifier"):
             let column=sqlite::columnIndex(cols,prefix+"."+name.text)
             push(parameters,row.values[column])
-            out.extend(bytesSlice(data,copied,first.start-copied))
+            out.extendRange(data,copied,first.start-copied)
             out.append(63)
             copied=name.end
             i+=3
         else:
             i+=1
-    out.extend(bytesSlice(data,copied,len(data)-copied))
+    out.extendRange(data,copied,len(data)-copied)
     return sqlite::TriggerStatement{sql:out.freeze().decode(),parameters:parameters}
 
 private fn runTriggerBody(session:sqlite::Session,trigger:sqlite::Trigger,runtime:sqlite::TriggerRuntime,cols:[]sqlite::Column,row:sqlite::Row):
@@ -5360,7 +5367,7 @@ private fn ftsAppendSegment(postings:map[string][]sqlite::FtsHit,segid:int,data:
         page.footer.extend(sqlite::encodeVarint(keyOffset-page.offset))
         page.offset=keyOffset
         page.payload.extend(sqlite::encodeVarint(len(term)-prefix))
-        page.payload.extend(bytesSlice(term,prefix,len(term)-prefix))
+        page.payload.extendRange(term,prefix,len(term)-prefix)
         page.payload.extend(docs)
         page.previous=term
     if page.start!="":
@@ -6655,6 +6662,14 @@ fn querySession(session:sqlite::Session,sql:string,params:[]sqlite::Value)->[]sq
 fn querySessionResult(session:sqlite::Session,sql:string,params:[]sqlite::Value)->sqlite::QueryResult:
     return sqlite::selectSql(sqlite::emptyDatabase(),sql,params,session.tables,true,[]sqlite::ReadRelation{},0)
 
+# Like executeParsed, these consume a cursor from parseStatement for the
+# exact SQL supplied. They do not mutate that cursor or its token array.
+fn queryParsedSessionResult(session:sqlite::Session,statement:sqlite::Cursor,sql:string,params:[]sqlite::Value,describe:bool)->sqlite::QueryResult:
+    return sqlite::selectSqlTokens(sqlite::emptyDatabase(),sql,statement.tokens,params,session.tables,true,[]sqlite::ReadRelation{},0,describe)
+
+fn queryParsedPagerResult(db:sqlite::Database,statement:sqlite::Cursor,sql:string,params:[]sqlite::Value,describe:bool)->sqlite::QueryResult:
+    return sqlite::selectSqlTokens(db,sql,statement.tokens,params,[]sqlite::SnapshotTable{},false,[]sqlite::ReadRelation{},0,describe)
+
 fn queryPagerResult(db:sqlite::Database,sql:string,params:[]sqlite::Value)->sqlite::QueryResult:
     return sqlite::selectSql(db,sql,params,[]sqlite::SnapshotTable{},false,[]sqlite::ReadRelation{},0)
 
@@ -6979,7 +6994,7 @@ private fn emitTreePage(image:sqlite::TreeImage,keys:[]sqlite::TreeKey,children:
             if !index:
                 cell.extend(sqlite::encodeVarint(key.id))
             if local>0:
-                cell.extend(bytesSlice(key.payload,0,local))
+                cell.extendRange(key.payload,0,local)
             if local<n:
                 let first=sqlite::allocate(image)
                 var current=first

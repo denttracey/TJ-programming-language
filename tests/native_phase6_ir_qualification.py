@@ -13,7 +13,8 @@ with tempfile.TemporaryDirectory(prefix='tj-ir-qualification-') as td:
     d=Path(td);src=d/'poll.tj';ll=d/'poll.ll';exe=d/'poll';model=d/'model'
     # A fallback managed loop must contain a real GC poll at its header.
     # The same marker in a string literal must not be changed.
-    src.write_text('''fn managedLoop(values: []string) -> int:
+    src.write_text('''import "native/concurrency"
+fn managedLoop(values: []string) -> int:
     var n = 0
     while n < 30:
         n += len(values)

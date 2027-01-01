@@ -1,3 +1,5 @@
+import "native/crypto"
+import "native/filesystem"
 # Native TJ BitTorrent v1 block download engine. Active pieces use mutable binary buffers.
 import "bittorrent"
 import "torrent"

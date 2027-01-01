@@ -1,3 +1,4 @@
+import "native/concurrency"
 # Old shared containers receive young values, resize and survive task parks.
 struct GenBox:
     label: string

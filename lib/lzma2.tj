@@ -1,3 +1,4 @@
+import "native/archive"
 # The LZMA2 filter used in an .xz block. A chunk can reuse previous
 # dictionary bytes while independently resetting the probability model.
 namespace lzma2

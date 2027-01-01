@@ -1,3 +1,6 @@
+import "native/concurrency"
+import "native/filesystem"
+import "native/process"
 # The process waits for another managed task to write a release marker.
 # With one native application worker this requires parking, not blocking it.
 fn waitForRelease(path: string) -> int:

@@ -1,3 +1,5 @@
+import "native/concurrency"
+import "native/network"
 # The host integration fixture passes an inherited connected socket.
 # Check actual readability and writability, not only ignored-fd timeouts.
 fn waitData(fd: int) -> int:

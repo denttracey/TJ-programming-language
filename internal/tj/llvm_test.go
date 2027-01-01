@@ -264,7 +264,8 @@ func TestNativeFileArgsAndSafeProcessBuiltins(t *testing.T) {
 	file := filepath.Join(dir, "native-api.txt")
 	quoted := strings.ReplaceAll(file, `\\`, `\\\\`)
 	quoted = strings.ReplaceAll(quoted, `"`, `\\"`)
-	src := `fn main():
+	src := `import "native/filesystem"
+fn main():
     writeFile("` + quoted + `", "native io")
     let contents = readFile("` + quoted + `")
     println(contents)

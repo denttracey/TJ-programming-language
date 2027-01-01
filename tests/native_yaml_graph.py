@@ -7,7 +7,8 @@ The finite suite does not certify universal YAML conformance.
 import argparse,json,re,subprocess,tempfile
 from pathlib import Path
 from native_strict_cfg_regression import ROOT,STRICT,BASE
-PROBE=r'''import "lib/yaml"
+PROBE=r'''import "native/filesystem"
+import "lib/yaml"
 import "lib/json"
 fn main():
     try:

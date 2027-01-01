@@ -1,3 +1,4 @@
+import "native/archive"
 # RFC 1951. Decode stored, fixed and dynamic blocks. The encoder emits
 # fixed trees with bounded LZ77 match selection, or stored blocks if smaller.
 namespace deflate

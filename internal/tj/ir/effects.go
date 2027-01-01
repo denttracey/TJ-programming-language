@@ -138,7 +138,7 @@ func AnalyzeEffects(functions []*Function) (ModuleEffects, error) {
 		for _, b := range f.Blocks {
 			for _, in := range b.Instructions {
 				switch in.Op {
-				case RuntimeCall, Widen, Unbox, RawPacked, StringBinary, DynamicEq, TaskSpawn, ErrorPending, TakeError, RaiseError, TypeCast, MethodCall, ClassInit, RootLoad, RootStore:
+				case RuntimeCall, Widen, Unbox, RawPacked, StringBinary, DynamicEq, TaskSpawn, FFIHandler, ErrorPending, TakeError, RaiseError, TypeCast, MethodCall, ClassInit, RootLoad, RootStore:
 					m.Functions[i].Opaque = true
 				case Call:
 					j, ok := names[in.Literal]

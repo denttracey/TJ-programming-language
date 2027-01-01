@@ -1,3 +1,4 @@
+import "native/concurrency"
 struct BufferWork:
     target: bytearray
     source: bytearray

@@ -1,3 +1,4 @@
+import "native/concurrency"
 # Fixed logical chunks and global input indices, independent of worker count.
 # Argument 0: total iterations (default 20000), argument 1: logical tasks (default 4).
 # The scaling harness holds logical tasks fixed at 32 and varies only the OS pool.

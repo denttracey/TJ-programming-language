@@ -1,3 +1,4 @@
+import "native/concurrency"
 struct BarrierCell:
     child: string
 

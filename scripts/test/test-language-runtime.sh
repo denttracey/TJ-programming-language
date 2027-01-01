@@ -17,6 +17,7 @@ for stage in 0 2; do
         test "$("$work/hello")" = 'Hello from TJ!'
     done
     cat > "$work/invalid.tj" <<'TJ'
+import "native/concurrency"
 fn bad(n: int) -> string:
     return "wrong"
 fn main():

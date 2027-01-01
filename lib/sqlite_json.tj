@@ -72,7 +72,7 @@ private fn quoted(data:bytes,start:int,out:bytearray)->int:
                 if i+2>len(data):
                     throw "Truncated SQLite JSON hexadecimal escape"
                 out.extend("\\u00".encode())
-                out.extend(bytesSlice(data,i,2))
+                out.extendRange(data,i,2)
                 i+=2
             elif escape==118:
                 out.extend("\\u000b".encode())
@@ -217,14 +217,14 @@ private fn readBinary(data:bytes,start:int,end:int,out:bytearray,depth:int)->int
         let values=["null","true","false"]
         out.extend(values[tag].encode())
     elif tag==3 || tag==5:
-        out.extend(bytesSlice(data,first,size))
+        out.extendRange(data,first,size)
     elif tag==4 || tag==6:
         out.extend(sqlite_json::number(sqlite_json::slice(data,first,after)).encode())
     elif tag==7 || tag==10:
         out.extend(json::quote(sqlite_json::slice(data,first,after)))
     elif tag==8:
         out.append(34)
-        out.extend(bytesSlice(data,first,size))
+        out.extendRange(data,first,size)
         out.append(34)
     elif tag==9:
         let quoted=bytesFromHex("22").concat(bytesSlice(data,first,size)).concat(bytesFromHex("22"))
@@ -370,7 +370,7 @@ private fn binaryText(out:bytearray,value:string):
     let quoted=json::quote(value)
     let size=len(quoted)-2
     sqlite_json::binaryHeader(out,8,size)
-    out.extend(bytesSlice(quoted,1,size))
+    out.extendRange(quoted,1,size)
 
 private fn emitBinary(out:bytearray,doc:json::Document,depth:int):
     if depth>64:

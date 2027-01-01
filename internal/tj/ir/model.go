@@ -101,6 +101,7 @@ const (
 	IntegerCast      Op = 63
 	FixedBinary      Op = 64
 	FixedText        Op = 65
+	FFIHandler       Op = 66
 )
 
 var opcodeNames = [...]string{
@@ -169,6 +170,7 @@ var opcodeNames = [...]string{
 	IntegerCast:      "integer.cast",
 	FixedBinary:      "fixed.binary",
 	FixedText:        "fixed.text",
+	FFIHandler:       "ffi.handler",
 }
 
 func (op Op) String() string {
@@ -1211,6 +1213,11 @@ func (f *Function) verify(countUses bool) (map[ValueID]int, error) {
 						}
 					}
 				}
+			case FFIHandler:
+				sig, ok := f.Signatures[in.Literal]
+				if !ok || !ValidSymbol(in.Literal) || len(args) != 0 || sig.ParamCount() != 1 || sig.Param(0) != ArrayType(Any) || sig.Result() != Any || in.Type() != Any {
+					return bad("invalid FFI handler")
+				}
 			case TaskSpawn:
 				sig, ok := f.Signatures[in.Literal]
 				if !ok || !ValidSymbol(in.Literal) || len(args) != 1 || sig.ParamCount() != 1 || sig.Result() != Int || StorageType(sig.Param(0)) != args[0] || in.Type() != Task {
@@ -1655,7 +1662,7 @@ func (f *Function) lowerTarget(executable, retained bool) (*TargetBody, error) {
 			case Poll:
 				leaf = false
 				hasPoll = true
-			case FixedText, TypeCast, ErrorPending, TakeError, RaiseError, RawPacked, StringBinary, DynamicEq, TaskSpawn, RuntimeCall, Unbox, Widen, Call, Box, ArrayNew, ArrayRead, MapNew, MapRead, ObjectNew, ScalarObjectNew, FieldRead, FieldWrite, ScalarFieldWrite, MapWrite, ArrayWrite, Null, ClassNew, ClassInit, MethodCall, StringNew:
+			case FixedText, TypeCast, ErrorPending, TakeError, RaiseError, RawPacked, StringBinary, DynamicEq, TaskSpawn, FFIHandler, RuntimeCall, Unbox, Widen, Call, Box, ArrayNew, ArrayRead, MapNew, MapRead, ObjectNew, ScalarObjectNew, FieldRead, FieldWrite, ScalarFieldWrite, MapWrite, ArrayWrite, Null, ClassNew, ClassInit, MethodCall, StringNew:
 				leaf = false
 				onlyPoll = false
 			}
@@ -1832,6 +1839,17 @@ func (f *Function) lowerTarget(executable, retained bool) (*TargetBody, error) {
 				elem, count := StackArrayParts(types[in.Args[0]])
 				prefix := fmt.Sprintf("%%sir.stack.%d", in.ID)
 				index := names[in.Args[1]]
+				// A verified fixed-length stack array and an in-range SSA
+				// constant need neither an exception check nor a sink slot.
+				if i, err := strconv.ParseInt(index, 10, 64); err == nil && i >= 0 && i < int64(count) {
+					out.Emit(canonicalGEP, prefix+".ptr", "inbounds ", targetArray(count+1, elem), names[in.Args[0]], "i64", "0", "i64", index)
+					if in.Op == StackArrayRead {
+						out.Emit(canonicalLoad, n, string(elem), prefix+".ptr")
+					} else {
+						out.Emit(canonicalStore, string(elem), names[in.Args[2]], prefix+".ptr")
+					}
+					continue
+				}
 				out.Call("", "void", "tj_check_array_bounds", TargetArg{"i64", string(index)}, TargetArg{"i64", fmt.Sprint(count)})
 				out.Emit(canonicalBinary, prefix+".ok", "icmp ult", "i64", index, strconv.Itoa(count))
 				out.Emit(canonicalSelect, prefix+".idx", prefix+".ok", "i64", index, strconv.Itoa(count))
@@ -1927,6 +1945,9 @@ func (f *Function) lowerTarget(executable, retained bool) (*TargetBody, error) {
 				continue
 			case TakeError:
 				out.Call(string(n), "ptr", "tj_take_error")
+				continue
+			case FFIHandler:
+				out.Call(string(n), "ptr", "tj_ffi_handler", TargetArg{"ptr", fmt.Sprintf("@tj_fn_%s", in.Literal)})
 				continue
 			case TaskSpawn:
 				sig := f.Signatures[in.Literal]

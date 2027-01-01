@@ -1,3 +1,5 @@
+import "native/concurrency"
+import "native/crypto"
 fn immutableWorker(n: int) -> int:
     var i = 0
     while i < 400:

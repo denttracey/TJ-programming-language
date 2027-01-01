@@ -1,3 +1,5 @@
+import "native/concurrency"
+import "native/filesystem"
 # Independent GUI for the existing, unmodified native downloader.
 import "lib/gui"
 import "lib/child"

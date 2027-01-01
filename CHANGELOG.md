@@ -10,6 +10,46 @@
 
 The promotion gate passed 310/310 strict `-O3` emissions on rebuilt Stage 2. All five previously parked source/test issues and the exposed process diagnostic mismatch are resolved. Headless X11 remains deferred. The [benchmark evidence](docs/BENCHMARKS.md) retains the historical R56 shared-host measurements; no new R56.1 performance qualification or full cross-platform release is claimed.
 
+## Phase 5 automatic optimizations (on top of Phase 6)
+
+- Fuse checked immutable slice append and slice decoding in both native
+  compilers without changing source spelling, evaluation order or bounds
+  diagnostics. Fuse three simple typed immutable string/bytes operands.
+- Elide guards for verified in-range constant indexing into fixed private
+  stack arrays; retain checks for dynamic and out-of-range indices.
+- Decode unescaped JSON strings directly from source spans and copy escaped
+  string runs in bulk. Keep Phase 6 MVT span views and caches.
+- Reuse bounded lexical SQL metadata across repeated bridge statements;
+  rebind parameters, resolve current schemas and execute each time. Add
+  parsed-session/pager read APIs alongside the existing parsed-write API.
+- Keep automatic loop builders, general loop range proofs, schema-dependent
+  plan caching and typed lazy SQLite rows as subsequent optimization work.
+
+## Phase 6 MVT, native-service and general C ABI preview
+
+- Default to stable buffered merge sort, O(n log n) time and O(n) reusable
+  scratch. Preserve the explicit stable no-auxiliary-array rotation API.
+- Extend the trusted C ABI through libffi: natural-layout nested structs,
+  promoted variadics, opaque pointers, bounded owned buffers and synchronous
+  callbacks. Require direct native imports for all public service modules;
+  core and compiler-internal rules remain separate.
+- Render MVT templates with numeric instructions, immutable shared JSON
+  spans, lazy cached scopes and direct scalar output spans. Preserve
+  escaping, limits and Phase 4/5 runtime optimizations.
+
+## Phase 5 binary buffers and native boundary preview
+
+- Preserve Phase 4 allocation and lifetime proofs. Coallocate ordinary
+  binary payloads and small buffers; append checked source spans without
+  intermediate byte objects or integer boxes in strict native lowering.
+- Require explicit imports for SQLite, archives, BitTorrent, GUI and a
+  trusted scalar C ABI. Retain general service builtins and the separate
+  frozen VM; arbitrary C ABI types and callbacks remain future work.
+- Make ordered map deletion expected amortized constant-time with sparse
+  capacity reclamation. Add stable in-place comparator sorting, user
+  function precedence for collection builtin names, array removal
+  methods and checked protected-to-protected virtual overrides.
+
 ## API contract preview
 
 - Add scoped `with` cleanup, opaque `Task` handles, and a typed bounded mailbox for native workers.

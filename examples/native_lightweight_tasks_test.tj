@@ -1,3 +1,4 @@
+import "native/concurrency"
 # Keep 1024 independent stacks suspended with one native worker, then
 # close their channel and verify values held only in shadow frames.
 struct WaitingJob:

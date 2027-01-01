@@ -424,3 +424,45 @@ and 4,194,775 versus 4,194,640 under forced generational GC. Allocation
 counts and requested bytes are identical between the two lifetime modes.
 Neither comparison establishes a general execution-time improvement,
 host-isolated performance, C parity, or new release benchmark baselines.
+
+## Phase 6 MVT shared-host development comparison
+
+Linux x86-64, Clang 19.1.7, Go 1.24.4 Stage 0, strict `-O3`, generational GC,
+32 MiB nursery and one GC worker. The identical fixture renders a 64-row
+model 50 times, interpolating repeated text, number and boolean fields while
+leaving a nested member unused. Seven alternating wall-clock trials; profiling
+is separate. Each executable produced identical reference HTML and total byte
+count. Source revisions: Phase 5 native-buffers preview and Phase 6 MVT/FFI preview.
+
+| Metric | Phase 5 | Phase 6 |
+|---|---:|---:|
+| Managed allocation requests | 632,193 | 388,852 |
+| Requested payload bytes | 45,245,545 | 31,950,393 |
+| Wall time, median (shared host) | 451.861 ms | 278.085 ms |
+
+Run `python3 bench/native_mvt_revision.py /path/to/phase5/tjc ./tjc --json /tmp/mvt.json`.
+This host was not isolated; timings are noisy and are not a release benchmark.
+Allocation counts are deterministic for this fixture and are not a guarantee
+for every template or model. Historical R56 measurements above are unchanged.
+
+
+## Phase 5 automatic specialization on the Phase 6 baseline
+
+Seven unisolated Linux subprocess trials of identical 100,000-iteration
+sources with the Phase 6 MVT/FFI preview compiler versus this follow-up,
+strict Stage 0 `-O3`, shared host (contended by qualification builds).
+These medians include process startup and are **not** isolated release
+performance results. Allocation requests are from separate profiled runs.
+
+| Workload | Baseline median (ms) | New median (ms) | Baseline requests | New requests |
+|---|---:|---:|---:|---:|
+| slice append | 136.45 | 10.08 | 300,009 | 9 |
+| string concat3 | 56.29 | 29.24 | 200,007 | 100,007 |
+| bytes concat3 | 70.46 | 54.01 | 200,013 | 100,013 |
+| slice decode | 257.81 | 21.11 | 400,006 | 100,006 |
+
+
+Run `python3 bench/native_automatic_buffer_bench.py /path/to/old/tjc /path/to/old/tj-src ./tjc --json /tmp/automatic-buffers.json`.
+These measurements do not replace historical R56, Phase 5 or Phase 6
+results. No SQLite, allocation-churn, SHA-256 or MVT speed target is
+asserted by this microbenchmark.

@@ -1,3 +1,6 @@
+import "native/crypto"
+import "native/filesystem"
+import "native/network"
 import "torrent"
 import "bittorrent"
 import "bt_dht_routing"

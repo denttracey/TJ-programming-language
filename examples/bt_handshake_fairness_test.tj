@@ -1,3 +1,4 @@
+import "native/network"
 import "lib/bt_async"
 fn main():
     let hash = "0123456789012345678901234567890123456789"

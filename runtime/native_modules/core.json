@@ -707,6 +707,22 @@
     "throws": true
   },
   {
+    "name": "bytearray.extendRange",
+    "receiver": "bytearray",
+    "method": "extendRange",
+    "params": [
+      "binary",
+      "int",
+      "int"
+    ],
+    "returns": "bool",
+    "symbol": "tj_buffer_extend_range",
+    "vm_builtin": "buffer_extend_range",
+    "polymorphic": false,
+    "vm_sync": false,
+    "throws": true
+  },
+  {
     "name": "bytearray.writeAt",
     "receiver": "bytearray",
     "method": "writeAt",

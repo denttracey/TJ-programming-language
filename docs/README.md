@@ -1,10 +1,10 @@
-# TJ documentation — Phase 6 R56.1 maintenance development preview
+# TJ documentation — Phase 6 R56.1 development preview (MVT, native services and automatic optimization)
 
 TJ is an indentation-sensitive, statically checked language that emits LLVM IR and links standalone native executables. Both Go Stage 0 and the TJ-written Stage 2 compiler remain supported; the frozen Go VM is a differential test oracle. This source checkpoint is a development preview, not a cross-platform release certificate.
 
 ## Getting started
 
-Install Go 1.22 or later, Clang/LLVM, and Python 3 for qualification. Native builds target Linux and macOS; GUI apps have additional platform prerequisites.
+Install Go 1.22 or later, Clang/LLVM, libffi development headers, and Python 3 for qualification. Native builds target Linux and macOS; GUI apps have additional platform prerequisites.
 
 ```sh
 go build -o tjc ./cmd/tjc

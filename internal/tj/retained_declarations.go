@@ -51,6 +51,7 @@ var retainedCoreDecls = [][]string{
 	{"tj_bytearray", "ptr", "ptr"},
 	{"tj_compiler_packed_get_i64", "i64", "ptr", "ptr"},
 	{"tj_compiler_packed_len_i64", "i64", "ptr"},
+	{"tj_ffi_handler", "ptr", "ptr"},
 	{"tj_task_spawn", "ptr", "ptr", "ptr", "i32"},
 	{"tj_map_int_i64", "i64", "ptr", "ptr"},
 }

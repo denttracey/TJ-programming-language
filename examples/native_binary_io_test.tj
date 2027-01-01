@@ -1,3 +1,6 @@
+import "native/crypto"
+import "native/filesystem"
+import "native/network"
 fn main():
     let b: bytes = bytesFromHex("00017f80ff")
     let path = arg(0)

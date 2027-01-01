@@ -1,3 +1,4 @@
+import "native/concurrency"
 # A managed result crosses both structured and reference calling conventions.
 fn makeValues(n: int) -> []int:
     return []int{n, n + 1, n + 2}

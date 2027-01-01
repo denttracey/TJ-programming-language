@@ -1,3 +1,4 @@
+import "native/network"
 # Worker input strings are created inside the helper and cease to be TJ roots
 # on return. The native network job must retain the actual managed buffers.
 fn startEcho(port: int, suffix: string) -> int:

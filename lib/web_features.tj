@@ -1,3 +1,7 @@
+import "native/compression"
+import "native/concurrency"
+import "native/crypto"
+import "native/filesystem"
 # Application-level web primitives. No untrusted filename is ever opened.
 import "lib/web"
 import "lib/http"

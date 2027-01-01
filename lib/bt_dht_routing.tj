@@ -1,3 +1,4 @@
+import "native/filesystem"
 import "bittorrent"
 
 # XOR distance bucket: 0 is nearest; 159 is farthest.

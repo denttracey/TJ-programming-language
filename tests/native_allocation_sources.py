@@ -9,7 +9,8 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = """fn lengthWork(a: []int, n: int) -> int:
+SOURCE = """import "native/concurrency"
+fn lengthWork(a: []int, n: int) -> int:
     var result = 0
     for i in 0..n:
         result += len(a)

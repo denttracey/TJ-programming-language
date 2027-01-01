@@ -1,3 +1,4 @@
+import "native/concurrency"
 # Managed allocation, synchronized shared state, and GC-rooted messages.
 struct SharedWork:
     lock: int

@@ -9,7 +9,9 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE = dict(os.environ, TJ_PATH=str(ROOT), TJ_COMPILER_BACKEND="strict")
-PROGRAM = r'''import "lib/concurrency"
+PROGRAM = r'''import "native/concurrency"
+import "native/filesystem"
+import "lib/concurrency"
 
 struct Payload:
     name: string
@@ -125,8 +127,8 @@ fn main():
     println("API contracts: PASS")
 '''
 NEGATIVES = [
-    ("fn main():\n    join(1)\n", "Task"),
-    ("fn main():\n    taskCancel(1)\n", "Task"),
+    ("import \"native/concurrency\"\nfn main():\n    join(1)\n", "Task"),
+    ("import \"native/concurrency\"\nfn main():\n    taskCancel(1)\n", "Task"),
     ("fn main():\n    with 1:\n        println(1)\n", "with requires a cleanup call"),
     ('''import "lib/concurrency"
 fn main():

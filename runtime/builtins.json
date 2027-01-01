@@ -1808,6 +1808,22 @@
     "throws": true
   },
   {
+    "name": "bytearray.extendRange",
+    "receiver": "bytearray",
+    "method": "extendRange",
+    "params": [
+      "binary",
+      "int",
+      "int"
+    ],
+    "returns": "bool",
+    "symbol": "tj_buffer_extend_range",
+    "vm_builtin": "buffer_extend_range",
+    "polymorphic": false,
+    "vm_sync": false,
+    "throws": true
+  },
+  {
     "name": "bytearray.writeAt",
     "receiver": "bytearray",
     "method": "writeAt",
@@ -2379,6 +2395,138 @@
     "polymorphic": false,
     "strict": true,
     "throws": true
+  },
+  {
+    "name": "ffiCall",
+    "symbol": "tj_ffi_call",
+    "returns": "any",
+    "params": [
+      "string",
+      "string",
+      "[]string",
+      "[]any"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true,
+    "strict": true
+  },
+  {
+    "name": "ffiCallPtr",
+    "symbol": "tj_ffi_call_ptr",
+    "returns": "any",
+    "params": [
+      "any",
+      "[]string",
+      "[]any"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true,
+    "strict": true
+  },
+  {
+    "name": "ffiSymbol",
+    "symbol": "tj_ffi_symbol",
+    "returns": "any",
+    "params": [
+      "string",
+      "string"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true,
+    "strict": true
+  },
+  {
+    "name": "ffiAlloc",
+    "symbol": "tj_ffi_alloc",
+    "returns": "any",
+    "params": [
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true,
+    "strict": true
+  },
+  {
+    "name": "ffiFree",
+    "symbol": "tj_ffi_free",
+    "returns": "void",
+    "params": [
+      "any"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true,
+    "strict": true
+  },
+  {
+    "name": "ffiRead",
+    "symbol": "tj_ffi_read",
+    "returns": "bytes",
+    "params": [
+      "any",
+      "int",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true,
+    "strict": true
+  },
+  {
+    "name": "ffiWrite",
+    "symbol": "tj_ffi_write",
+    "returns": "void",
+    "params": [
+      "any",
+      "int",
+      "bytes"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true,
+    "strict": true
+  },
+  {
+    "name": "ffiIsNull",
+    "symbol": "tj_ffi_is_null",
+    "returns": "bool",
+    "params": [
+      "any"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true,
+    "strict": true
+  },
+  {
+    "name": "ffiHandler",
+    "symbol": "tj_ffi_handler",
+    "returns": "any",
+    "params": [
+      "any"
+    ],
+    "vm_sync": false,
+    "polymorphic": true,
+    "throws": true,
+    "strict": true,
+    "special": true
+  },
+  {
+    "name": "ffiField",
+    "symbol": "tj_ffi_field",
+    "returns": "any",
+    "params": [
+      "any",
+      "int"
+    ],
+    "vm_sync": false,
+    "polymorphic": false,
+    "throws": true,
+    "strict": true
   },
   {
     "name": "fileExists",

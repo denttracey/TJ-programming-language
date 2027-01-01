@@ -40,6 +40,11 @@ fn main():
         println("bounds")
 """
 SORT = """import "lib/sort"
+struct Row:
+    key:int
+    seq:int
+fn less(a:Row,b:Row)->bool:
+    return a.key<b.key
 fn main():
     let nums=[5,3,1,5,2,0,-1]
     sort::ascending[int](nums)
@@ -53,6 +58,28 @@ fn main():
     let single=[2]
     sort::ascending[int](single)
     println(none,single)
+    let rows:[]Row=[]
+    for i in 0..129:
+        push(rows,Row{key:(i*17)%9,seq:i})
+    sort::ascendingBy[Row](rows,fnref[Row,Row,bool](less))
+    for i in 1..len(rows):
+        if rows[i-1].key>rows[i].key || (rows[i-1].key==rows[i].key && rows[i-1].seq>=rows[i].seq):
+            throw "unstable comparator sort"
+    println(len(rows),rows[0].key,rows[128].key)
+    let rotation:[]Row=[]
+    for i in 0..129:
+        push(rotation,Row{key:(i*17)%9,seq:i})
+    sort::ascendingByInPlace[Row](rotation,fnref[Row,Row,bool](less))
+    for i in 0..len(rows):
+        if rows[i].key!=rotation[i].key || rows[i].seq!=rotation[i].seq:
+            throw "rotation sort differs"
+    let descending:[]int=[]
+    for i in 0..257:
+        push(descending,256-i)
+    sort::ascendingInPlace[int](descending)
+    for i in 0..len(descending):
+        if descending[i]!=i:
+            throw "rotation numeric sort differs"
 """
 EXPECTED='''true false 2 ["x", "z"] ["x", "y", "z"]
 ["x", "z", "y"] 4
@@ -67,8 +94,10 @@ bounds
 '''
 SORT_EXPECTED='''[-1, 0, 1, 2, 3, 5, 5] ["a", "a", "b", "c", "z"] [-2.1, 0.5, 1.5]
 [] [2]
+129 0 8
 '''
-CONCURRENT = """fn writer(m:map[string]int)->int:
+CONCURRENT = """import "native/concurrency"
+fn writer(m:map[string]int)->int:
     for i in 0..200:
         let key="key"+intToString(i)
         m[key]=i

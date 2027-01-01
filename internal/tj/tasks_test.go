@@ -3,7 +3,8 @@ package tj
 import "testing"
 
 func TestVMQueuedTasksAndRoots(t *testing.T) {
-	src := `fn worker(items: []int) -> int:
+	src := `import "native/concurrency"
+fn worker(items: []int) -> int:
     push(items, 7)
     return len(items)
 fn square(n: int) -> int:
@@ -56,7 +57,8 @@ let total = len(values)
 }
 
 func TestVMChannelsAndMutexes(t *testing.T) {
-	src := `fn send(ch: int) -> int:
+	src := `import "native/concurrency"
+fn send(ch: int) -> int:
     let payload = []int{7, 8, 9}
     channelSend(ch, payload)
     channelSend(ch, 42)

@@ -1,3 +1,4 @@
+import "native/concurrency"
 # Concurrent readers keep independent snapshots; no unsynchronized map writes.
 fn snapshotReader(data: map[string]int) -> int:
     var total = 0

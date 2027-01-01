@@ -1,3 +1,4 @@
+import "native/concurrency"
 import "../selfhost/ir/model"
 
 # Managed results of a read conservatively inherit the receiver's alias

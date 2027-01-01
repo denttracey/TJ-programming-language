@@ -98,6 +98,7 @@ type scalarBinding struct {
 }
 type scalarLoop struct{ exit, next int }
 type structuredBuilder struct {
+	fuse        bool
 	sourceTypes *sourceTypePool
 	f           *ir.Function
 	signatures  map[string]ir.Signature
@@ -429,6 +430,11 @@ func (g *structuredBuilder) expr(e Expr, bindings map[string]scalarBinding, bloc
 			return f.Emit(*block, t, ir.Neg, "", a), t, true
 		}
 	case Binary:
+		if g.fuse && x.Op == "+" {
+			if left, ok := x.L.(Binary); ok && left.Op == "+" && immutableLeaf(left.L, bindings, ir.String) && immutableLeaf(left.R, bindings, ir.String) && immutableLeaf(x.R, bindings, ir.String) {
+				return g.concat3([]Expr{left.L, left.R, x.R}, bindings, block, depth, ir.String, "concat3String")
+			}
+		}
 		if x.Op == "&&" || x.Op == "||" {
 			a, t, ok := g.expr(x.L, bindings, block, depth+1)
 			if !ok || t != ir.Bool {
@@ -671,6 +677,32 @@ func (g *structuredBuilder) expr(e Expr, bindings map[string]scalarBinding, bloc
 		box := g.storage(*block, v, vt)
 		return g.read(*block, elem, op, "", a, box), elem, true
 	case Call:
+		if g.fuse && strictGate(knob.CompilerExtendedTyped) {
+			if field, ok := x.F.(Field); ok && field.N == "decode" && len(x.Args) == 0 {
+				if es := sliceOperands(field.X, bindings, g.signatures); es != nil {
+					args := make([]ir.ValueID, 0, 3)
+					for i, e := range es {
+						want := ir.Int
+						if i == 0 {
+							want = ir.Bytes
+						}
+						v, typ, ok := g.exprAs(e, bindings, block, depth+1, want)
+						if !ok || typ != want {
+							return bad()
+						}
+						args = append(args, v)
+					}
+					return g.read(*block, ir.String, ir.RawPacked, "sliceDecode", args...), ir.String, true
+				}
+			}
+			if field, ok := x.F.(Field); ok && field.N == "concat" && len(x.Args) == 1 && immutableLeaf(x.Args[0], bindings, ir.Bytes) {
+				if inner, ok := field.X.(Call); ok && len(inner.Args) == 1 {
+					if source, ok := inner.F.(Field); ok && source.N == "concat" && immutableLeaf(source.X, bindings, ir.Bytes) && immutableLeaf(inner.Args[0], bindings, ir.Bytes) {
+						return g.concat3([]Expr{source.X, inner.Args[0], x.Args[0]}, bindings, block, depth, ir.Bytes, "concat3Bytes")
+					}
+				}
+			}
+		}
 		if strictGate(knob.CompilerExtendedTyped) {
 			if n, ok := x.F.(Name); ok {
 				if dest := ir.FixedType(n.S); dest != "" || n.S == "int" || n.S == "int64" {
@@ -688,6 +720,17 @@ func (g *structuredBuilder) expr(e Expr, bindings map[string]scalarBinding, bloc
 						return a, at, true
 					}
 					return f.Emit(*block, dest, ir.IntegerCast, "", a), dest, true
+				}
+				if n.S == "ffiHandler" && len(x.Args) == 1 {
+					target, ok := x.Args[0].(Name)
+					if !ok {
+						return bad()
+					}
+					sig, ok := g.signatures[target.S]
+					if !ok || sig.ParamCount() != 1 || sig.Param(0) != ir.ArrayType(ir.Any) || sig.Result() != ir.Any {
+						return bad()
+					}
+					return g.read(*block, ir.Any, ir.FFIHandler, target.S), ir.Any, true
 				}
 				if n.S == "spawn" && len(x.Args) == 2 {
 					worker, ok := x.Args[0].(Name)
@@ -726,8 +769,10 @@ func (g *structuredBuilder) expr(e Expr, bindings map[string]scalarBinding, bloc
 					}
 					return v, typ, true
 				}
-				if _, found := ir.RuntimeSpec(n.S); found {
-					return g.runtimeCall(n.S, x.Args, bindings, block, depth)
+				if _, user := g.signatures[n.S]; !user || !collectionCallName(n.S) {
+					if _, found := ir.RuntimeSpec(n.S); found {
+						return g.runtimeCall(n.S, x.Args, bindings, block, depth)
+					}
 				}
 			}
 		}
@@ -794,6 +839,27 @@ func (g *structuredBuilder) expr(e Expr, bindings map[string]scalarBinding, bloc
 			}
 			if strictGate(knob.CompilerExtendedTyped) {
 				key := string(t) + "." + field.N
+				if g.fuse && key == "bytearray.extend" && len(x.Args) == 1 {
+					if es := sliceOperands(x.Args[0], bindings, g.signatures); es != nil {
+						args := []ir.ValueID{obj}
+						for i, e := range es {
+							want := ir.Int
+							if i == 0 {
+								want = ir.Bytes
+							}
+							v, typ, ok := g.exprAs(e, bindings, block, depth+1, want)
+							if !ok || typ != want {
+								return bad()
+							}
+							args = append(args, v)
+						}
+						v := g.read(*block, ir.BoxType(ir.Bool), ir.RawPacked, "bufferExtendSlice", args...)
+						return f.Emit(*block, ir.Bool, ir.Unbox, "", v), ir.Bool, true
+					}
+				}
+				if ir.ArrayElem(t) != "" && (field.N == "pop" || field.N == "removeAt") {
+					key = field.N
+				}
 				if spec, found := ir.RuntimeSpec(key); found {
 					if len(spec.Params) != len(x.Args)+1 {
 						return bad()
@@ -824,7 +890,7 @@ func (g *structuredBuilder) expr(e Expr, bindings map[string]scalarBinding, bloc
 						}
 						return v, raw, true
 					}
-					rt := ir.RuntimeType(spec.Result)
+					rt := ir.RuntimeResult(key, types)
 					boxed := ir.StorageType(rt)
 					if !ir.VerifyRuntimeCall(key, boxed, types) {
 						return bad()
@@ -1360,7 +1426,7 @@ func structuredBodyLimit() int {
 	return 16
 }
 
-func structuredFunction(fn FnDecl, signatures map[string]ir.Signature, scalarReplace bool, objects map[ir.Type]ir.ObjectSchema, pool *sourceTypePool) (*ir.Function, bool) {
+func structuredFunction(fn FnDecl, signatures map[string]ir.Signature, scalarReplace bool, objects map[ir.Type]ir.ObjectSchema, pool *sourceTypePool, fuse bool) (*ir.Function, bool) {
 	sig, ok := signatures[fn.Name]
 	if !ok || len(fn.Body) > structuredBodyLimit() || (len(fn.Body) == 0 && sig.Result() != ir.Unit) {
 		return nil, false
@@ -1368,7 +1434,7 @@ func structuredFunction(fn FnDecl, signatures map[string]ir.Signature, scalarRep
 	f := ir.NewWithSignature(fn.Name, sig)
 	f.Signatures = signatures
 	f.Objects = objects
-	g := structuredBuilder{f: f, signatures: signatures, handler: -1, sourceTypes: pool}
+	g := structuredBuilder{f: f, signatures: signatures, handler: -1, sourceTypes: pool, fuse: fuse}
 	names := map[string]scalarBinding{}
 	for i, p := range fn.Params {
 		names[p.Name] = scalarBinding{ir.ValueID(i), sig.Param(i), false}
@@ -1411,7 +1477,7 @@ func structuredFunction(fn FnDecl, signatures map[string]ir.Signature, scalarRep
 // Lower a checked, exact-owner class method for private-object interpretation
 // only. A void initializer receives a synthetic scalar result; it is never
 // emitted as a native function or entered in the public signature registry.
-func structuredPrivateMethod(class string, m ClassMethod, signatures map[string]ir.Signature, objects map[ir.Type]ir.ObjectSchema, pool *sourceTypePool) (*ir.Function, bool) {
+func structuredPrivateMethod(class string, m ClassMethod, signatures map[string]ir.Signature, objects map[ir.Type]ir.ObjectSchema, pool *sourceTypePool, fuse bool) (*ir.Function, bool) {
 	fn := m.Fn
 	receiver := ir.ObjectType(class)
 	schema, ok := objects[receiver]
@@ -1439,7 +1505,7 @@ func structuredPrivateMethod(class string, m ClassMethod, signatures map[string]
 	f := ir.New(string(receiver)+"#"+fn.Name, params, result)
 	f.Signatures = signatures
 	f.Objects = objects
-	g := structuredBuilder{f: f, signatures: signatures, handler: -1, sourceTypes: pool}
+	g := structuredBuilder{f: f, signatures: signatures, handler: -1, sourceTypes: pool, fuse: fuse}
 	bindings := map[string]scalarBinding{}
 	for i, p := range fn.Params {
 		bindings[p.Name] = scalarBinding{ir.ValueID(i), params[i], false}
@@ -1481,7 +1547,7 @@ func structuredPrivateMethod(class string, m ClassMethod, signatures map[string]
 
 // Native method lowering uses its actual ABI, not the private optimizer's
 // synthetic integer result for initializers.
-func structuredNativeMethod(owner string, m ClassMethod, signatures map[string]ir.Signature, objects map[ir.Type]ir.ObjectSchema, pool *sourceTypePool) (*ir.Function, bool) {
+func structuredNativeMethod(owner string, m ClassMethod, signatures map[string]ir.Signature, objects map[ir.Type]ir.ObjectSchema, pool *sourceTypePool, fuse bool) (*ir.Function, bool) {
 	fn := m.Fn
 	params := make([]ir.Type, len(fn.Params))
 	for i, p := range fn.Params {
@@ -1508,7 +1574,7 @@ func structuredNativeMethod(owner string, m ClassMethod, signatures map[string]i
 		return nil, false
 	}
 	local[fn.Name] = ir.NewSignature(params, result)
-	return structuredFunction(fn, local, false, objects, pool)
+	return structuredFunction(fn, local, false, objects, pool, fuse)
 }
 
 func (g *structuredBuilder) addBlock() int {

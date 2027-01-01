@@ -1,3 +1,4 @@
+import "native/concurrency"
 # Positive cases: a fresh private array, including transitive local copies.
 fn pickDirect(n: int) -> int:
     return [n, n + 2][1]

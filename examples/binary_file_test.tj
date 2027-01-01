@@ -1,3 +1,4 @@
+import "native/filesystem"
 fn main():
     let bytes = "00010200ff80"
     let wrote = writeFileHex("/tmp/tj-binary-file-test.bin", bytes)

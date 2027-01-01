@@ -28,7 +28,8 @@ fn main():
     println(byteWork(data,n),freshWork(n))
 '''
 
-SEMANTICS = '''fn byteRead(b:bytes,i:int)->int:
+SEMANTICS = '''import "native/concurrency"
+fn byteRead(b:bytes,i:int)->int:
     return b[i]
 fn bufferRead(b:bytearray,i:int)->int:
     return b[i]

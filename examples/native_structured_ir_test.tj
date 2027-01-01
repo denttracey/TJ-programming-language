@@ -1,3 +1,4 @@
+import "native/concurrency"
 # Functions with an eligible scalar CFG use the structured IR. Managed
 # operations, mutable state and unsupported arithmetic use the reference path.
 fn arithmetic(a: int, b: int) -> int:

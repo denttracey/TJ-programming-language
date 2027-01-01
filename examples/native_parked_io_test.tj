@@ -1,3 +1,5 @@
+import "native/concurrency"
+import "native/network"
 # A native poll with no monitored fd must park its managed mutator, allowing
 # other workers to allocate and force GC while its stack is suspended.
 fn waitForPoll(ch: int) -> int:

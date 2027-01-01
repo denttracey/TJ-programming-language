@@ -1,3 +1,4 @@
+import "native/filesystem"
 import "lib/bt_dht_routing"
 fn main():
     let local = "0000000000000000000000000000000000000000"

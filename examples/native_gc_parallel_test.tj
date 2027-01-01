@@ -1,3 +1,4 @@
+import "native/concurrency"
 # Shared object graph retained by suspended tasks and a main-thread root.
 struct Leaf:
     label: string

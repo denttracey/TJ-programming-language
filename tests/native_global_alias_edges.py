@@ -4,7 +4,8 @@ import argparse, json, re, tempfile
 from pathlib import Path
 from native_strict_cfg_regression import BASE, STRICT, run, detail
 
-SOURCE='''var count: int = 0
+SOURCE='''import "native/concurrency"
+var count: int = 0
 var payload: []string = ["initial"]
 fn worker(lock: int) -> int:
     var i = 0

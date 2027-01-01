@@ -19,8 +19,8 @@ negative=[
 'fn main():\n    let x = [1]\n    x[0] := 2\n',
 'fn main():\n    let m: map[string]int = {"x": 1}\n    println(mapGet(m, "x", "bad"))\n',
 'fn main():\n    let m: map[string]int = {"x": 1}\n    println(mapHas(m, 1))\n',
-'fn main():\n    tcpPollMany([1], [1], "bad")\n',
-'fn main():\n    guiNativeOpen("title", true, 20)\n',
+'import "native/network"\nfn main():\n    tcpPollMany([1], [1], "bad")\n',
+'import "native/gui"\nfn main():\n    guiNativeOpen("title", true, 20)\n',
 'fn main():\n    println("\\x00")\n',
 'import "strings"\nfn main():\n    println("old")\n',
 ]

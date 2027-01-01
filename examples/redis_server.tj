@@ -1,3 +1,4 @@
+import "native/network"
 import "lib/redis"
 import "lib/tcp"
 

@@ -1046,7 +1046,7 @@ private fn plainAfter(p:yaml::Parser,i:int,end:int,depth:int,parent:int,forceStr
             yaml::scalar(p,i,end)
         return
     let out=bytearray()
-    out.extend(bytesSlice(original,i,end-i))
+    out.extendRange(original,i,end-i)
     var scan=p.pos
     var blanks=0
     var joined=false
@@ -1070,7 +1070,7 @@ private fn plainAfter(p:yaml::Parser,i:int,end:int,depth:int,parent:int,forceStr
             while blanks>0:
                 out.append(10)
                 blanks-=1
-        out.extend(bytesSlice(original,first,stop-first))
+        out.extendRange(original,first,stop-first)
         if len(out)>1048576:
             throw "YAML plain scalar size limit"
         joined=true
@@ -1097,7 +1097,7 @@ private fn inlineValue(p:yaml::Parser,i:int,end:int,depth:int,parent:int):
             # rejected rather than silently changing scalar contents.
             let original=p.data
             let buf=bytearray()
-            buf.extend(bytesSlice(original,i,end-i))
+            buf.extendRange(original,i,end-i)
             var previous=original[end-1]
             var explicitPair=yaml::question(original,yaml::left(original,i+1,end),end)
             while open>0:
@@ -1124,7 +1124,7 @@ private fn inlineValue(p:yaml::Parser,i:int,end:int,depth:int,parent:int):
                 if l.end-l.start+1>1048576-len(buf):
                     throw "YAML flow size limit"
                 buf.append(32)
-                buf.extend(bytesSlice(original,l.start,l.end-l.start))
+                buf.extendRange(original,l.start,l.end-l.start)
                 open=yaml::flowDepth(original,l.start,l.end,open)
                 previous=original[l.end-1]
                 p.pos=l.next
@@ -1217,7 +1217,7 @@ private fn blockString(p:yaml::Parser,i:int,end:int,parent:int):
             while pending>0:
                 out.append(10)
                 pending-=1
-            out.extend(bytesSlice(p.data,p.pos+indent,l.end-p.pos-indent))
+            out.extendRange(p.data,p.pos+indent,l.end-p.pos-indent)
             if hasNewline || l.start==l.end:
                 pending=1
             previous=true
@@ -1322,9 +1322,9 @@ private fn valueAfter(p:yaml::Parser,i:int,end:int,parent:int,depth:int,indentle
                 throw "YAML invalid anchored tag"
             let original=p.data
             let buf=bytearray()
-            buf.extend(bytesSlice(original,i,stop-i))
+            buf.extendRange(original,i,stop-i)
             buf.append(32)
-            buf.extend(bytesSlice(original,body,end-body))
+            buf.extendRange(original,body,end-body)
             let before=len(p.out)
             p.data=buf.freeze()
             yaml::taggedScalar(p,0,len(p.data))
@@ -1716,7 +1716,7 @@ fn stringify(doc:json::Document)->bytes:
         let c=data[i]
         if c==34:
             let end=yaml::quoteEnd(data,i,len(data))
-            out.extend(bytesSlice(data,i,end-i))
+            out.extendRange(data,i,end-i)
             i=end
         else:
             if c!=32 && c!=9 && c!=10 && c!=13:

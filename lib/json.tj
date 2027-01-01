@@ -205,7 +205,7 @@ fn quote(text: string) -> bytes:
             out.append(h[c%16])
         elif c>=128:
             let next = json::utf8(data,i)
-            out.extend(bytesSlice(data,i,next-i))
+            out.extendRange(data,i,next-i)
             i=next-1
         else:
             out.append(c)
@@ -250,13 +250,19 @@ private fn appendScalar(out: bytearray, n: int):
         out.append(128+n%64)
 
 private fn decodeQuoted(data: bytes, start: int, end: int) -> string:
-    let out = bytearray()
     var i = start+1
+    while i<end-1 && data[i]!=92:
+        i+=1
+    if i==end-1 && end-start-2<=67108864:
+        return bytesSlice(data,start+1,end-start-2).decode()
+    let out = bytearray()
+    out.extendRange(data,start+1,i-start-1)
     while i<end-1:
-        let c = data[i]
-        if c!=92:
-            out.append(c)
-            i+=1
+        if data[i]!=92:
+            let first=i
+            while i<end-1 && data[i]!=92:
+                i+=1
+            out.extendRange(data,first,i-first)
         else:
             let esc = data[i+1]
             i+=2
@@ -580,3 +586,93 @@ fn finish(reader: json::Incremental) -> json::Document:
     let data = reader.pending.freeze()
     reader.pending.clear()
     return json::parse(data)
+
+# Validated immutable source views. A view borrows source bytes without
+# cloning the subtree; construct views only through these traversal APIs.
+struct View:
+    source: bytes
+    start: int
+    end: int
+
+fn view(doc: json::Document) -> json::View:
+    json::parse(doc.source)
+    let start=json::space(doc.source,0)
+    var end=len(doc.source)
+    while end>start:
+        let c=doc.source[end-1]
+        if c!=32 && c!=9 && c!=10 && c!=13:
+            break
+        end-=1
+    return json::View{source:doc.source,start:start,end:end}
+
+private fn checkView(v:json::View):
+    if v.start<0 || v.end<=v.start || v.end>len(v.source):
+        throw "invalid JSON view"
+
+fn viewKind(v:json::View)->string:
+    json::checkView(v)
+    let c=v.source[v.start]
+    if c==34:
+        return "string"
+    if c==123:
+        return "object"
+    if c==91:
+        return "array"
+    if c==116 || c==102:
+        return "bool"
+    if c==110:
+        return "null"
+    return "number"
+
+fn viewString(v:json::View)->string:
+    if json::viewKind(v)!="string":
+        throw "JSON string required"
+    return json::decodeQuoted(v.source,v.start,v.end)
+
+fn viewBool(v:json::View)->bool:
+    if json::viewKind(v)!="bool":
+        throw "JSON boolean required"
+    return v.source[v.start]==116
+
+fn viewItems(v:json::View)->[]json::View:
+    if json::viewKind(v)!="array":
+        throw "JSON array required"
+    let out:[]json::View=[]
+    var i=json::space(v.source,v.start+1)
+    while i<v.end && v.source[i]!=93:
+        if len(out)>=4096:
+            throw "JSON array materialization limit"
+        let end=json::value(v.source,i,1)
+        if end>=v.end:
+            throw "invalid JSON view"
+        push(out,json::View{source:v.source,start:i,end:end})
+        i=json::space(v.source,end)
+        if i<v.end && v.source[i]==44:
+            i=json::space(v.source,i+1)
+    if i!=v.end-1 || v.source[i]!=93:
+        throw "invalid JSON view"
+    return out
+
+fn viewFields(v:json::View)->map[string]json::View:
+    if json::viewKind(v)!="object":
+        throw "JSON object required"
+    let fields:map[string]json::View={}
+    var i=json::space(v.source,v.start+1)
+    while i<v.end && v.source[i]!=125:
+        if len(fields)>=4096:
+            throw "JSON object member limit"
+        let keyEnd=json::quoted(v.source,i)
+        let key=json::decodeQuoted(v.source,i,keyEnd)
+        if mapHas(fields,key):
+            throw "duplicate JSON key"
+        i=json::space(v.source,json::space(v.source,keyEnd)+1)
+        let end=json::value(v.source,i,1)
+        if end>=v.end:
+            throw "invalid JSON view"
+        fields[key]=json::View{source:v.source,start:i,end:end}
+        i=json::space(v.source,end)
+        if i<v.end && v.source[i]==44:
+            i=json::space(v.source,i+1)
+    if i!=v.end-1 || v.source[i]!=125:
+        throw "invalid JSON view"
+    return fields

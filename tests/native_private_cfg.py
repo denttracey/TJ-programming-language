@@ -25,7 +25,8 @@ def check(ir,on):
     if on:
         assert 'alloca [4 x i64]' in a and '@tj_array_int_fixed(' not in a,a
         assert '@tj_array_set_int_raw(' not in a and '@tj_array_index_int_raw(' not in a,a
-        assert a.count('call void @tj_check_array_bounds(')==4 and a.count('call i1 @tj_has_error(')>=4,a
+        # The constant else-branch index 1 is proven; three dynamic accesses remain.
+        assert a.count('call void @tj_check_array_bounds(')==3 and a.count('call i1 @tj_has_error(')>=3,a
         assert '@tj_gc_poll()' in a and '%sir.root.' not in a,a
         for name in ('cfgChild','escapedChild'):
             fn=body(ir,name)

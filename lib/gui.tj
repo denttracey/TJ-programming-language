@@ -1,3 +1,5 @@
+import "native/concurrency"
+import "native/gui"
 # Phase K: platform-native toolkit. GUI operations belong to the main task.
 namespace gui
 

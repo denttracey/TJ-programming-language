@@ -1,3 +1,7 @@
+import "native/concurrency"
+import "native/crypto"
+import "native/filesystem"
+import "native/sqlite"
 # Exclusive, full-image SQLite WAL transactions for the bounded TJ pager.
 # The caller owns the store and must close it. Never open the same file through
 # another API in this process while a store is open.

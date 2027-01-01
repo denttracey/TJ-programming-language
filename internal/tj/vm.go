@@ -1598,6 +1598,17 @@ func (v *VM) call(name string, args []TJValue, p Pos) (TJValue, error) {
 				return NullValue(), err
 			}
 			o.Binary = append(o.Binary, b...)
+		case "buffer_extend_range":
+			if len(args) != 4 || args[2].Tag != ValueInt || args[2].I < 0 {
+				return NullValue(), err
+			}
+			b, ok := v.memory.BinaryData(args[1])
+			n, ok2 := size(3)
+			if !ok || !ok2 || args[2].I > int64(len(b)) || n > len(b)-int(args[2].I) || n > 64*1024*1024-len(o.Binary) {
+				return NullValue(), err
+			}
+			off := int(args[2].I)
+			o.Binary = append(o.Binary, b[off:off+n]...)
 		case "buffer_writeAt":
 			if len(args) != 3 {
 				return NullValue(), err

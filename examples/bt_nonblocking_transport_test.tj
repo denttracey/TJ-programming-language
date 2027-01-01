@@ -1,3 +1,4 @@
+import "native/network"
 fn main():
     let fd = tcpConnectStart("127.0.0.1", parseInt(arg(1)))
     if fd < 0:

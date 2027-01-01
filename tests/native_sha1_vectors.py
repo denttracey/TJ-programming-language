@@ -5,7 +5,7 @@ sizes=[0,1,2,55,56,57,63,64,65,119,120,127,128,129,1024,65536,262144,4194304]
 with tempfile.TemporaryDirectory() as tmp:
     root=pathlib.Path(tmp); data=hashlib.shake_256(b'TJ SHA1 vectors').digest(max(sizes)); path=root/'data.bin';path.write_bytes(data)
     source=root/'sha.tj'
-    lines=['fn main():']
+    lines=['import "native/crypto"','import "native/filesystem"','fn main():']
     for n in sizes:
         expr='bytes.fromhex("")' if n==0 else f'readFileBytesAt(arg(0), 0, {n})'
         lines.append(f'    if sha1Bytes({expr}) != "{hashlib.sha1(data[:n]).hexdigest()}":')

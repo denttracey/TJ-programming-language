@@ -15,7 +15,8 @@ def run(cmd,env=base):
     return r
 with tempfile.TemporaryDirectory(prefix='tj-writer-bench-') as td:
     d=Path(td);src=d/'bench.tj';ll=d/'bench.ll'; exes={}
-    template='''fn worker(n: int) -> int:
+    template='''import "native/concurrency"
+fn worker(n: int) -> int:
     let m: map[string]any = {"n": 42, "label": "number"}
     let raw: string = "  Alpha Beta  "
     var count: int = 0

@@ -52,7 +52,8 @@ NEGATIVE=[
 'fn main():\n    let s = "a"\n    println(s.find(1))\n',
 'fn main():\n    let é = 1\n    println(é)\n',
 ]
-EXTRA='''fn once() -> []int:
+EXTRA='''import "native/concurrency"
+fn once() -> []int:
     println("once")
     return []int{1,2,3}
 struct Failure:

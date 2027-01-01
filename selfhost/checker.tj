@@ -25,6 +25,7 @@ fn fixedCheckOperator(ast:ASTStore,c:Checker,e:int,operator:string,a:int,b:int)-
 # TJ-written static checker. Mirrors the Go checker: declaration collection,
 # nested lexical scopes, function/struct signatures, aggregate typing and flow.
 struct FnInfo:
+    declaration: int
     name: string
     params: []Param
     ret: int
@@ -99,6 +100,20 @@ fn lookupClassMethod(c: Checker, className: string, methodName: string) -> int:
         current = c.structs[ci].parent
         depth += 1
     return -1
+
+fn checkerSubclass(c:Checker,child:string,owner:string)->bool:
+    var current=child
+    for i in 0..len(c.structs):
+        if current==owner:
+            return true
+        let ci=lookupStruct(c,current)
+        if ci<0:
+            return false
+        current=c.structs[ci].parent
+    return false
+
+fn collectionCallName(name:string)->bool:
+    return name=="pop" || name=="removeAt" || name=="mapDelete"
 
 fn compatibleType(want: string, got: string) -> bool:
     return want == got || want == "any" || (want == "float64" && got == "int") || (want == "int64" && got == "int")
@@ -488,6 +503,17 @@ fn checkComplexExpressionID(ast: ASTStore, c: Checker, e: int) -> int:
                     receiverType = astTypeName(ast, compilerPackedGet(c.vars.types,bi))
             else:
                 receiverType = checkExpression(ast, c, astEdgeGet(ast,compilerPackedGet(ast.children,callee), 0))
+            if typeStarts(receiverType,"[]") && (ast.texts[callee]=="pop" || ast.texts[callee]=="removeAt"):
+                var expected = 1
+                if ast.texts[callee]=="removeAt":
+                    expected=2
+                if astEdgeLen(ast,compilerPackedGet(ast.children,e))!=expected:
+                    c.error="array method argument count mismatch"
+                    return 10
+                if expected==2 && checkExpressionID(ast,c,astEdgeGet(ast,compilerPackedGet(ast.children,e),1))!=2:
+                    c.error="array index must be int"
+                    return 10
+                return astTypeElement(ast,astTypeID(ast,receiverType))
             let spec = builtinMethodSpec(receiverType, ast.texts[callee])
             if len(spec) > 0:
                 if astEdgeLen(ast,compilerPackedGet(ast.children,e)) - 1 != len(spec) - 2:
@@ -512,6 +538,14 @@ fn checkComplexExpressionID(ast: ASTStore, c: Checker, e: int) -> int:
                     c.error = "unknown method " + receiverType + "." + ast.texts[callee]
                     return 10
                 let info = c.funcs[fi]
+                let owner=substr(info.name,0,len(info.name)-len(ast.texts[callee])-1)
+                let visibility=featureVisibility(ast,info.declaration)
+                if visibility=="private" && c.currentClass!=owner:
+                    c.error="method "+info.name+" is private"
+                    return 10
+                if visibility=="protected" && !checkerSubclass(c,c.currentClass,owner):
+                    c.error="method "+info.name+" is protected"
+                    return 10
                 var offset = 0
                 if len(info.params) > 0 && info.params[0].name == "self":
                     offset = 1
@@ -544,6 +578,10 @@ fn checkComplexExpressionID(ast: ASTStore, c: Checker, e: int) -> int:
         else:
             c.error = "call target must be a function name"
             return 10
+        if compilerPackedGet(ast.kinds,callee)==kindName() && collectionCallName(name):
+            let user=lookupFunction(c,name)
+            if user>=0:
+                return checkCollectionUserCall(ast,c,e,user)
         if !c.internals && name == "compilerPackedFill":
             c.error = name + " is a compiler-internal operation (TJ_COMPILER_INTERNALS=1 required)"
             return 10
@@ -627,6 +665,19 @@ fn checkComplexExpressionID(ast: ASTStore, c: Checker, e: int) -> int:
                     c.error = name + " argument " + intToString(bi + 1) + " must be " + builtin[bi + 2]
                 bi += 1
             return result
+        if name == "ffiHandler":
+            if argc!=1 || compilerPackedGet(ast.kinds,astEdgeGet(ast,compilerPackedGet(ast.children,e),1))!=kindName():
+                c.error="ffiHandler requires a named fn(values: []any) -> any"
+                return 2
+            let fi=lookupFunction(c,ast.texts[astEdgeGet(ast,compilerPackedGet(ast.children,e),1)])
+            if fi<0:
+                c.error="ffiHandler requires a named function"
+                return 2
+            let info=c.funcs[fi]
+            if len(info.params)!=1 || astTypeName(ast,info.params[0].type)!="[]any" || astTypeName(ast,info.ret)!="any":
+                c.error="ffiHandler requires fn(values: []any) -> any"
+                return 2
+            return astTypeID(ast,"any")
         if name == "spawn":
             if argc != 2 || compilerPackedGet(ast.kinds, astEdgeGet(ast,compilerPackedGet(ast.children,e), 1)) != kindName():
                 c.error = "spawn expects (named worker, argument)"
@@ -770,6 +821,19 @@ fn checkComplexExpressionID(ast: ASTStore, c: Checker, e: int) -> int:
             i = i + 1
         return info.ret
     return 10
+
+fn checkCollectionUserCall(ast:ASTStore,c:Checker,e:int,fi:int)->int:
+    let info=c.funcs[fi]
+    let edges=compilerPackedGet(ast.children,e)
+    let count=astEdgeLen(ast,edges)-1
+    if count!=len(info.params):
+        c.error="wrong argument count for "+info.name
+        return info.ret
+    for i in 0..count:
+        let arg=astEdgeGet(ast,edges,i+1)
+        if !assignableExpression(ast,c,info.params[i].type,checkExpressionID(ast,c,arg),arg):
+            c.error="argument type mismatch in "+info.name
+    return info.ret
 
 fn checkStatements(ast: ASTStore, c: Checker, body: int, first: int, end: int):
     var i = first
@@ -930,8 +994,13 @@ fn featureMethodIndex(ast: ASTStore, methods: []int, name: string) -> int:
         i += 1
     return -1
 
+fn featureVisibility(ast: ASTStore, method:int)->string:
+    if astEdgeLen(ast,compilerPackedGet(ast.alternates,method))==0:
+        return "public"
+    return ast.texts[astEdgeGet(ast,compilerPackedGet(ast.alternates,method),0)]
+
 fn featurePublic(ast: ASTStore, method: int) -> bool:
-    return astEdgeLen(ast,compilerPackedGet(ast.alternates,method)) == 0 || ast.texts[astEdgeGet(ast,compilerPackedGet(ast.alternates,method), 0)] == "public"
+    return featureVisibility(ast,method)=="public"
 
 fn featureImplements(ast: ASTStore, items: []int, child: string, contract: string) -> bool:
     var current = child
@@ -1062,8 +1131,8 @@ fn prepareClassFeatures(ast: ASTStore, program: int) -> string:
                 if parent==0 || (compilerPackedGet(ast.mutables,method)!=0 && compilerPackedGet(ast.mutables,parent)!=0):
                     continue
                 let message="invalid override "+ast.texts[cl]+"."+ast.texts[method]+": "
-                if compilerPackedGet(ast.mutables,method)!=compilerPackedGet(ast.mutables,parent) || !featurePublic(ast,method) || !featurePublic(ast,parent) || len(ast.parameters[method])!=len(ast.parameters[parent]) || toString(astValue(ast,method))!=toString(astValue(ast,parent)):
-                    return message+"expected matching public instance method signature"
+                if compilerPackedGet(ast.mutables,method)!=compilerPackedGet(ast.mutables,parent) || featureVisibility(ast,method)=="private" || featureVisibility(ast,method)!=featureVisibility(ast,parent) || len(ast.parameters[method])!=len(ast.parameters[parent]) || toString(astValue(ast,method))!=toString(astValue(ast,parent)):
+                    return message+"expected matching public or protected instance method signature"
                 for a in 1..len(ast.parameters[parent]):
                     if ast.parameters[method][a].type!=ast.parameters[parent][a].type:
                         return message+"parameter type mismatch"
@@ -1188,7 +1257,7 @@ fn checkProgram(ast: ASTStore, program: int) -> string:
         if compilerPackedGet(ast.kinds, item) == kindFunction():
             if lookupFunction(c, ast.texts[item]) < 0:
                 c.funcIndex[ast.texts[item]] = len(c.funcs) + 1
-            push(c.funcs, FnInfo{name: ast.texts[item], params: ast.parameters[item], ret: compilerPackedGet(ast.typeRefs, item)})
+            push(c.funcs, FnInfo{declaration:item,name: ast.texts[item], params: ast.parameters[item], ret: compilerPackedGet(ast.typeRefs, item)})
         elif compilerPackedGet(ast.kinds, item) == kindStruct() || compilerPackedGet(ast.kinds, item) == kindClass() || compilerPackedGet(ast.kinds, item) == kindInterface():
             if ast.texts[item] == "Task" || ast.texts[item] == "Error" || fixedSourceType(ast.texts[item]):
                 return ast.texts[item] + " is a built-in type"
@@ -1209,7 +1278,7 @@ fn checkProgram(ast: ASTStore, program: int) -> string:
                     let methodName: string = ast.texts[item] + "." + ast.texts[method]
                     if lookupFunction(c, methodName) < 0:
                         c.funcIndex[methodName] = len(c.funcs) + 1
-                    push(c.funcs, FnInfo{name: methodName, params: ast.parameters[method], ret: compilerPackedGet(ast.typeRefs, method)})
+                    push(c.funcs, FnInfo{declaration:method,name: methodName, params: ast.parameters[method], ret: compilerPackedGet(ast.typeRefs, method)})
                     j = j + 1
         i = i + 1
     for structure in c.structs:

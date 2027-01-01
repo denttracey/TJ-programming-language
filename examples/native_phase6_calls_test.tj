@@ -1,3 +1,4 @@
+import "native/concurrency"
 fn side(n: int) -> int:
     println(n)
     return n

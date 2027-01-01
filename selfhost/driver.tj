@@ -1,3 +1,5 @@
+import "native/filesystem"
+import "native/process"
 # Resolve source imports relative to the importing file. Modules are parsed
 # once and merged dependency-first so declarations are visible to the checker.
 fn pathDirectory(path: string) -> string:
@@ -295,6 +297,7 @@ fn loadModuleTemplates(ast: ASTStore, path: string, loaded: []string, stack: []s
     let visible: map[string]bool = {ownNS:true}
     var merged: []int = []int{}
     let aliases: map[string]string = {}
+    let nativeImports:map[string]bool={}
     var i = 0
     var depth = 0
     while (scan.imports || !fastScan) && i < len(tokens):
@@ -307,6 +310,15 @@ fn loadModuleTemplates(ast: ASTStore, path: string, loaded: []string, stack: []s
             if i + 1 >= len(tokens) || tokens[i+1].kind != "STRING":
                 return nodeAt(ast, 24, "import expects a quoted module name", "", ast.emptyNodes, ast.emptyNodes, ast.emptyParams, false, t.line, t.col)
             let module = irUnquote(tokens[i+1].text)
+            if module.startswith("native/"):
+                let owner=substr(module,7,len(module)-7)
+                if !nativeModuleKnown(owner):
+                    return nodeAt(ast,24,"unknown native module "+owner,"",ast.emptyNodes,ast.emptyNodes,ast.emptyParams,false,t.line,t.col)
+                if i+2>=len(tokens) || tokens[i+2].kind!="NEWLINE":
+                    return nodeAt(ast,24,"native import does not accept an alias","",ast.emptyNodes,ast.emptyNodes,ast.emptyParams,false,t.line,t.col)
+                nativeImports[owner]=true
+                i+=2
+                continue
             let target = resolveModule(canonical, module)
             if target == "":
                 return nodeAt(ast, 24, "module " + module + " not found (searched relative to importer and TJ_PATH)", "", ast.emptyNodes, ast.emptyNodes, ast.emptyParams, false, t.line, t.col)
@@ -332,6 +344,11 @@ fn loadModuleTemplates(ast: ASTStore, path: string, loaded: []string, stack: []s
                 push(merged, astEdgeGet(ast,compilerPackedGet(ast.children,dependency), j))
                 j += 1
         i += 1
+    for j in 0..len(tokens):
+        let missing=nativeTokenMissing(tokens,j,nativeImports)
+        if missing!="":
+            let t=tokens[j]
+            return nodeAt(ast,24,missing+" requires import \"native/"+nativeRequiredModule(missing)+"\"","",ast.emptyNodes,ast.emptyNodes,ast.emptyParams,false,t.line,t.col)
     let rewritten = rewriteImportAliases(tokens,aliases)
     if ownNS!="" || scan.qualified || !fastScan:
         let publicIssue = checkPublicModuleTypes(rewritten,ownNS,vis)

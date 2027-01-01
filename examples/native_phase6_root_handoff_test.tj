@@ -1,3 +1,4 @@
+import "native/concurrency"
 # Managed values crossing direct call boundaries, including discarded results.
 fn makeHandoff(n: int) -> []int:
     return []int{n, n+1}

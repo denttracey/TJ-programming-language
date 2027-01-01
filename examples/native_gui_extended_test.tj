@@ -1,3 +1,4 @@
+import "native/concurrency"
 import "lib/gui"
 
 fn producer(box: gui::Mailbox) -> int:

@@ -1,3 +1,4 @@
+import "native/concurrency"
 # AST to typed structured scalar IR. No LLVM is emitted on unsupported input.
 struct SIRCursor:
     block: int
@@ -465,6 +466,38 @@ fn sirExtendedExprAs(ast:ASTStore,f:SIRFunction,bindings:SIRBindings,e:int,curso
         return sirExpr(ast,f,bindings,e,cursor,depth)
     return sirExprAs(ast,f,bindings,e,cursor,depth,want)
 
+# Match only statically typed local operands, not unknown field/index values.
+fn sirImmutableLeaf(ast:ASTStore,bindings:SIRBindings,node:int,typ:string)->bool:
+    if compilerPackedGet(ast.kinds,node)==kindName():
+        let at=sirFindNodeBinding(ast,bindings,node)
+        return at>=0 && bindings.types[at]==typ
+    return typ=="string" && compilerPackedGet(ast.kinds,node)==kindString()
+
+fn sirSliceOperands(ast:ASTStore,f:SIRFunction,bindings:SIRBindings,node:int)->[]int:
+    if compilerPackedGet(ast.kinds,node)!=kindCall():
+        return []int{}
+    let edges=compilerPackedGet(ast.children,node)
+    let count=astEdgeLen(ast,edges)
+    if count==0:
+        return []int{}
+    let callee=astEdgeGet(ast,edges,0)
+    if count==4 && compilerPackedGet(ast.kinds,callee)==kindName() && ast.texts[callee]=="bytesSlice" && sirRegistryFind(f.signatures,"bytesSlice")==0:
+        return [astEdgeGet(ast,edges,1),astEdgeGet(ast,edges,2),astEdgeGet(ast,edges,3)]
+    if count==3 && compilerPackedGet(ast.kinds,callee)==kindField() && ast.texts[callee]=="slice":
+        let src=astEdgeGet(ast,compilerPackedGet(ast.children,callee),0)
+        if sirImmutableLeaf(ast,bindings,src,"bytes"):
+            return [src,astEdgeGet(ast,edges,1),astEdgeGet(ast,edges,2)]
+    return []int{}
+
+fn sirConcat3(ast:ASTStore,f:SIRFunction,bindings:SIRBindings,nodes:[]int,cursor:SIRCursor,depth:int,typ:string,name:string)->int:
+    let start=sirReserveOperands(f,3)
+    for i in 0..3:
+        let v=sirExprAs(ast,f,bindings,nodes[i],cursor,depth+1,typ)
+        if sirExprType(f,v)!=typ:
+            return sirUnsupported()
+        sirWriteOperand(f,start,i,sirExprID(v))
+    return sirExprResult(f,sirReadRange(f,cursor.block,typ,sirOpPackedRaw(),name,start,3),typ)
+
 fn sirExpr(ast: ASTStore, f: SIRFunction, bindings: SIRBindings, e: int, cursor: SIRCursor, depth: int) -> int:
     if depth > 64:
         return sirUnsupported()
@@ -537,6 +570,15 @@ fn sirExpr(ast: ASTStore, f: SIRFunction, bindings: SIRBindings, e: int, cursor:
             return sirExprResult(f,id,sirExprType(f,value))
         return sirUnsupported()
     if expressionKind == kindBinary() && edgeCount == 2:
+        if f.signatures.fuse && ast.texts[e]=="+":
+            let left=astEdgeGet(ast,edges,0)
+            let right=astEdgeGet(ast,edges,1)
+            if compilerPackedGet(ast.kinds,left)==kindBinary() && ast.texts[left]=="+":
+                let sub=compilerPackedGet(ast.children,left)
+                let a=astEdgeGet(ast,sub,0)
+                let b=astEdgeGet(ast,sub,1)
+                if sirImmutableLeaf(ast,bindings,a,"string") && sirImmutableLeaf(ast,bindings,b,"string") && sirImmutableLeaf(ast,bindings,right,"string"):
+                    return sirConcat3(ast,f,bindings,[a,b,right],cursor,depth,"string","concat3String")
         if ast.texts[e] == "&&" || ast.texts[e] == "||":
             let left = sirExpr(ast, f, bindings, astEdgeGet(ast,edges, 0), cursor, depth + 1)
             if sirExprType(f,left) != "i1":
@@ -759,6 +801,29 @@ fn sirExpr(ast: ASTStore, f: SIRFunction, bindings: SIRBindings, e: int, cursor:
     if expressionKind == kindCall() && edgeCount > 0 && compilerPackedGet(ast.kinds, astEdgeGet(ast,edges, 0)) == kindField():
         let callee = astEdgeGet(ast,edges, 0)
         let receiverNode=astEdgeGet(ast,compilerPackedGet(ast.children,callee),0)
+        if f.signatures.fuse && ast.texts[callee]=="decode" && edgeCount==1:
+            let nodes=sirSliceOperands(ast,f,bindings,receiverNode)
+            if len(nodes)==3:
+                let start=sirReserveOperands(f,3)
+                for i in 0..3:
+                    var typ="i64"
+                    if i==0:
+                        typ="bytes"
+                    let v=sirExprAs(ast,f,bindings,nodes[i],cursor,depth+1,typ)
+                    if sirExprType(f,v)!=typ:
+                        return sirUnsupported()
+                    sirWriteOperand(f,start,i,sirExprID(v))
+                return sirExprResult(f,sirReadRange(f,cursor.block,"string",sirOpPackedRaw(),"sliceDecode",start,3),"string")
+        if f.signatures.fuse && ast.texts[callee]=="concat" && edgeCount==2 && sirImmutableLeaf(ast,bindings,astEdgeGet(ast,edges,1),"bytes"):
+            if compilerPackedGet(ast.kinds,receiverNode)==kindCall():
+                let inner=compilerPackedGet(ast.children,receiverNode)
+                if astEdgeLen(ast,inner)==2:
+                    let method=astEdgeGet(ast,inner,0)
+                    if compilerPackedGet(ast.kinds,method)==kindField() && ast.texts[method]=="concat":
+                        let a=astEdgeGet(ast,compilerPackedGet(ast.children,method),0)
+                        let b=astEdgeGet(ast,inner,1)
+                        if sirImmutableLeaf(ast,bindings,a,"bytes") && sirImmutableLeaf(ast,bindings,b,"bytes"):
+                            return sirConcat3(ast,f,bindings,[a,b,astEdgeGet(ast,edges,1)],cursor,depth,"bytes","concat3Bytes")
         if f.signatures.extended && compilerPackedGet(ast.kinds,receiverNode)==kindName() && ast.texts[receiverNode]=="bytes" && ast.texts[callee]=="fromhex":
             return sirRuntimeCall(ast,f,bindings,edges,edgeCount,cursor,depth,"bytesFromHex",sirUnsupported(),sirRegistryRuntimeSpec(f.signatures,"bytesFromHex"))
         var obj=sirUnsupported()
@@ -804,7 +869,24 @@ fn sirExpr(ast: ASTStore, f: SIRFunction, bindings: SIRBindings, e: int, cursor:
                     return sirExprResult(f,sirReadRange(f,cursor.block,sirSignatureResult(method.signature),sirOpCall(),method.symbol,start,edgeCount-1),sirSignatureResult(method.signature))
             obj=sirExpr(ast,f,bindings,receiverNode,cursor,depth+1)
         if f.signatures.extended:
-            let key=sirExprType(f,obj)+"."+ast.texts[callee]
+            var key=sirExprType(f,obj)+"."+ast.texts[callee]
+            if f.signatures.fuse && key=="bytearray.extend" && edgeCount==2:
+                let nodes=sirSliceOperands(ast,f,bindings,astEdgeGet(ast,edges,1))
+                if len(nodes)==3:
+                    let start=sirReserveOperands(f,4)
+                    sirWriteOperand(f,start,0,sirExprID(obj))
+                    for i in 0..3:
+                        var typ="i64"
+                        if i==0:
+                            typ="bytes"
+                        let v=sirExprAs(ast,f,bindings,nodes[i],cursor,depth+1,typ)
+                        if sirExprType(f,v)!=typ:
+                            return sirUnsupported()
+                        sirWriteOperand(f,start,i+1,sirExprID(v))
+                    let v=sirReadRange(f,cursor.block,"box.i1",sirOpPackedRaw(),"bufferExtendSlice",start,4)
+                    return sirExprResult(f,sirEmit1(f,cursor.block,"i1",sirOpUnbox(),"",v),"i1")
+            if sirArrayElem(sirExprType(f,obj))!="" && (ast.texts[callee]=="pop" || ast.texts[callee]=="removeAt"):
+                key=ast.texts[callee]
             let spec=sirRegistryRuntimeSpec(f.signatures,key)
             if len(spec)>0:
                 return sirRuntimeCall(ast,f,bindings,edges,edgeCount,cursor,depth,key,obj,spec)
@@ -842,6 +924,18 @@ fn sirExpr(ast: ASTStore, f: SIRFunction, bindings: SIRBindings, e: int, cursor:
             if dest==fromType:
                 return v
             return sirExprResult(f,sirEmit1(f,cursor.block,dest,sirOpIntegerCast(),"",sirExprID(v)),dest)
+        if f.signatures.extended && name=="ffiHandler" && edgeCount==2:
+            let handler=astEdgeGet(ast,edges,1)
+            if compilerPackedGet(ast.kinds,handler)!=kindName():
+                return sirUnsupported()
+            let target=ast.texts[handler]
+            let si=sirRegistryFind(f.signatures,target)-1
+            if si<0 || si>=sirRegistryCount(f.signatures):
+                return sirUnsupported()
+            let sig=sirRegistryEntry(f.signatures,si)
+            if sirVectorLen(sig.paramIDs)!=1 || sirSignatureParam(sig,0)!="array.any" || sirSignatureResult(sig)!="any":
+                return sirUnsupported()
+            return sirExprResult(f,sirRead0(f,cursor.block,"any",sirOpFFIHandler(),target),"any")
         if f.signatures.extended && name=="spawn" && edgeCount==3:
             let worker=astEdgeGet(ast,edges,1)
             if compilerPackedGet(ast.kinds,worker)!=kindName():
@@ -877,7 +971,7 @@ fn sirExpr(ast: ASTStore, f: SIRFunction, bindings: SIRBindings, e: int, cursor:
             return sirExprResult(f,id,typ)
         if f.signatures.extended:
             let spec=sirRegistryRuntimeSpec(f.signatures,name)
-            if len(spec)>0:
+            if len(spec)>0 && (!collectionCallName(name) || sirRegistryFind(f.signatures,name)==0):
                 return sirRuntimeCall(ast,f,bindings,edges,edgeCount,cursor,depth,name,sirUnsupported(),spec)
         let typ = "object." + name
         let oi = sirObjectIndex(f.signatures, typ)
@@ -1483,7 +1577,7 @@ fn sirNativeMethod(ast:ASTStore,owner:string,m:int,registry:SIRRegistry)->SIRCan
     return SIRCandidate{ok:true,function:f}
 
 fn sirTypedMayThrow(op:int)->bool:
-    return op==sirOpCall() || (sirManagedOperation(op)) || op==sirOpRuntimeCall() || op==sirOpPackedRaw() || op==sirOpStringBinary() || op==sirOpDiv() || op==sirOpRem() || op==sirOpErrorRaise() || op==sirOpTypeCast() || op==sirOpDynamicEq() || op==sirOpTaskSpawn()
+    return op==sirOpCall() || (sirManagedOperation(op)) || op==sirOpRuntimeCall() || op==sirOpPackedRaw() || op==sirOpStringBinary() || op==sirOpDiv() || op==sirOpRem() || op==sirOpErrorRaise() || op==sirOpTypeCast() || op==sirOpDynamicEq() || op==sirOpTaskSpawn() || op==sirOpFFIHandler()
 
 fn sirSplitExceptionEdges(f:SIRFunction)->bool:
     if len(f.handlers)==0:

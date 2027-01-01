@@ -5,7 +5,7 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 BASE={k:v for k,v in os.environ.items() if k in ("TJ_CACHE_DIR", "TJ_BUILD_SCRIPTS_ROOT") or not k.startswith('TJ_')}
 BASE.update(TJ_COMPILER_WORKERS='4',TJ_COMPILER_MEMORY_BUDGET_MB='1024',TJ_COMPILER_ARENAS='1',TJ_COMPILER_ARENA_KIB='8',TJ_COMPILER_EPOCH_COLLECT='1',TJ_COMPILER_PARALLEL_SWEEP='auto',TJ_COMPILER_IR_ARENAS='1',TJ_COMPILER_ARENA_LIMIT_MB='1',TJ_GC_WORKERS='4',TJ_GC_PARALLEL_MIN_OBJECTS='1',TJ_COMPILER_DYNAMIC_WORKERS='0',TJ_GC_NURSERY_BYTES='33554432',TJ_REQUIRE_GC='1',TSAN_OPTIONS='halt_on_error=1')
-UNITS=['native_gc_parallel_unit','native_compiler_epoch_unit','native_compiler_indexed_epoch_unit','native_compiler_ir_region_unit','native_compiler_worker_cap_unit','native_compiler_value_cache_unit','native_map_hash_unit']
+UNITS=['native_gc_parallel_unit','native_compiler_epoch_unit','native_compiler_indexed_epoch_unit','native_compiler_ir_region_unit','native_compiler_worker_cap_unit','native_compiler_value_cache_unit','native_map_hash_unit','native_phase5_buffer_unit']
 def main():
     p=argparse.ArgumentParser(description=__doc__);mode=p.add_mutually_exclusive_group();mode.add_argument('--tsan',action='store_true');mode.add_argument('--asan',action='store_true');p.add_argument('--report-json',type=Path,required=True);p.add_argument('--units',nargs='+',choices=UNITS,default=UNITS);a=p.parse_args();rows=[]
     cc=shutil.which(os.getenv('CC','clang')); assert cc

@@ -4938,7 +4938,7 @@ fn parsePrepared(ast: ASTStore,p: Parser,pending: []int,parserStart: int) -> int
     skipNewlines(p)
     while !check(p, "EOF") && !p.failed:
         let statement = parseStatement(ast, p)
-        if !p.failed:
+        if !p.failed && !(p.packed && compilerPackedGet(ast.kinds,statement)==kindImport()):
             appendParsedStatement(ast, items, statement)
         skipNewlines(p)
     compilerArrayExtend(items,p.sums.enums)
@@ -4960,11 +4960,79 @@ fn parsePrepared(ast: ASTStore,p: Parser,pending: []int,parserStart: int) -> int
 # Only skip object-token preprocessing when the token stream cannot use any
 # import, namespace, template, callable, tuple, or sum feature. Uncertain or
 # malformed feature-bearing syntax uses the normal pipeline.
+# File-local native capabilities also apply inside interpolation fields.
+fn nativeTokenMissing(tokens:[]Token,i:int,imports:map[string]bool)->string:
+    let t=tokens[i]
+    if t.kind=="FSTRING":
+        return nativeInterpolationMissing(t.text,imports)
+    if t.kind!="IDENT":
+        return ""
+    if i>0:
+        let prev=tokens[i-1].kind
+        if prev==".":
+            return ""
+        if prev==":" && i>1 && tokens[i-2].kind==":":
+            return ""
+    let owner=nativeRequiredModule(t.text)
+    if owner!="" && !mapHas(imports,owner):
+        return t.text
+    return ""
+
+fn nativeInterpolationMissing(text:string,imports:map[string]bool)->string:
+    if len(text)<2:
+        return ""
+    let raw=substr(text,1,len(text)-2)
+    var i=0
+    while i<len(raw):
+        let ch=charAt(raw,i)
+        if i+1<len(raw) && (ch=="\\" || ((ch=="{" || ch=="}") && charAt(raw,i+1)==ch)):
+            i+=2
+            continue
+        if ch!="{":
+            i+=1
+            continue
+        let start=i+1
+        i=start
+        while i<len(raw) && charAt(raw,i)!="}" && charAt(raw,i)!="{":
+            i+=1
+        if i==len(raw) || charAt(raw,i)!="}":
+            return ""
+        let inner=lex(substr(raw,start,i-start).strip())
+        for j in 0..len(inner):
+            let missing=nativeTokenMissing(inner,j,imports)
+            if missing!="":
+                return missing
+        i+=1
+    return ""
+
 fn packedPlainModule(a: PackedTokenArena,context: TemplateContext) -> bool:
     if len(context.defs)>1 || len(context.methodNames)>1:
         return false
+    # Native imports grant no filesystem or namespace access. Preflight
+    # only simple, valid top-level directives; malformed ones use the loader.
+    let imports:map[string]bool={}
     var depth=0
     var i=0
+    while i+1<a.count:
+        let k=packedTokenKind(a,i)
+        if k=="INDENT":
+            depth+=1
+        elif k=="DEDENT":
+            depth-=1
+        elif k=="import":
+            if depth!=0 || i+2>=a.count || packedTokenKind(a,i+1)!="STRING" || packedTokenKind(a,i+2)!="NEWLINE":
+                return false
+            let path=irUnquote(a.texts[i+1])
+            if !path.startswith("native/"):
+                return false
+            let name=substr(path,7,len(path)-7)
+            if !nativeModuleKnown(name):
+                return false
+            imports[name]=true
+            i+=2
+        i+=1
+    depth=0
+    i=0
     while i+1<a.count:
         let k=packedTokenKind(a,i)
         let next=packedTokenKind(a,i+1)
@@ -4972,10 +5040,16 @@ fn packedPlainModule(a: PackedTokenArena,context: TemplateContext) -> bool:
             depth+=1
         elif k=="DEDENT":
             depth-=1
-        elif k=="ERROR" || k=="import" || (depth==0 && (k=="public" || k=="private")) || k=="?" || (k==":" && next==":") || (k=="->" && next=="("):
+        elif k=="ERROR" || (depth==0 && (k=="public" || k=="private")) || k=="?" || (k==":" && next==":") || (k=="->" && next=="("):
             return false
+        elif k=="FSTRING":
+            if nativeInterpolationMissing(a.texts[i],imports)!="":
+                return false
         elif k=="IDENT":
             let text=a.texts[i]
+            let owner=nativeRequiredModule(text)
+            if owner!="" && !mapHas(imports,owner) && !(i>0 && packedTokenKind(a,i-1)=="."):
+                return false
             if text=="namespace" || text=="Callable" || text=="Tuple" || text=="fnref" || text=="bind" || text=="lambda" || text=="Result" || text=="Option":
                 return false
         elif (k=="fn" || k=="struct" || k=="enum" || k=="class" || k=="interface") && next=="IDENT" && i+2<a.count && packedTokenKind(a,i+2)=="[":

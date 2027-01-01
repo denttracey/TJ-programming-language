@@ -1918,7 +1918,7 @@ typedef struct {
 } Arr;
 typedef struct {
     V **k, **v;
-    int n, cap, slots_cap;
+    int n, cap, slots_cap, used; /* used includes cleared ordered entries */
     int *slots;
 } Map;
 typedef struct {
@@ -1957,13 +1957,18 @@ struct V {
         Obj o;
         Bytes bytes;
         struct {
+            void *address;
+            size_t size;
+            unsigned kind, pins;
+        } ffi;
+        struct {
             V *code;
             V *message;
         } error;
     } x;
 };
 V *tj_throw(V *value);
-enum { N, B, I, F, S, A, M, O, Y, Z, TJ_TASK_HANDLE, TJ_ERROR_VALUE };
+enum { N, B, I, F, S, A, M, O, Y, Z, TJ_TASK_HANDLE, TJ_ERROR_VALUE, TJ_FFI_TOKEN };
 enum { TJ_VALUE_SEALED = 1u, TJ_VALUE_SHALLOW_SEALED = 2u };
 /* Checked element capacity. Zero means the requested byte size is impossible. */
 static size_t tj_grow_cap(size_t cap, size_t need, size_t elem_size) {
@@ -2041,7 +2046,8 @@ static const uint16_t tj_value_layouts[] = {
           TJ_PTR_BIT(x.o.scalars),
     [Y] = TJ_PTR_BIT(x.bytes.p),
     [Z] = TJ_PTR_BIT(x.bytes.p),
-    [TJ_ERROR_VALUE] = TJ_PTR_BIT(x.error.code) | TJ_PTR_BIT(x.error.message)};
+    [TJ_ERROR_VALUE] = TJ_PTR_BIT(x.error.code) | TJ_PTR_BIT(x.error.message),
+    [TJ_FFI_TOKEN] = 0};
 /* High bit reserved for an exact traced reference tail in compiler structs.
  * The tail belongs to the same heap object, so its write barrier uses the
  * object base. No interior pointer is passed to the allocation/barrier API. */

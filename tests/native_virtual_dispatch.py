@@ -7,7 +7,15 @@ from native_elif_only import BASE, MODES, require, run, direct
 
 SOURCE = """interface Voice:
     fn sound(self) -> string
+struct Stack:
+    items:[]int
+fn pop(s:Stack)->int:
+    return s.items.pop()
 class Animal implements Voice:
+    protected fn hook(self,n:int)->int:
+        return n+1
+    fn invoke(self,n:int)->int:
+        return self.hook(n)
     fn sound(self) -> string:
         return "..."
     fn speak(self) -> string:
@@ -17,6 +25,8 @@ class Animal implements Voice:
     fn tick(self):
         println("animal")
 class Dog extends Animal:
+    protected fn hook(self,n:int)->int:
+        return super().hook(n)*2
     fn sound(self) -> string:
         return "Woof"
     fn score(self, n:int) -> int:
@@ -39,9 +49,26 @@ fn main():
     println(a.speak(),voice(a),speak(Cat()),speak(Animal()))
     println(a.score(5))
     a.tick()
+    println(a.invoke(4))
+    let stack=Stack{items:[1,3,5]}
+    println(pop(stack),stack.items.removeAt(0),stack.items)
 """
-EXPECTED = "Woof\nWoof! Woof! Meow ...\n12\ndog\n"
+EXPECTED = "Woof\nWoof! Woof! Meow ...\n12\ndog\n10\n5 1 [3]\n"
 NEGATIVE = [
+    """class A:
+    protected fn f(self)->int:
+        return 0
+class B extends A:
+    fn f(self)->int:
+        return 1
+""",
+    """class A:
+    protected fn f(self,n:int)->int:
+        return n
+class B extends A:
+    protected fn f(self,n:string)->int:
+        return 1
+""",
     """class A:
     fn f(self,n:int)->int:
         return n
@@ -97,6 +124,9 @@ def main():
                     neg.write_text(body+"fn main():\n    println(0)\n")
                     result=run([compiler,"check",neg],env)
                     assert result.returncode and "invalid override" in result.stderr, result.stderr
+                neg.write_text("class A:\n    protected fn f(self)->int:\n        return 1\nfn main():\n    println(A().f())\n")
+                result=run([compiler,"check",neg],env)
+                assert result.returncode and "protected" in result.stderr, result.stderr
                 print(f"{compiler.name} {mode}: 4 execution profiles, {len(NEGATIVE)} override diagnostics PASS",flush=True)
 if __name__=="__main__":
     main()

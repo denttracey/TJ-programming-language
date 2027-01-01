@@ -59,7 +59,8 @@ fn main():
     let n=parseInt(arg(0))
     println(fixedWork(n),growingWork(n))
 """
-NEGATIVE = PAIR + """struct Tagged:
+NEGATIVE = PAIR + """import "native/concurrency"
+struct Tagged:
     a:int
     label:string
 var published:Pair=Pair{a:0,b:0,f:0.0,yes:false}
